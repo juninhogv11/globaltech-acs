@@ -4,6 +4,22 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.01 — OLTs: lista nova e página da OLT com abas
+
+- **Lista de OLTs** reorganizada: situação da última leitura (bolinha), nome, IP, portas Telnet/SNMP, modelo, versão,
+  ONUs online com barra, temperatura, tempo ligada e ações em ícones. Busca e filtros por situação e fabricante.
+  Clique na OLT para abrir a página dela.
+- **Página da OLT** com abas:
+  - **Detalhes:** cadastro (senhas continuam escondidas), ONUs online, tempo ligada, temperatura e última leitura.
+  - **Slots:** placas, função, portas, software, status e papel (principal/reserva), com botão **Reiniciar placa**
+    (pede o número do slot para confirmar; avisa quando é a controladora).
+  - **Portas PON:** filtro por slot, descrição, status, ONUs online/total, ocupação, offline por energia/fibra, TX e temperatura.
+  - **Uplink:** descrição, velocidade, status, MTU, sinal TX/RX, temperatura, modo (Trunk/Access/Hybrid) e VLANs da porta.
+  - **VLANs:** lista com uplinks e número de ONUs de cada VLAN, e **Criar VLAN** (com escolha das uplinks e gravação na OLT).
+    O resultado mostra cada comando enviado e a resposta da OLT; tudo fica registrado no log com o usuário.
+- Completo nas **Huawei** (MA5608T e MA5800), conferido numa MA5800-X17 real. Nas outras marcas, Portas PON e Uplink mostram
+  o que o SNMP e a leitura das ONUs trazem; Slots e VLANs ainda não.
+
 ## v2026.11.27 — Opções de consulta por OLT
 
 - No cadastro de cada OLT, novo bloco **Consulta**:

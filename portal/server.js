@@ -15,6 +15,7 @@ const backup = require("./lib/backup");
 const diagnostico = require("./lib/diagnostico");
 const olts = require("./lib/olts");
 const oltcoleta = require("./lib/oltcoleta");
+const oltdetalhe = require("./lib/oltdetalhe");
 if (!env.VERIFICAR) oltcoleta.iniciar(() => devices.all());
 const assistente = require("./lib/assistente");
 const atualizacao = require("./lib/atualizacao");
@@ -508,6 +509,16 @@ api.post("/api/olts/:id/ler", async (req, res) => {
   res.json(r);
 });
 api.post("/api/olts/:id/snmpwalk", async (req, res) => res.json(await olts.snmpWalk(req.params.id, (req.body || {}).oid, (req.body || {}).max)));
+
+// Abas da página da OLT (leitura; ?atualizar=1 lê de novo sem o cache curto)
+const forcar = (req) => new URL(req.url, "http://x").searchParams.get("atualizar") === "1";
+api.get("/api/olts/:id/slots", async (req, res) => res.json(await oltdetalhe.slots(req.params.id, forcar(req))));
+api.get("/api/olts/:id/pons", async (req, res) => res.json(await oltdetalhe.pons(req.params.id, forcar(req))));
+api.get("/api/olts/:id/uplinks", async (req, res) => res.json(await oltdetalhe.uplinks(req.params.id, forcar(req))));
+api.get("/api/olts/:id/vlans", async (req, res) => res.json(await oltdetalhe.vlans(req.params.id, forcar(req))));
+// Ações que mudam a OLT (só Huawei por enquanto; comandos montados no servidor, registrados no log)
+api.post("/api/olts/:id/vlans", async (req, res) => res.json(await oltdetalhe.criarVlan(req.params.id, req.body || {}, req.user.user)));
+api.post("/api/olts/:id/slots/:slot/reiniciar", async (req, res) => res.json(await oltdetalhe.reiniciarPlaca(req.params.id, req.params.slot, req.user.user)));
 
 // ---------- Backups (API de backup no servidor GenieACS) ----------
 api.get("/api/backups", async (req, res) => {

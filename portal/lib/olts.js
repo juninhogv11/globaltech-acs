@@ -196,6 +196,22 @@ async function lerComandos(id, comandos) {
   });
 }
 
+// Abre uma sessão de CLI (login + enable quando preciso) na fila da OLT e entrega a fn(sessao, prompt).
+// Usado pelas abas da OLT (slots, PON, uplink, VLANs); quem chama decide os comandos.
+async function sessaoCli(id, fn) {
+  const o = buscar(id);
+  if (o.protocolo === "ssh") throw bad("SSH ainda não é suportado pelo portal; use Telnet.");
+  if (!o.usuario || !o.senha) throw bad("Usuário/senha Telnet não cadastrados.");
+  return naFila(o.id, async () => {
+    const l = await telnet.login(o.ip, o.telnetPorta, o.usuario, decifrar(o.senha));
+    try {
+      let prompt = l.prompt;
+      if (COM_ENABLE.has(o.tipo) && promptUsuario(l.prompt)) prompt = await telnet.enable(l.sessao, o.senhaAdmin ? decifrar(o.senhaAdmin) : decifrar(o.senha));
+      return await fn(l.sessao, prompt);
+    } finally { l.sessao.fechar(); }
+  });
+}
+
 async function snmpWalk(id, oid, max = 300) {
   const o = buscar(id);
   if (!/^\.?\d+(\.\d+)+$/.test(String(oid || ""))) throw bad("OID inválido.");
@@ -225,4 +241,4 @@ async function snmpGetLote(id, oids) {
   });
 }
 
-module.exports = { TIPOS, INTERVALOS, RX_TELNET, ehHuawei, ativar, listar, salvar, remover, testar, lerComandos, snmpWalk, snmpColunas, snmpGetLote };
+module.exports = { TIPOS, INTERVALOS, RX_TELNET, ehHuawei, ativar, listar, salvar, remover, testar, lerComandos, sessaoCli, snmpWalk, snmpColunas, snmpGetLote };

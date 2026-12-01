@@ -1,0 +1,491 @@
+"use strict";
+// Abas da página da OLT: Slots (placas), Portas PON, Uplink e VLANs.
+//   Todas as OLTs com community: portas PON e uplink pelo IF-MIB (nome, descrição, estado, MTU, velocidade) e
+//   ONUs por PON pela última coleta. Huawei (MA5608T / MA5800): completa pelo Telnet:
+//     display board 0                      -> slots (placa, estado, papel)
+//     display version                      -> versão do software
+//     interface gpon 0/S + display port state all  -> estado e TX de cada PON
+//     display vlan all                     -> VLANs, tipo e nº de service-ports (ONUs)
+//     display current-configuration section vlan-config -> descrição e "port vlan" (VLANs de cada uplink)
+//   Escrita (só Huawei, com confirmação na tela e registro no log): criar VLAN (+ marcar nas uplinks) e reiniciar placa.
+// Os formatos de saída da CLI Huawei foram escritos pela documentação e por saídas conhecidas: os leitores aceitam variações
+// (colunas, maiúsculas) e o que não reconhecem vira aviso, nunca erro da página.
+const olts = require("./olts");
+const oltcoleta = require("./oltcoleta");
+
+const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+const num = (v) => { const m = String(v ?? "").match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
+const normFsp = (s) => (String(s || "").match(/\d+/g) || []).join("/");
+const cmpFsp = (a, b) => { const x = normFsp(a).split("/").map(Number), y = normFsp(b).split("/").map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
+
+function oltPublica(id) {
+  const o = olts.listar().find((x) => x.id === id);
+  if (!o) throw bad("OLT não encontrada.", 404);
+  return o;
+}
+
+// ---------- Cache curto (a página pede de novo ao trocar de aba; "Atualizar" força a leitura) ----------
+const cache = new Map();
+async function guardado(chave, ms, forcar, fn) {
+  const c = cache.get(chave);
+  if (!forcar && c && Date.now() - c.em < ms) return c.v;
+  const v = await fn();
+  cache.set(chave, { em: Date.now(), v });
+  return v;
+}
+const esquecer = (id) => { for (const k of cache.keys()) if (k.startsWith(id + ":")) cache.delete(k); };
+
+// ---------- IF-MIB (todas as marcas) ----------
+const IF = {
+  descr: "1.3.6.1.2.1.2.2.1.2", tipo: "1.3.6.1.2.1.2.2.1.3", mtu: "1.3.6.1.2.1.2.2.1.4",
+  admin: "1.3.6.1.2.1.2.2.1.7", oper: "1.3.6.1.2.1.2.2.1.8",
+  nome: "1.3.6.1.2.1.31.1.1.1.1", mbps: "1.3.6.1.2.1.31.1.1.1.15", alias: "1.3.6.1.2.1.31.1.1.1.18",
+};
+const OPER = { 1: "up", 2: "down", 3: "teste", 5: "inativa", 6: "sem módulo", 7: "down" };
+// Interfaces de ONU, VLAN, loopback, gerência etc. ficam fora das abas
+const IGNORAR_IF = /(:\d|\bonu\b|onu_|gpon-onu|epon-onu|\bont\b|vlan|loop|null|meth|mgmt|manage|console|aux|tunnel|virtual|nve|cpu|inband|bridge|sub-?if|\.\d+$)/i;
+const EH_PON = /(xgs-?pon|xg-?pon|gpon|epon|\bpon\b)/i;
+const EH_ETH = /(ether|\bge\b|xge|gei|xgei|10ge|40ge|100ge|giga|uplink|\beth\b|eth\d|^ge\d|^xg\d)/i;
+
+// Nome curto da porta: "Huawei-MA5600-V800R015-GPON_UNI 0/1/3" -> "GPON_UNI 0/1/3"
+const nomeCurto = (x) => {
+  const n = x.nome && String(x.nome).length < 40 && !/^\d+$/.test(x.nome) ? String(x.nome) : String(x.descr || "");
+  return n.replace(/^Huawei-[^ ]*-(?=[A-Za-z_]+ ?\d)/i, "").trim();
+};
+
+async function ifTabela(o, forcar) {
+  return guardado(`${o.id}:if`, 60000, forcar, async () => {
+    const t = await olts.snmpColunas(o.id, Object.values(IF), 4000);
+    const por = {};
+    for (const [campo, oid] of Object.entries(IF)) for (const vb of t[oid] || []) {
+      const ifx = vb.oid.slice(oid.length + 1);
+      (por[ifx] = por[ifx] || { ifIndex: ifx })[campo] = vb.value;
+    }
+    return Object.values(por).map((x) => {
+      const texto = `${x.nome || ""} ${x.descr || ""}`;
+      const fsp = (texto.match(/\d+\/\d+(\/\d+)?(?!.*\d+\/\d+)/) || [""])[0];
+      // Tipo ethernet só conta como uplink com nome de porta "x/y": a Cianet lista interfaces internas (cpm0, motfec0) como ethernet
+      const classe = IGNORAR_IF.test(texto) ? null : EH_PON.test(texto) ? "pon" : (EH_ETH.test(texto) || ([6, 62, 69, 117].includes(Number(x.tipo)) && fsp)) ? "uplink" : null;
+      return {
+        ifIndex: x.ifIndex, classe, fsp, nome: nomeCurto(x), descricao: typeof x.alias === "string" ? x.alias.trim() : "",
+        admin: Number(x.admin) === 1 ? "ligada" : Number(x.admin) === 2 ? "desligada" : null,
+        status: OPER[x.oper] || null, mtu: typeof x.mtu === "number" ? x.mtu : null,
+        mbps: typeof x.mbps === "number" && x.mbps > 0 ? x.mbps : null, ifTipo: x.tipo,
+      };
+    }).filter((x) => x.classe);
+  });
+}
+
+// ---------- CLI (Telnet) ----------
+const YN_RE = /\((y\/n|yes\/no)\)\s*(\[[yYnN]\])?\s*:?\s*$/;
+const ERRO_CLI = /^\s*(% ?.*(unknown command|error|incomplete|invalid|parameter|not exist|failure).*|failure:.*|error:.*)$/im;
+// Executa um comando; responde "y" às confirmações (y/n) quando sim = true (senão responde "n" e falha)
+async function rodar(s, cmd, { ms = 30000, sim = false } = {}) {
+  // "quit" fora de um modo (config...) desconecta a Huawei ("Are you sure to log out? (y/n)"): só sai de modo
+  if (cmd === "quit" && s.ultimoPrompt && !/\(config/i.test(s.ultimoPrompt)) return "";
+  s.enviar(cmd);
+  const pr = s.promptRe || /[>#]\s*$/;
+  const fim = new RegExp(`${pr.source}|${YN_RE.source}`);
+  let t = await s.esperar(fim, ms), todo = t;
+  for (let i = 0; i < 3 && YN_RE.test(t.trimEnd()) && !pr.test(t); i++) {
+    s.enviar(sim ? "y" : "n");
+    t = await s.esperar(fim, ms);
+    todo += "\n" + t;
+    if (!sim) throw new Error(`a OLT pediu confirmação para "${cmd}" e o portal respondeu não`);
+  }
+  const linhas = todo.split("\n");
+  if (linhas.length && linhas[0].includes(cmd.trim())) linhas.shift();
+  s.ultimoPrompt = (linhas.pop() || "").trim(); // ex.: "MA5608T(config-if-mcu-0/2)#"
+  return linhas.join("\n");
+}
+const erroDe = (txt) => { const m = String(txt || "").match(ERRO_CLI); return m ? m[0].trim() : null; };
+
+// ---------- Huawei: leitores ----------
+// "display board 0": SlotID  BoardName  Status  SubType0 SubType1  Online/Offline
+function lerBoard(txt) {
+  const out = [];
+  let cabecalho = false;
+  for (const l of String(txt).split("\n")) {
+    if (/slot\s*id/i.test(l) && /board\s*name/i.test(l)) { cabecalho = true; continue; }
+    if (!cabecalho) continue;
+    const m = l.match(/^\s*(\d{1,2})(?:\s+(\S+))?(?:\s+(\S+))?(?:\s+(.*?))?\s*$/);
+    if (!m) continue;
+    const placa = m[2] && /^[A-Z0-9_-]{4,}$/i.test(m[2]) ? m[2] : null;
+    const status = placa ? m[3] || "" : "";
+    const resto = placa && m[4] ? m[4].split(/\s+/) : [];
+    out.push({ slot: Number(m[1]), placa, status, sub: resto.filter((x) => !/^(online|offline)$/i.test(x)) });
+  }
+  return out;
+}
+// "display version": VERSION : MA5600V800R015C00 / PRODUCT : MA5608T / Uptime is ...
+function lerVersao(txt) {
+  const t = String(txt);
+  const v = (re) => { const m = t.match(re); return m ? m[1].trim() : null; };
+  return { versao: v(/VERSION\s*:\s*(\S+)/i), patch: v(/PATCH\s*:\s*(\S+)/i), produto: v(/PRODUCT\s*:?\s*(\S+)/i), ligada: v(/uptime is\s*([^\n]+)/i) };
+}
+// "display port state all" (interface gpon): blocos "F/S/P  0/1/0" + "chave   valor" (vertical);
+// algumas versões põem várias portas lado a lado (colunas separadas por 2+ espaços)
+function lerPortState(txt) {
+  const out = [];
+  let atual = [];
+  for (const l of String(txt).split("\n")) {
+    const m = l.match(/^\s*([A-Za-z][^\n]*?)\s{2,}(\S.*?)\s*$/);
+    if (!m) continue;
+    const k = m[1].trim().toLowerCase().replace(/\s+/g, " ");
+    if (/^f ?\/ ?s ?\/ ?p$/.test(k)) {
+      const fsps = m[2].match(/\d+ ?\/ ?\d+ ?\/ ?\d+/g) || [];
+      atual = fsps.map((f) => ({ fsp: f.replace(/\s/g, "") }));
+      out.push(...atual);
+      continue;
+    }
+    if (!atual.length) continue;
+    const vals = atual.length === 1 ? [m[2]] : m[2].split(/\s{2,}/).length === atual.length ? m[2].split(/\s{2,}/) : m[2].split(/\s+/);
+    atual.forEach((p, i) => { if (vals[i] !== undefined) p[k] = vals[i].trim(); });
+  }
+  const pega = (p, re) => { const k = Object.keys(p).find((x) => re.test(x)); return k ? p[k] : null; };
+  return out.map((p) => ({
+    fsp: p.fsp, estado: pega(p, /^port state/), laser: pega(p, /^laser state/), modulo: pega(p, /^optical module status/),
+    tx: num(pega(p, /^tx power/)), temp: num(pega(p, /^temperature/)), onda: num(pega(p, /^wave ?length/)),
+    distanciaMax: num(pega(p, /^max distance/)), banda: num(pega(p, /^available bandwidth/)),
+  }));
+}
+// "display vlan all": VLAN  Type  Attribute  STND-Port NUM  SERV-Port NUM  VLAN-Con NUM
+function lerVlanAll(txt) {
+  const out = [];
+  for (const l of String(txt).split("\n")) {
+    const m = l.match(/^\s*(\d{1,4})\s+(smart|mux|standard|super)\s+(\S+)\s+(\d+|-)\s+(\d+|-)/i);
+    if (m) out.push({ vlan: Number(m[1]), tipo: m[2].toLowerCase(), atributo: m[3], portas: num(m[4]), servicePorts: num(m[5]) });
+  }
+  return out;
+}
+// Lista Huawei de portas "0-1,3" ou "2"
+const expandir = (s) => String(s).split(",").flatMap((p) => { const [a, b] = p.split("-").map(Number); return Number.isFinite(b) ? Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i) : Number.isFinite(a) ? [a] : []; });
+// "display current-configuration section vlan-config" (ou a configuração inteira)
+function lerVlanConfig(txt) {
+  const vlans = {}, portas = {}, nativa = {};
+  const faixa = (a, b) => { const x = Number(a), y = Number(b || a); return Array.from({ length: Math.min(4094, y) - x + 1 }, (_, i) => x + i); };
+  const vl = (v) => (vlans[v] = vlans[v] || { vlan: v });
+  for (const l of String(txt).split("\n")) {
+    let m;
+    if ((m = l.match(/^\s*vlan (\d+)(?: to (\d+))? (smart|mux|standard|super)\b/i))) for (const v of faixa(m[1], m[2])) vl(v).tipo = m[3].toLowerCase();
+    else if ((m = l.match(/^\s*vlan desc (\d+) description\s+"?(.*?)"?\s*$/i))) vl(Number(m[1])).descricao = m[2];
+    else if ((m = l.match(/^\s*vlan name (\d+) (?:name\s+)?"?(.*?)"?\s*$/i))) vl(Number(m[1])).nome = m[2];
+    else if ((m = l.match(/^\s*port vlan (\d+)(?: to (\d+))? (\d+)\/(\d+) (\S+)/i))) {
+      for (const p of expandir(m[5])) { const k = `${m[3]}/${m[4]}/${p}`; for (const v of faixa(m[1], m[2])) (portas[k] = portas[k] || new Set()).add(v); }
+    } else if ((m = l.match(/^\s*native-vlan (\d+) vlan (\d+)/i))) nativa[m[1]] = Number(m[2]); // dentro de "interface mcu 0/S"
+  }
+  return { vlans, portas: Object.fromEntries(Object.entries(portas).map(([k, s]) => [k, [...s].sort((a, b) => a - b)])), nativa };
+}
+// Faixas para mostrar: [1000,1001,1002,1005] -> "1000-1002, 1005"
+function faixas(lista) {
+  const v = [...new Set(lista)].sort((a, b) => a - b), out = [];
+  for (let i = 0; i < v.length; i++) { let j = i; while (j + 1 < v.length && v[j + 1] === v[j] + 1) j++; out.push(j > i ? `${v[i]}-${v[j]}` : `${v[i]}`); i = j; }
+  return out.join(", ");
+}
+// Modo da porta pela marcação das VLANs (padrão de switch): só a nativa sem tag = Access; com tag = Trunk;
+// tag + nativa diferente da 1 = Hybrid
+function modoPorta(tagged, nativa) {
+  const t = tagged.filter((v) => v !== nativa);
+  if (!t.length) return "Access";
+  return nativa && nativa !== 1 ? "Hybrid" : "Trunk";
+}
+// Óptica da uplink (texto livre: "TX power", "RX power", "Temperature", "Wave length")
+function lerOptica(txt) {
+  const t = String(txt);
+  if (erroDe(t)) return null;
+  const v = (re) => { const m = t.match(re); return m ? Number(m[1]) : null; };
+  const r = {
+    tx: v(/tx\s*(?:optical\s*)?power[^\n\d-]*(-?\d+(?:\.\d+)?)/i), rx: v(/rx\s*(?:optical\s*)?power[^\n\d-]*(-?\d+(?:\.\d+)?)/i),
+    temp: v(/temperature[^\n\d-]*(-?\d+(?:\.\d+)?)/i), onda: v(/wave\s*length[^\n\d]*(\d+)/i),
+  };
+  return Object.values(r).some((x) => x != null) ? r : null;
+}
+
+// ---------- Huawei: leituras feitas dentro de uma sessão já aberta ----------
+// Placas, versão e estado/TX das PONs
+async function sPlacas(s) {
+  const r = { avisos: [] };
+  const tb = await rodar(s, "display board 0", { ms: 30000 });
+  r.placas = lerBoard(tb);
+  if (!r.placas.length) r.avisos.push(`"display board 0" sem placas reconhecidas: ${(erroDe(tb) || tb.trim().split("\n").slice(-2).join(" ")).slice(0, 160)}`);
+  try { r.versao = lerVersao(await rodar(s, "display version")); } catch (e) { r.avisos.push("display version: " + e.message); }
+  r.pons = [];
+  // Estado/TX das PONs: uma placa PON de cada vez (placa com falha/desligada fica de fora)
+  const placasPon = r.placas.filter((x) => x.placa && /^PON/.test(funcaoPlaca(x.placa) || "") && !/(fail|offline|absence)/i.test(x.status));
+  if (!placasPon.length) return r;
+  try { await rodar(s, "config"); } catch (e) { r.avisos.push("config: " + e.message); return r; }
+  for (const p of placasPon) {
+    const modo = funcaoPlaca(p.placa) === "PON EPON" ? "epon" : "gpon";
+    try {
+      const e = await rodar(s, `interface ${modo} 0/${p.slot}`);
+      if (erroDe(e) || !/config-if/i.test(s.ultimoPrompt || "")) { r.avisos.push(`interface ${modo} 0/${p.slot}: ${erroDe(e) || "não entrou"}`); continue; }
+      const ps = lerPortState(await rodar(s, "display port state all", { ms: 90000 }));
+      if (!ps.length) r.avisos.push(`slot ${p.slot} (${p.placa}): "display port state all" sem portas reconhecidas`);
+      r.pons.push(...ps);
+      await rodar(s, "quit");
+    } catch (e) { r.avisos.push(`slot ${p.slot}: ${e.message}`); }
+  }
+  try { await rodar(s, "quit"); } catch {}
+  return r;
+}
+// VLANs e "port vlan"
+async function sVlans(s) {
+  const r = { avisos: [] };
+  const va = await rodar(s, "display vlan all", { ms: 90000 });
+  r.lista = lerVlanAll(va);
+  if (!r.lista.length) r.avisos.push(`"display vlan all" sem VLANs reconhecidas: ${(erroDe(va) || "").slice(0, 160)}`);
+  let cfg = await rodar(s, "display current-configuration section vlan-config", { ms: 120000 });
+  if (erroDe(cfg) || !/vlan/i.test(cfg)) {
+    r.avisos.push("Esta versão não aceita \"section vlan-config\": lida a configuração inteira.");
+    cfg = await rodar(s, "display current-configuration", { ms: 300000 });
+  }
+  r.cfg = lerVlanConfig(cfg);
+  return r;
+}
+// Óptica das uplinks: entra na interface da placa e tenta os comandos conhecidos de cada geração
+async function sOptica(s, uplinks, placas) {
+  const r = {}, avisos = [];
+  const porSlot = {};
+  for (const u of uplinks) { const [, sl, p] = normFsp(u.fsp).split("/"); if (p != null) (porSlot[sl] = porSlot[sl] || []).push(p); }
+  if (!Object.keys(porSlot).length) return { optica: r, avisos };
+  await rodar(s, "config");
+  for (const [sl, portas] of Object.entries(porSlot)) {
+    const placa = ((placas || []).find((x) => String(x.slot) === sl) || {}).placa || "";
+    const modos = /MCU/i.test(placa) ? ["mcu"] : /MP[A-Z]/i.test(placa) ? ["mpu", "eth"] : ["giu", "eth", "mcu", "mpu"];
+    let entrou = false;
+    for (const m of modos) {
+      const e = await rodar(s, `interface ${m} 0/${sl}`);
+      if (!erroDe(e) && /config-if/i.test(s.ultimoPrompt || "")) { entrou = true; break; }
+    }
+    if (!entrou) { avisos.push(`slot ${sl}: não achei o modo de interface da placa ${placa}`); continue; }
+    for (const p of portas) {
+      for (const c of OPTICA_CMDS) {
+        const op = lerOptica(await rodar(s, c(p)));
+        if (op) { r[`0/${sl}/${p}`] = op; break; }
+      }
+    }
+    await rodar(s, "quit");
+  }
+  await rodar(s, "quit").catch(() => {});
+  return { optica: r, avisos };
+}
+const OPTICA_CMDS = [(p) => `display port ddm-info ${p}`, (p) => `display optic-module info ${p}`];
+
+// Lê numa sessão Telnet só as partes que não estão no cache (a Huawei bloqueia o IP por alguns minutos
+// depois de muitos logins seguidos, então cada aba abre no máximo uma sessão)
+async function huaweiLer(o, partes, forcar, uplinks = []) {
+  const ms = { placas: 120000, vlans: 120000, optica: 300000 };
+  const out = {}, falta = [];
+  for (const p of partes) {
+    const c = cache.get(`${o.id}:hw:${p}`);
+    if (!forcar && c && Date.now() - c.em < ms[p]) out[p] = c.v; else falta.push(p);
+  }
+  if (!falta.length) return out;
+  await olts.sessaoCli(o.id, async (s) => {
+    for (const p of falta) {
+      if (p === "placas") out.placas = await sPlacas(s);
+      else if (p === "vlans") out.vlans = await sVlans(s);
+      else if (p === "optica") {
+        // A óptica precisa saber em que placa está cada uplink (do cache ou um "display board 0" rápido)
+        const pl = out.placas || (cache.get(`${o.id}:hw:placas`) || {}).v;
+        out.optica = await sOptica(s, uplinks, pl ? pl.placas : lerBoard(await rodar(s, "display board 0")));
+      }
+      cache.set(`${o.id}:hw:${p}`, { em: Date.now(), v: out[p] });
+    }
+  });
+  return out;
+}
+
+// ---------- Abas ----------
+const PORTAS_PLACA = { GPFD: 16, GPHF: 16, CGHF: 16, GPSF: 16, GPLF: 16, GPUF: 16, GPBD: 8, GPBH: 8, GPMD: 8, XGHD: 8, XSHD: 8, XGSF: 16, EPBD: 8, EPFD: 16 };
+const papelPlaca = (p) => /^active/i.test(p.status) ? "Principal" : /^standby/i.test(p.status) ? "Reserva" : null;
+const funcaoPlaca = (nome) => {
+  const n = String(nome || "").replace(/^H\d{3}/i, "");
+  if (/^(GP|XG|XS|CG)/i.test(n)) return "PON GPON"; // CGHF = combo GPON/XG-PON (MA5800)
+  if (/^EP/i.test(n)) return "PON EPON";
+  // Energia antes da controladora: H801MPWC (energia) também começa com "MP"
+  if (/^(MPW|PIL|PRT|POW|PW)/i.test(n)) return "Energia";
+  if (/^(MCU|MP|SCU|SCN|CCU)/i.test(n)) return "Controladora";
+  if (/^(GIC|GIU|X1C|X2C|GSC|CSH|ETH|GE)/i.test(n)) return "Uplink";
+  if (/^FAN|^FCB/i.test(n)) return "Ventilação";
+  return null;
+};
+
+async function slots(id, forcar) {
+  const o = oltPublica(id);
+  if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `A leitura das placas ainda não foi feita para ${o.tipoNome}.` };
+  if (!o.temSenha) return { suportado: false, motivo: "Cadastre usuário e senha Telnet da OLT para ler as placas." };
+  const hw = (await huaweiLer(o, ["placas"], forcar)).placas;
+  let ifs = [];
+  try { if (o.temCommunity) ifs = await ifTabela(o, false); } catch {}
+  const contar = (slot) => ifs.filter((x) => normFsp(x.fsp).split("/")[1] === String(slot)).length;
+  return {
+    suportado: true, em: new Date().toISOString(), versao: hw.versao || null, avisos: hw.avisos,
+    slots: hw.placas.map((p) => ({
+      slot: p.slot, placa: p.placa, status: p.status || (p.placa ? "" : "vazio"), sub: p.sub, papel: papelPlaca(p), funcao: funcaoPlaca(p.placa),
+      portas: contar(p.slot) || PORTAS_PLACA[String(p.placa || "").replace(/^H\d{3}/i, "")] || null,
+      sw: papelPlaca(p) === "Principal" && hw.versao ? hw.versao.versao : null,
+      pon: /^PON/.test(funcaoPlaca(p.placa) || ""), podeReiniciar: !!p.placa,
+    })),
+  };
+}
+
+async function pons(id, forcar) {
+  const o = oltPublica(id);
+  const r = { em: new Date().toISOString(), avisos: [], pons: [] };
+  let ifs = [];
+  if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
+  else r.avisos.push("Sem community SNMP: estado e descrição das portas não são lidos.");
+  const { pons: cont, coleta } = oltcoleta.onusPorPon(o.id);
+  r.coletaEm = coleta && coleta.em;
+  const usados = new Set();
+  const achar = (fsp) => {
+    const n = normFsp(fsp);
+    const k = Object.keys(cont).find((x) => normFsp(x) === n) || Object.keys(cont).find((x) => n && (normFsp(x).endsWith("/" + n) || n.endsWith("/" + normFsp(x))));
+    if (k) usados.add(k);
+    return k ? cont[k] : null;
+  };
+  for (const x of ifs.filter((i) => i.classe === "pon")) {
+    r.pons.push({ fsp: x.fsp, nome: x.nome, descricao: x.descricao, admin: x.admin, status: x.status, onus: achar(x.fsp), tx: null });
+  }
+  // PONs vistas só na coleta (sem SNMP ou nome diferente)
+  // "?" = ONUs autorizadas que a OLT não diz em qual PON estão (Cianet: só aparecem na PON quando registradas)
+  for (const [k, c] of Object.entries(cont)) if (!usados.has(k)) {
+    r.pons.push(k === "?" ? { fsp: "?", nome: "PON não informada", descricao: "ONUs autorizadas que a OLT não liga a uma PON (em geral offline)", admin: null, status: null, onus: c, tx: null, semPon: true }
+      : { fsp: k, nome: k, descricao: "", admin: null, status: null, onus: c, tx: null });
+  }
+  // Huawei: estado da porta e TX pelo Telnet
+  if (olts.ehHuawei(o.tipo) && o.temSenha) {
+    try {
+      const hw = (await huaweiLer(o, ["placas"], forcar)).placas;
+      r.avisos.push(...hw.avisos);
+      for (const p of hw.pons) {
+        let alvo = r.pons.find((x) => normFsp(x.fsp) === normFsp(p.fsp));
+        if (!alvo) { alvo = { fsp: p.fsp, nome: `GPON ${p.fsp}`, descricao: "", admin: null, status: null, onus: achar(p.fsp) }; r.pons.push(alvo); }
+        Object.assign(alvo, { tx: p.tx, estadoOlt: p.estado, laser: p.laser, temp: p.temp, modulo: p.modulo, distanciaMax: p.distanciaMax });
+      }
+    } catch (e) { r.avisos.push("Telnet (estado/TX das PONs): " + e.message); }
+  } else if (!olts.ehHuawei(o.tipo)) r.avisos.push(`TX das PONs: ainda não lido para ${o.tipoNome}.`);
+  r.pons.sort((a, b) => (a.semPon ? 1 : 0) - (b.semPon ? 1 : 0) || cmpFsp(a.fsp, b.fsp));
+  return r;
+}
+
+async function uplinks(id, forcar) {
+  const o = oltPublica(id);
+  const r = { em: new Date().toISOString(), avisos: [], uplinks: [] };
+  if (!o.temCommunity) r.avisos.push("Sem community SNMP: estado, MTU e velocidade das portas não são lidos.");
+  let ifs = [];
+  if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
+  r.uplinks = ifs.filter((x) => x.classe === "uplink").map((x) => ({ fsp: x.fsp, nome: x.nome, descricao: x.descricao, admin: x.admin, status: x.status, mtu: x.mtu, mbps: x.mbps }));
+  if (olts.ehHuawei(o.tipo) && o.temSenha) {
+    // Uma sessão só: VLANs das portas + óptica
+    let hv = null, op = null;
+    try {
+      const h = await huaweiLer(o, ["vlans", "optica"], forcar, r.uplinks);
+      hv = h.vlans; op = h.optica;
+      r.avisos.push(...hv.avisos, ...op.avisos);
+    } catch (e) { r.avisos.push("Telnet (VLANs e óptica das uplinks): " + e.message); }
+    // Uplink que só aparece na configuração (sem SNMP)
+    if (hv) for (const k of Object.keys(hv.cfg.portas)) if (!r.uplinks.some((u) => normFsp(u.fsp) === k)) r.uplinks.push({ fsp: k, nome: `ethernet${k}`, descricao: "", admin: null, status: null, mtu: null, mbps: null });
+    for (const u of r.uplinks) {
+      const tag = hv ? hv.cfg.portas[normFsp(u.fsp)] || [] : null;
+      if (!tag) continue;
+      const nat = hv.cfg.nativa[normFsp(u.fsp).split("/")[2]] || 1;
+      // Sem "port vlan": a porta fica só na VLAN nativa (1, sem tag) = Access
+      u.vlans = tag.length ? tag.map((v) => ({ vlan: v, modo: v === nat ? "untag" : "tag" })) : [{ vlan: nat, modo: "untag" }];
+      u.vlansTxt = faixas(tag);
+      u.nativa = nat;
+      u.modo = modoPorta(tag, nat);
+    }
+    if (op) for (const u of r.uplinks) Object.assign(u, op.optica[normFsp(u.fsp)] || {});
+  } else if (!olts.ehHuawei(o.tipo)) r.avisos.push(`VLANs e óptica das uplinks: ainda não lidas para ${o.tipoNome}.`);
+  r.uplinks.sort((a, b) => cmpFsp(a.fsp, b.fsp));
+  return r;
+}
+
+async function vlans(id, forcar) {
+  const o = oltPublica(id);
+  if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `As VLANs ainda não são lidas para ${o.tipoNome}.` };
+  if (!o.temSenha) return { suportado: false, motivo: "Cadastre usuário e senha Telnet da OLT para ler as VLANs." };
+  const hv = (await huaweiLer(o, ["vlans"], forcar)).vlans;
+  const porVlan = {};
+  for (const [porta, lista] of Object.entries(hv.cfg.portas)) for (const v of lista) (porVlan[v] = porVlan[v] || []).push(porta);
+  const todas = new Map(hv.lista.map((x) => [x.vlan, { ...x }]));
+  for (const [v, c] of Object.entries(hv.cfg.vlans)) if (!todas.has(Number(v))) todas.set(Number(v), { vlan: Number(v), tipo: c.tipo, servicePorts: null });
+  let ups = [];
+  try { if (o.temCommunity) ups = (await ifTabela(o, false)).filter((x) => x.classe === "uplink").map((x) => ({ fsp: normFsp(x.fsp), nome: x.nome, status: x.status })); } catch {}
+  for (const k of Object.keys(hv.cfg.portas)) if (!ups.some((u) => u.fsp === k)) ups.push({ fsp: k, nome: `ethernet${k}`, status: null });
+  return {
+    suportado: true, em: new Date().toISOString(), avisos: hv.avisos,
+    uplinks: ups.sort((a, b) => cmpFsp(a.fsp, b.fsp)),
+    vlans: [...todas.values()].sort((a, b) => a.vlan - b.vlan).map((x) => ({
+      ...x, descricao: (hv.cfg.vlans[x.vlan] || {}).descricao || (hv.cfg.vlans[x.vlan] || {}).nome || "",
+      uplinks: (porVlan[x.vlan] || []).sort(cmpFsp),
+    })),
+  };
+}
+
+// ---------- Escrita (Huawei) ----------
+// Cada ação abre a sua sessão, roda só comandos montados aqui (nada vem pronto do navegador) e devolve a saída.
+async function criarVlan(id, dados, usuario) {
+  const o = oltPublica(id);
+  if (!olts.ehHuawei(o.tipo)) throw bad(`Criar VLAN ainda não é suportado para ${o.tipoNome}.`);
+  const vlan = Number(dados.vlan);
+  if (!Number.isInteger(vlan) || vlan < 2 || vlan > 4093) throw bad("VLAN deve ser um número de 2 a 4093.");
+  const descricao = String(dados.descricao || "").trim();
+  if (descricao && !/^[\w.\-]{1,32}$/.test(descricao)) throw bad("Descrição: até 32 letras, números, ponto, hífen ou sublinhado (sem espaço).");
+  const tipo = ["smart", "standard", "mux"].includes(dados.tipo) ? dados.tipo : "smart";
+  const uplinksPed = [...new Set((Array.isArray(dados.uplinks) ? dados.uplinks : []).map(normFsp))];
+  if (uplinksPed.some((u) => !/^\d+\/\d+\/\d+$/.test(u))) throw bad("Porta uplink inválida.");
+  // Só portas uplink que a OLT mostrou (nunca PON)
+  if (uplinksPed.length) {
+    const conhecidas = new Set((await vlans(id, false)).uplinks.map((u) => u.fsp));
+    const fora = uplinksPed.find((u) => !conhecidas.has(u));
+    if (fora) throw bad(`Porta ${fora} não é uma uplink desta OLT.`);
+  }
+  const passos = [];
+  const res = await olts.sessaoCli(o.id, async (s) => {
+    const cmd = async (c, opt) => { const t = await rodar(s, c, opt); passos.push({ comando: c, saida: t.trim().slice(0, 600), erro: erroDe(t) }); return t; };
+    await cmd("config");
+    const cv = await cmd(`vlan ${vlan} ${tipo}`);
+    const jaExiste = /already exist/i.test(cv);
+    if (erroDe(cv) && !jaExiste) return { ok: false };
+    if (descricao) await cmd(`vlan desc ${vlan} description ${descricao}`);
+    for (const u of uplinksPed) { const [f, sl, p] = u.split("/"); await cmd(`port vlan ${vlan} ${f}/${sl} ${p}`); }
+    await cmd("quit");
+    if (dados.salvar !== false) await cmd("save", { ms: 180000 });
+    return { ok: !passos.some((p) => p.erro && !/already exist/i.test(p.erro)), jaExiste };
+  });
+  esquecer(o.id);
+  console.log(new Date().toISOString(), `OLT ${o.descricao} (${o.ip}): VLAN ${vlan} ${res.jaExiste ? "(já existia) " : ""}criada por ${usuario}` +
+    `${uplinksPed.length ? ` nas uplinks ${uplinksPed.join(", ")}` : ""}${res.ok ? "" : " — com erro: " + (passos.find((p) => p.erro) || {}).erro}`);
+  return { ...res, passos };
+}
+
+async function reiniciarPlaca(id, slot, usuario) {
+  const o = oltPublica(id);
+  if (!olts.ehHuawei(o.tipo)) throw bad(`Reiniciar placa ainda não é suportado para ${o.tipoNome}.`);
+  const sl = Number(slot);
+  const atual = await slots(id, true);
+  const p = atual.slots && atual.slots.find((x) => x.slot === sl);
+  if (!p || !p.placa) throw bad(`Slot ${slot} sem placa nesta OLT.`);
+  const passos = [];
+  await olts.sessaoCli(o.id, async (s) => {
+    const cmd = async (c, opt) => { const t = await rodar(s, c, opt); passos.push({ comando: c, saida: t.trim().slice(0, 600), erro: erroDe(t) }); return t; };
+    await cmd("config");
+    try { await cmd(`board reset 0/${sl}`, { sim: true, ms: 60000 }); }
+    catch (e) {
+      // Reiniciar a controladora derruba a própria sessão Telnet: é o esperado
+      if (/fechada|closed/i.test(e.message)) { passos.push({ comando: `board reset 0/${sl}`, saida: "a OLT fechou a conexão (esperado ao reiniciar a controladora)" }); return; }
+      throw e;
+    }
+    await cmd("quit").catch(() => {});
+  });
+  esquecer(o.id);
+  const erro = (passos.find((x) => x.erro) || {}).erro;
+  console.log(new Date().toISOString(), `OLT ${o.descricao} (${o.ip}): placa 0/${sl} ${p.placa} reiniciada por ${usuario}${erro ? " — erro: " + erro : ""}`);
+  return { ok: !erro, placa: p.placa, passos };
+}
+
+module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca,
+  _teste: { rodar, huaweiLer, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };

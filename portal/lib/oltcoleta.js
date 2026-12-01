@@ -912,6 +912,29 @@ function resumo() {
   return { coletas: db.coletas, status: db.status, intervaloMin: INTERVALO_MIN, intervaloTipo: INTERVALO_TIPO, onus: Object.keys(db.onus).length };
 }
 
+// ONUs por PON da última coleta (aba "Portas PON"): a chave da PON é a parte do índice antes do ":"
+// (Huawei "0/1/0:5" -> "0/1/0"; FiberHome "11/1:5" -> "11/1"; Nokia "1/1/1/2/5" -> "1/1/1/2")
+function ponDoIndex(index, tipo) {
+  const s = String(index || "");
+  if (s.includes(":")) return s.slice(0, s.lastIndexOf(":")).replace(/^[a-z_-]*onu_?/i, "");
+  if (tipo === "nokia") return s.split("/").slice(0, 4).join("/");
+  return s;
+}
+function onusPorPon(oltId) {
+  load();
+  const out = {};
+  for (const [k, x] of Object.entries(db.onus)) {
+    if (!k.startsWith(oltId + "|")) continue;
+    const p = ponDoIndex(x.index, x.oltTipo);
+    const c = (out[p] = out[p] || { total: 0, online: 0, energia: 0, fibra: 0 });
+    c.total++;
+    if (x.online) c.online++;
+    else if (x.causa === "energia") c.energia++;
+    else if (x.causa === "fibra") c.fibra++;
+  }
+  return { pons: out, coleta: db.coletas[oltId] || null, status: db.status[oltId] || null };
+}
+
 // Série de sinal/tráfego da ONU ligada ao aparelho (para os gráficos da página do dispositivo)
 function serieDoAparelho(device, horas = 24) {
   const onu = acharOnu(device);
@@ -935,4 +958,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { coletar, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };
+module.exports = { coletar, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };

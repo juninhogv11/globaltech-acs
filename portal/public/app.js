@@ -1563,72 +1563,382 @@ async function restoreDialog(b) {
   dlg.showModal();
 }
 
-// ---------- OLTs: cadastro e teste de conexão ----------
+// ---------- OLTs: lista e página de cada OLT (abas Detalhes, Slots, Portas PON, Uplink, VLANs) ----------
+// Versão do software pelo sysDescr do último teste (Huawei "...V800R015C00" -> R015; outros "V2.1.0")
+function swDaOlt(o) {
+  const d = ((o.ultimoTeste || {}).snmp || {}).descricao || "";
+  const m = d.match(/V\d{3}(R\d{3})/i) || d.match(/\bV(\d+\.\d+(?:\.\d+)*)\b/i);
+  return m ? m[1] : "";
+}
+// Situação da OLT pela última coleta: good / warn (atrasada) / bad (erro) / none (desligada ou nunca lida)
+function oltSituacao(o, coleta) {
+  if (!o.ativo) return ["none", "consulta desligada"];
+  const c = ((coleta || {}).coletas || {})[o.id];
+  if (!c) return ["none", "ainda não lida"];
+  if (!c.ok) return ["bad", c.erro || "erro na leitura"];
+  if (Date.now() - Date.parse(c.em) > 3 * (o.intervaloMin || 10) * 60000 + 120000) return ["warn", `sem leitura ${timeAgo(c.em)}`];
+  return ["good", `lida ${timeAgo(c.em)}${c.via ? ` via ${c.via === "snmp" ? "SNMP" : "Telnet"}` : ""}`];
+}
+const fabricante = (o) => (o.tipoNome || o.tipo || "").split(" ")[0];
+const OLT_ACAO = {
+  testar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8ZM12 18v4"/></svg>',
+  editar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  ligar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.4 6.6a9 9 0 1 1-12.8 0M12 2v10"/></svg>',
+  apagar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>',
+};
+const oltTesteHtml = (t) => !t ? `<span class="muted">não testada</span>` : `
+  <div>${t.snmp && t.snmp.ok ? `<span class="badge good">SNMP ok</span> <span class="muted">${esc(t.snmp.nome || "")}</span>` : `<span class="badge bad">SNMP</span> <span class="muted">${esc((t.snmp || {}).erro || "")}</span>`}</div>
+  <div style="margin-top:4px">${t.telnet && t.telnet.ok ? `<span class="badge good">Telnet ok</span> <span class="muted"><code>${esc(t.telnet.prompt)}</code></span>${t.telnet.enable ? ` <span class="badge ${t.telnet.enable === "ok" ? "good" : "bad"}">enable ${t.telnet.enable === "ok" ? "ok" : ""}</span>${t.telnet.enable !== "ok" ? ` <span class="muted">${esc(t.telnet.enable)}</span>` : ""}` : ""}` : `<span class="badge bad">Telnet</span> <span class="muted">${esc((t.telnet || {}).erro || "")}</span>`}</div>
+  <div class="muted" style="font-size:11.5px">${timeAgo(t.em)}</div>`;
+
+// Ações da OLT (usadas na lista e na página da OLT)
+async function oltAcao(acao, o, tipos, extra) {
+  if (acao === "editar") return oltForm(o, tipos, extra);
+  try {
+    if (acao === "testar") {
+      const r = await api(`/olts/${enc(o.id)}/testar`, { method: "POST", loading: "Testando SNMP e Telnet na OLT…" });
+      toast(`SNMP: ${r.snmp.ok ? "ok" : "falhou"} · Telnet: ${r.telnet.ok ? "ok" : "falhou"}`, !(r.snmp.ok && r.telnet.ok));
+    } else if (acao === "ligar") {
+      if (o.ativo && !confirm(`Desligar a consulta da OLT ${o.descricao}?\n\nO portal para de ler esta OLT (ONUs, sinal e quedas) até ser ligada de novo. Nada muda na OLT.`)) return;
+      await api(`/olts/${enc(o.id)}/ativo`, { method: "POST", body: { ativo: !o.ativo }, loading: o.ativo ? "Desligando…" : "Ligando…" });
+      toast(o.ativo ? `Consulta da OLT ${o.descricao} desligada.` : `Consulta da OLT ${o.descricao} ligada: lida na próxima coleta (até 1 min).`);
+    } else if (acao === "apagar") {
+      if (!confirm(`Apagar a OLT ${o.descricao} (${o.ip}) do portal?\n\nIsso não mexe na OLT, só remove o cadastro.`)) return;
+      await api(`/olts/${enc(o.id)}`, { method: "DELETE", loading: "Apagando…" });
+      toast("OLT removida.");
+      if (location.hash.startsWith("#/olt/")) { location.hash = "#/olts"; return; }
+    } else if (acao === "coletar") {
+      await api("/olts/coletar", { method: "POST", loading: "Lendo as ONUs nas OLTs (pode levar até 1 min)…" });
+      toast("Leitura concluída.");
+    }
+    route(true);
+  } catch (e) { toast(e.message, true); }
+}
+
+let oltFiltro = { q: "", st: "", fab: "" };
 async function pageOlts() {
   const { olts, tipos, coleta, intervalos, rxTelnetTipos } = await api("/olts");
   const extra = { intervalos, rxTelnetTipos };
-  const col = (id) => {
-    const c = ((coleta || {}).coletas || {})[id];
-    if (!c) return `<span class="muted">ainda não lida</span>`;
-    if (!c.ok) return `<span class="badge bad">erro</span> <span class="muted">${esc(c.erro || "")}</span>`;
-    return `${c.onus} ONUs · <b style="color:var(--good)">${c.online}</b> online<br><span class="muted">offline: ${c.energia} sem energia · ${c.fibra} sem fibra · ${c.onus - c.online - c.energia - c.fibra} outros</span>
-      ${c.offsetMin && Math.abs(c.offsetMin) > 5 ? `<br><span style="color:var(--warn);font-size:12px">relógio da OLT ${c.offsetMin > 0 ? "adiantado" : "atrasado"} ${Math.round(Math.abs(c.offsetMin) / 60)} h (corrigido)</span>` : ""}
-      <div class="muted" style="font-size:11.5px">${timeAgo(c.em)}${c.via ? ` · via ${c.via === "snmp" ? "SNMP" : "Telnet"}` : ""}${c.segundos != null ? ` em ${c.segundos} s` : ""}</div>
-      ${c.snmpErro ? `<div style="color:var(--warn);font-size:11.5px">SNMP falhou, lida pelo Telnet: ${esc(c.snmpErro)}</div>` : ""}`;
-  };
-  const teste = (t) => !t ? `<span class="muted">não testada</span>` : `
-    <div>${t.snmp && t.snmp.ok ? `<span class="badge good">SNMP ok</span> <span class="muted">${esc(t.snmp.nome || "")}</span>` : `<span class="badge bad">SNMP</span> <span class="muted">${esc((t.snmp || {}).erro || "")}</span>`}</div>
-    <div style="margin-top:4px">${t.telnet && t.telnet.ok ? `<span class="badge good">Telnet ok</span> <span class="muted"><code>${esc(t.telnet.prompt)}</code></span>${t.telnet.enable ? ` <span class="badge ${t.telnet.enable === "ok" ? "good" : "bad"}">enable ${t.telnet.enable === "ok" ? "ok" : ""}</span>${t.telnet.enable !== "ok" ? ` <span class="muted">${esc(t.telnet.enable)}</span>` : ""}` : ""}` : `<span class="badge bad">Telnet</span> <span class="muted">${esc((t.telnet || {}).erro || "")}</span>`}</div>
-    <div class="muted" style="font-size:11.5px">${timeAgo(t.em)}</div>`;
+  const status = (coleta || {}).status || {};
+  const fabs = [...new Set(olts.map(fabricante))].sort();
   view.innerHTML = `
     <div class="page-head"><h1>OLTs</h1><span class="muted">${olts.length} cadastrada(s)</span>
       <button class="btn" id="olt-coletar" style="margin-left:auto">Ler ONUs agora</button>
-      <button class="btn primary" id="olt-nova">Cadastrar OLT</button></div>
-    <div class="card" style="margin-bottom:16px"><p style="margin:0">As OLTs cadastradas aqui serão lidas pelo portal (SNMP e Telnet, só leitura) para trazer os alarmes de
-      <b>dying gasp</b> (falta de energia na ONU) e <b>LOS</b> (perda de fibra). Senha e community ficam criptografadas no servidor e não aparecem na tela.</p></div>
-    <div class="card">${olts.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>OLT</th><th>Tipo</th><th>IP</th><th>SNMP</th><th>Telnet</th><th>Último teste</th><th>ONUs (ZTE e Nokia por SNMP com Telnet de reserva, V-SOL por Telnet, FiberHome, Huawei e Cianet por SNMP)</th><th></th></tr></thead>
-      <tbody>${olts.map((o) => `<tr class="${o.ativo ? "" : "olt-desligada"}">
-        <td><b>${esc(o.descricao)}</b>
-          <div style="margin-top:4px">${o.ativo ? `<span class="badge good">consulta ativa</span>` : `<span class="badge">consulta desligada</span>`}</div>
-          <div class="muted" style="font-size:11.5px;margin-top:2px">a cada ${o.intervaloMin} min${(rxTelnetTipos || []).includes(o.tipo) ? ` · RX pelo Telnet ${o.rxTelnet ? "ligado" : "desligado"}` : ""}</div></td>
-        <td>${esc(o.tipoNome)}</td><td><code>${esc(o.ip)}</code></td>
-        <td>v${esc(o.snmpVersao)} · porta ${o.snmpPorta}<br><span class="muted">${o.temCommunity ? "community ••••••" : "sem community"}</span></td>
-        <td>${esc(o.protocolo === "ssh" ? "SSH" : "Telnet")} · porta ${o.telnetPorta}<br><span class="muted">${esc(o.usuario || "sem usuário")} ${o.temSenha ? "· senha ••••••" : "· sem senha"}${o.temSenhaAdmin ? " · admin ••••••" : ""}</span></td>
-        <td>${teste(o.ultimoTeste)}</td>
-        <td>${o.ativo ? col(o.id) : `<span class="muted">não é lida enquanto a consulta estiver desligada</span>`}</td>
-        <td style="white-space:nowrap"><button class="btn sm" data-olt-ativo="${esc(o.id)}">${o.ativo ? "Desligar" : "Ligar"}</button>
-          <button class="btn sm" data-olt-testar="${esc(o.id)}">Testar</button>
-          <button class="btn sm" data-olt-editar="${esc(o.id)}">Editar</button>
-          <button class="btn sm danger" data-olt-apagar="${esc(o.id)}">Apagar</button></td></tr>`).join("")}</tbody>
-    </table></div>` : `<div class="empty">Nenhuma OLT cadastrada.</div>`}</div>`;
-
-  $("#olt-nova").addEventListener("click", () => oltForm(null, tipos, extra));
-  $("#olt-coletar").addEventListener("click", async () => {
-    try { await api("/olts/coletar", { method: "POST", loading: "Lendo as ONUs nas OLTs (pode levar até 1 min)…" }); toast("Leitura concluída."); route(true); } catch (e) { toast(e.message, true); }
+      <button class="btn primary" id="olt-nova">+ Cadastrar OLT</button></div>
+    <div class="card olt-filtros">
+      <label>Buscar<input type="search" id="olt-q" placeholder="Nome, IP, porta, modelo" value="${esc(oltFiltro.q)}"></label>
+      <label>Situação<select id="olt-st">${[["", "Todas"], ["good", "Lida (ok)"], ["warn", "Leitura atrasada"], ["bad", "Com erro"], ["none", "Desligada / não lida"]].map(([v, n]) => `<option value="${v}" ${oltFiltro.st === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label>Fabricante<select id="olt-fab"><option value="">Todos</option>${fabs.map((f) => `<option ${oltFiltro.fab === f ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></label>
+      <button class="btn sm" id="olt-limpar">✕ Limpar filtros</button>
+    </div>
+    <div class="card">${olts.length ? `<div class="table-wrap"><table class="olt-tab">
+      <thead><tr><th></th><th>Nº</th><th title="Situação da última leitura">●</th><th>Nome</th><th>IP</th><th>Telnet</th><th>SNMP</th><th>Modelo</th><th>Versão</th><th>ONUs online</th><th>Temp.</th><th>Ligada há</th><th style="text-align:right">Ações</th></tr></thead>
+      <tbody id="olt-corpo"></tbody></table></div>
+      <p class="muted" id="olt-vazio" hidden style="margin:14px 0 0">Nenhuma OLT com esses filtros.</p>`
+    : `<div class="empty">Nenhuma OLT cadastrada.</div>`}
+      <p class="muted" style="font-size:12px;margin:12px 0 0">O portal lê as OLTs por SNMP e Telnet (dying gasp, LOS, sinal). Senha e community ficam criptografadas no servidor e não aparecem na tela.
+        Clique na OLT para ver placas, portas PON, uplinks e VLANs.</p></div>`;
+  const linhas = olts.map((o, i) => {
+    const [nivel, txt] = oltSituacao(o, coleta);
+    const c = o.ativo ? ((coleta || {}).coletas || {})[o.id] : null;
+    const s = o.ativo ? status[o.id] || {} : {};
+    const pct = c && c.ok && c.onus ? Math.round((c.online / c.onus) * 100) : null;
+    const tNivel = s.temp == null ? "" : s.nivel || "";
+    return { o, nivel, busca: `${o.descricao} ${o.ip} ${o.telnetPorta} ${o.snmpPorta} ${o.tipoNome}`.toLowerCase(), html: `
+      <tr class="click ${o.ativo ? "" : "olt-desligada"}" data-olt="${esc(o.id)}">
+        <td><a class="btn sm primary" href="#/olt/${enc(o.id)}">Ver</a></td>
+        <td class="muted">${i + 1}</td>
+        <td><span class="olt-dot ${nivel}" title="${esc(txt)}"></span></td>
+        <td><b>${esc(o.descricao)}</b>${!o.ativo ? ` <span class="badge">desligada</span>` : ""}</td>
+        <td><code>${esc(o.ip)}</code></td><td>${o.telnetPorta}</td><td>${o.snmpPorta}</td>
+        <td>${esc(o.tipoNome)}</td><td>${esc(swDaOlt(o)) || `<span class="muted">—</span>`}</td>
+        <td>${pct != null ? `<div class="olt-carga ${pct < 75 ? "bad" : pct < 90 ? "warn" : "good"}" title="${c.energia} sem energia · ${c.fibra} sem fibra · ${c.onus - c.online - c.energia - c.fibra} outros"><span><b>${c.online}</b>/${c.onus}</span><i><u style="width:${pct}%"></u></i></div>`
+          : c && !c.ok ? `<span class="olt-err" title="${esc(c.erro || "")}">erro na leitura</span>` : `<span class="muted">—</span>`}</td>
+        <td>${s.temp != null ? `<span class="olt-temp ${tNivel}">${Math.round(s.temp)}°C</span>` : `<span class="muted">—</span>`}</td>
+        <td>${s.ligadoSeg != null ? `<span class="olt-up">${fmtLigada(s.ligadoSeg)}</span>` : c && c.ligadoSeg != null ? `<span class="olt-up">${fmtLigada(c.ligadoSeg)}</span>` : `<span class="muted">—</span>`}</td>
+        <td class="olt-acoes">
+          <button class="ico-btn" data-acao="testar" data-id="${esc(o.id)}" title="Testar SNMP e Telnet">${OLT_ACAO.testar}</button>
+          <button class="ico-btn" data-acao="editar" data-id="${esc(o.id)}" title="Editar cadastro">${OLT_ACAO.editar}</button>
+          <button class="ico-btn ${o.ativo ? "" : "off"}" data-acao="ligar" data-id="${esc(o.id)}" title="${o.ativo ? "Desligar a consulta" : "Ligar a consulta"}">${OLT_ACAO.ligar}</button>
+          <button class="ico-btn danger" data-acao="apagar" data-id="${esc(o.id)}" title="Apagar do portal">${OLT_ACAO.apagar}</button></td></tr>` };
   });
-  view.querySelectorAll("[data-olt-editar]").forEach((b) => b.addEventListener("click", () => oltForm(olts.find((o) => o.id === b.dataset.oltEditar), tipos, extra)));
-  view.querySelectorAll("[data-olt-ativo]").forEach((b) => b.addEventListener("click", async () => {
-    const o = olts.find((x) => x.id === b.dataset.oltAtivo);
-    if (o.ativo && !confirm(`Desligar a consulta da OLT ${o.descricao}?\n\nO portal para de ler esta OLT (ONUs, sinal e quedas) até ser ligada de novo. Nada muda na OLT.`)) return;
+  const desenhar = () => {
+    const corpo = $("#olt-corpo");
+    if (!corpo) return;
+    const q = oltFiltro.q.trim().toLowerCase();
+    const vis = linhas.filter((x) => (!q || x.busca.includes(q)) && (!oltFiltro.st || x.nivel === oltFiltro.st) && (!oltFiltro.fab || fabricante(x.o) === oltFiltro.fab));
+    corpo.innerHTML = vis.map((x) => x.html).join("");
+    $("#olt-vazio").hidden = vis.length > 0;
+  };
+  desenhar();
+  if (olts.length) {
+    $("#olt-q").addEventListener("input", (e) => { oltFiltro.q = e.target.value; desenhar(); });
+    $("#olt-st").addEventListener("change", (e) => { oltFiltro.st = e.target.value; desenhar(); });
+    $("#olt-fab").addEventListener("change", (e) => { oltFiltro.fab = e.target.value; desenhar(); });
+    $("#olt-limpar").addEventListener("click", () => { oltFiltro = { q: "", st: "", fab: "" }; route(true); });
+  }
+  $("#olt-nova").addEventListener("click", () => oltForm(null, tipos, extra));
+  $("#olt-coletar").addEventListener("click", () => oltAcao("coletar"));
+  const corpo = $("#olt-corpo");
+  if (corpo) corpo.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-acao]");
+    if (b) return oltAcao(b.dataset.acao, olts.find((o) => o.id === b.dataset.id), tipos, extra);
+    const tr = e.target.closest("tr[data-olt]");
+    if (tr && !e.target.closest("a,button")) location.hash = "#/olt/" + enc(tr.dataset.olt);
+  });
+}
+
+// ---------- Página da OLT ----------
+const OLT_ABAS = [["detalhes", "Detalhes"], ["slots", "Slots"], ["pons", "Portas PON"], ["uplink", "Uplink"], ["vlans", "VLANs"]];
+async function pageOlt(id, params) {
+  const aba = OLT_ABAS.some(([k]) => k === params.get("aba")) ? params.get("aba") : "detalhes";
+  const r = await api("/olts");
+  const o = r.olts.find((x) => x.id === id);
+  if (!o) { view.innerHTML = `<div class="error-box">OLT não encontrada. <a href="#/olts">Voltar para a lista</a></div>`; return; }
+  $("#page-title").textContent = o.descricao;
+  const [nivel, txt] = oltSituacao(o, r.coleta);
+  view.innerHTML = `
+    <div class="olt-cab">
+      <a class="btn" href="#/olts">‹ Lista de OLTs</a>
+      <span class="olt-cab-ico">${OLT_ICON}</span>
+      <div><h1>${esc(o.descricao)}</h1><div class="muted"><span class="olt-dot ${nivel}"></span> ${esc(txt)} · ${esc(o.tipoNome)} · <code>${esc(o.ip)}</code></div></div>
+    </div>
+    <nav class="olt-abas">${OLT_ABAS.map(([k, n]) => `<a href="#/olt/${enc(id)}?aba=${k}" class="${k === aba ? "on" : ""}">${n}</a>`).join("")}</nav>
+    <div id="olt-aba"></div>`;
+  const box = $("#olt-aba");
+  const abas = { detalhes: oltAbaDetalhes, slots: oltAbaSlots, pons: oltAbaPons, uplink: oltAbaUplink, vlans: oltAbaVlans };
+  await abas[aba](o, r, box);
+}
+
+// Carrega uma aba (GET) e desenha; o botão [data-atualizar] lê de novo na OLT (sem o cache de 1-2 min do servidor)
+async function oltCarregar(box, url, msg, desenhar, forcar = false) {
+  const hash = location.hash;
+  box.innerHTML = `<div class="card"><div class="empty"><span class="ov-spinner olt-spin"></span> ${esc(msg)}</div></div>`;
+  let d;
+  try { d = await api(url + (forcar ? "?atualizar=1" : "")); }
+  catch (e) { if (location.hash === hash) box.innerHTML = `<div class="error-box">Erro ao ler a OLT: ${esc(e.message)} <button class="btn sm" data-atualizar style="margin-left:8px">Tentar de novo</button></div>`; }
+  if (location.hash !== hash) return; // trocou de página enquanto lia
+  if (d) desenhar(d);
+  box.querySelectorAll("[data-atualizar]").forEach((b) => b.addEventListener("click", () => oltCarregar(box, url, msg, desenhar, true)));
+}
+const oltAvisos = (av) => av && av.length ? `<details class="olt-avisos"><summary>${av.length} aviso(s) da leitura</summary><ul>${av.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></details>` : "";
+const oltCabAba = (titulo, d, extraHtml = "") => `<div class="card-head"><h2>${titulo}</h2><span class="muted">${extraHtml}${d && d.em ? `lido ${timeAgo(d.em)}` : ""}
+  <button class="btn sm" data-atualizar>Atualizar</button></span></div>`;
+const oltNaoSuportado = (d) => `<div class="card"><div class="empty">${esc(d.motivo)}</div></div>`;
+// Status de porta: up/down do SNMP ou o texto da OLT
+function portaStatus(s) {
+  if (!s) return `<span class="muted">—</span>`;
+  const t = String(s), ok = /^(up|online|normal)/i.test(t), ruim = /(down|offline|fail|sem módulo)/i.test(t);
+  return `<span class="badge ${ok ? "good" : ruim ? "bad" : "warn"}"><span class="dot"></span>${esc(t)}</span>`;
+}
+const dbm = (v) => (v == null ? `<span class="muted">—</span>` : `${Number(v).toFixed(2)}`);
+// Resultado de uma ação na OLT: comandos enviados e o que a OLT respondeu
+function oltResultado(titulo, r) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog"><h2>${esc(titulo)}</h2>
+    <p>${r.ok ? `<span class="badge good">concluído</span>` : `<span class="badge bad">a OLT recusou um comando</span>`}</p>
+    <pre class="script">${(r.passos || []).map((p) => `<b>&gt; ${esc(p.comando)}</b>\n${esc(p.saida || "")}${p.erro ? `\n<span style="color:#ff8a8a">${esc(p.erro)}</span>` : ""}`).join("\n\n")}</pre>
+    <div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+}
+
+function oltAbaDetalhes(o, r, box) {
+  const c = ((r.coleta || {}).coletas || {})[o.id];
+  const s = ((r.coleta || {}).status || {})[o.id] || {};
+  const extra = { intervalos: r.intervalos, rxTelnetTipos: r.rxTelnetTipos };
+  const linha = (k, v) => `<tr><td class="muted">${k}</td><td class="wrap">${v}</td></tr>`;
+  const segredo = (tem) => (tem ? "•••••••• <span class=\"muted\">(guardada criptografada)</span>" : `<span class="muted">não cadastrada</span>`);
+  box.innerHTML = `<div class="olt-det-grid">
+    <div class="card">
+      <div class="card-head"><h2>Cadastro</h2><span class="muted">
+        <button class="btn sm" data-acao="editar">Editar</button><button class="btn sm" data-acao="testar">Testar conexão</button>
+        <button class="btn sm" data-acao="ligar">${o.ativo ? "Desligar consulta" : "Ligar consulta"}</button></span></div>
+      <table class="olt-kv"><tbody>
+        ${linha("Nome", `<b>${esc(o.descricao)}</b>`)}
+        ${linha("Modelo", esc(o.tipoNome))}
+        ${linha("IP", `<code>${esc(o.ip)}</code>`)}
+        ${linha("Versão do software", esc(((o.ultimoTeste || {}).snmp || {}).descricao || "") || `<span class="muted">use "Testar conexão"</span>`)}
+        ${linha("Acesso", `${o.protocolo === "ssh" ? "SSH" : "Telnet"} · porta ${o.telnetPorta}`)}
+        ${linha("Usuário", o.usuario ? esc(o.usuario) : `<span class="muted">não cadastrado</span>`)}
+        ${linha("Senha", segredo(o.temSenha))}
+        ${linha("Senha admin (enable)", o.temSenhaAdmin ? segredo(true) : `<span class="muted">usa a senha de acesso</span>`)}
+        ${linha("SNMP", `v${esc(o.snmpVersao)} · porta ${o.snmpPorta}`)}
+        ${linha("Community", segredo(o.temCommunity))}
+        ${linha("Consulta", `${o.ativo ? `<span class="badge good">ativa</span>` : `<span class="badge">desligada</span>`} a cada ${o.intervaloMin} min${(r.rxTelnetTipos || []).includes(o.tipo) ? ` · RX pelo Telnet ${o.rxTelnet ? "ligado" : "desligado"}` : ""}`)}
+        ${linha("Último teste", oltTesteHtml(o.ultimoTeste))}
+        ${linha("Alterada", o.alterado ? `${fmtDate(o.alterado)}${o.alteradoPor ? ` por ${esc(o.alteradoPor)}` : ""}` : "—")}
+      </tbody></table>
+    </div>
+    <div class="olt-lado">
+      <div class="card olt-mini">
+        <div><small>ONUs online</small><b>${c && c.ok ? `${c.online}<span>/${c.onus}</span>` : "—"}</b></div>
+        ${c && c.ok ? `<div class="muted" style="font-size:12.5px">${c.energia} sem energia · ${c.fibra} sem fibra · ${c.onus - c.online - c.energia - c.fibra} outros</div>` : c ? `<div class="olt-err">${esc(c.erro || "")}</div>` : ""}
+      </div>
+      <div class="card olt-mini"><div><small>Ligada há</small><b>${s.ligadoSeg != null ? fmtLigada(s.ligadoSeg) : c && c.ligadoSeg != null ? fmtLigada(c.ligadoSeg) : "—"}</b></div></div>
+      <div class="card olt-mini"><div><small>Temperatura</small><b class="olt-temp ${s.nivel || ""}">${s.temp != null ? Math.round(s.temp) + "°C" : "—"}</b></div>
+        ${(s.pontos || []).length ? `<div class="muted" style="font-size:12px">${s.pontos.map((p) => `${esc(p.nome)}: ${Math.round(p.temp)}°C`).join("<br>")}</div>` : ""}</div>
+      <div class="card olt-mini"><div><small>Última leitura</small><b style="font-size:16px">${c ? timeAgo(c.em) : "nunca"}</b></div>
+        <div class="muted" style="font-size:12px">${c && c.via ? `via ${c.via === "snmp" ? "SNMP" : "Telnet"}` : ""}${c && c.segundos != null ? ` em ${c.segundos} s` : ""}</div>
+        <button class="btn sm" data-acao="coletar" style="margin-top:8px">Ler ONUs agora</button></div>
+    </div></div>`;
+  box.querySelectorAll("[data-acao]").forEach((b) => b.addEventListener("click", () => oltAcao(b.dataset.acao, o, r.tipos, extra)));
+}
+
+function oltAbaSlots(o, r, box) {
+  oltCarregar(box, `/olts/${enc(o.id)}/slots`, "Lendo as placas na OLT (Telnet)…", (d) => {
+    if (!d.suportado) { box.innerHTML = oltNaoSuportado(d); return; }
+    const stCls = (s) => /normal/i.test(s) ? "good" : !s || s === "vazio" ? "" : /(fail|fault|mismatch|offline|config)/i.test(s) ? "bad" : "warn";
+    box.innerHTML = `<div class="card">${oltCabAba("Placas (slots)", d, d.versao && d.versao.versao ? `${esc(d.versao.produto || "")} ${esc(d.versao.versao)} · ` : "")}
+      <div class="table-wrap"><table><thead><tr><th>Slot</th><th>Placa</th><th>Função</th><th>Portas</th><th>Software</th><th>Status</th><th>Papel</th><th></th></tr></thead><tbody>
+      ${d.slots.map((s) => `<tr class="${s.placa ? "" : "olt-vazio"}"><td><b>${s.slot}</b></td>
+        <td>${s.placa ? `<code>${esc(s.placa)}</code>` : `<span class="muted">vazio</span>`}</td>
+        <td>${esc(s.funcao || "")}</td><td>${s.portas != null ? s.portas : ""}</td><td>${esc(s.sw || "")}</td>
+        <td>${s.placa ? `<span class="badge ${stCls(s.status)}">${esc(s.status || "—")}</span>` : ""}</td><td>${esc(s.papel || "")}</td>
+        <td style="text-align:right">${s.podeReiniciar ? `<button class="btn sm danger" data-reiniciar="${s.slot}">Reiniciar placa</button>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>${oltAvisos(d.avisos)}</div>`;
+    box.querySelectorAll("[data-reiniciar]").forEach((b) => b.addEventListener("click", async () => {
+      const s = d.slots.find((x) => String(x.slot) === b.dataset.reiniciar);
+      const aviso = s.funcao === "Controladora"
+        ? (s.papel === "Reserva" ? "É a controladora RESERVA: a OLT continua pela principal." : "ATENÇÃO: é a CONTROLADORA. Reiniciá-la reinicia a OLT inteira — TODAS as ONUs caem por vários minutos.")
+        : s.pon ? "Todas as ONUs das portas desta placa vão cair até a placa voltar (1 a 3 minutos)." : "A placa fica fora até terminar de reiniciar.";
+      const conf = prompt(`Reiniciar a placa ${s.placa} do slot ${s.slot} na OLT ${o.descricao}?\n\n${aviso}\n\nPara confirmar, digite o número do slot (${s.slot}):`);
+      if (conf == null) return;
+      if (conf.trim() !== String(s.slot)) return toast("Número do slot não confere: nada foi feito.", true);
+      try {
+        const res = await api(`/olts/${enc(o.id)}/slots/${s.slot}/reiniciar`, { method: "POST", loading: `Reiniciando a placa ${s.placa}…` });
+        oltResultado(`Reiniciar placa ${s.placa} (slot ${s.slot})`, res);
+      } catch (e) { toast(e.message, true); }
+    }));
+  });
+}
+
+function oltAbaPons(o, r, box) {
+  let slotSel = "";
+  const url = `/olts/${enc(o.id)}/pons`, msg = "Lendo as portas PON (SNMP e Telnet)…";
+  const render = (d) => {
+    const slotDe = (p) => { const n = (String(p.fsp).match(/\d+/g) || []); return n.length >= 3 ? n[n.length - 2] : n.length === 2 ? n[0] : ""; };
+    const slotsPon = [...new Set(d.pons.map(slotDe))].filter((x) => x !== "").sort((a, b) => a - b);
+    const desenhar = () => {
+      const lista = d.pons.filter((p) => !slotSel || slotDe(p) === slotSel);
+      const totOn = lista.reduce((a, p) => a + ((p.onus || {}).online || 0), 0), tot = lista.reduce((a, p) => a + ((p.onus || {}).total || 0), 0);
+      box.innerHTML = `<div class="card">${oltCabAba("Portas PON", d, `${lista.length} porta(s) · ${totOn}/${tot} ONUs online · `)}
+        ${slotsPon.length > 1 ? `<div class="toolbar"><label class="olt-sel">Slot <select id="pon-slot"><option value="">Todos</option>${slotsPon.map((s) => `<option ${slotSel === s ? "selected" : ""}>${s}</option>`).join("")}</select></label></div>` : ""}
+        ${lista.length ? `<div class="table-wrap"><table><thead><tr><th>Porta</th><th>Descrição</th><th>Admin</th><th>Status</th><th>ONUs</th><th>Ocupação</th><th>Offline</th><th>TX (dBm)</th><th>Temp.</th></tr></thead><tbody>
+        ${lista.map((p) => {
+          const u = p.onus || { total: 0, online: 0, energia: 0, fibra: 0 };
+          const max = /epon/i.test(p.nome) ? 64 : 128, pct = Math.min(100, Math.round((u.total / max) * 100));
+          const outros = u.total - u.online - u.energia - u.fibra;
+          return `<tr><td><b>${esc(p.nome)}</b>${p.nome !== p.fsp ? `<div class="muted" style="font-size:11.5px">${esc(p.fsp)}</div>` : ""}</td>
+            <td class="wrap">${esc(p.descricao || "") || `<span class="muted">—</span>`}</td>
+            <td>${p.admin ? (p.admin === "ligada" ? "Ligada" : `<span style="color:var(--bad)">Desligada</span>`) : `<span class="muted">—</span>`}</td>
+            <td>${portaStatus(p.estadoOlt || p.status)}${p.laser && !/normal/i.test(p.laser) ? `<div class="muted" style="font-size:11.5px">laser: ${esc(p.laser)}</div>` : ""}</td>
+            <td><span style="color:var(--good);font-weight:600">${u.online}</span> online<div class="muted" style="font-size:12px">total ${u.total}</div></td>
+            <td>${p.semPon ? `<span class="muted">—</span>` : `<div class="olt-ocup ${pct >= 85 ? "bad" : pct >= 70 ? "warn" : ""}"><i style="width:${pct}%"></i><span>${u.total}/${max} (${pct}%)</span></div>`}</td>
+            <td class="muted" style="font-size:12.5px">${u.total - u.online ? `${u.energia} energia · ${u.fibra} fibra${outros ? ` · ${outros} outros` : ""}` : "—"}</td>
+            <td>${dbm(p.tx)}</td><td>${p.temp != null ? `${Math.round(p.temp)}°C` : `<span class="muted">—</span>`}</td></tr>`;
+        }).join("")}</tbody></table></div>` : `<div class="empty">Nenhuma porta PON encontrada (cadastre a community SNMP ou aguarde a primeira leitura das ONUs).</div>`}
+        <p class="muted" style="font-size:12px;margin:10px 0 0">ONUs pela última leitura das ONUs${d.coletaEm ? ` (${timeAgo(d.coletaEm)})` : ""}; estado e descrição pelo SNMP${olts_ehHuawei(o) ? "; TX e estado óptico pelo Telnet (display port state)" : ""}.</p>
+        ${oltAvisos(d.avisos)}</div>`;
+      const sel = $("#pon-slot");
+      if (sel) sel.addEventListener("change", (e) => { slotSel = e.target.value; desenhar(); });
+      // A troca de slot redesenha o cartão: o botão novo precisa do clique de novo (o 1º desenho ganha do oltCarregar)
+      if (redesenho) box.querySelectorAll("[data-atualizar]").forEach((b) => b.addEventListener("click", () => oltCarregar(box, url, msg, render, true)));
+      redesenho = true;
+    };
+    let redesenho = false;
+    desenhar();
+  };
+  oltCarregar(box, url, msg, render);
+}
+const olts_ehHuawei = (o) => String(o.tipo || "").startsWith("huawei_");
+
+function oltAbaUplink(o, r, box) {
+  oltCarregar(box, `/olts/${enc(o.id)}/uplinks`, "Lendo as portas uplink (SNMP e Telnet)…", (d) => {
+    const vel = (m) => (m == null ? "" : m >= 1000 ? `${m / 1000}G` : `${m}M`);
+    box.innerHTML = `<div class="card">${oltCabAba("Portas uplink", d)}
+      ${d.uplinks.length ? `<div class="table-wrap"><table><thead><tr><th>Porta</th><th>Descrição</th><th>Velocidade</th><th>Admin</th><th>Status</th><th>MTU</th><th>Onda</th><th>Sinal (dBm)</th><th>Temp.</th><th>Modo</th><th>VLANs</th></tr></thead><tbody>
+      ${d.uplinks.map((u) => `<tr><td><b>${esc(u.nome)}</b></td>
+        <td class="wrap">${esc(u.descricao || "") || `<span class="muted">—</span>`}</td>
+        <td>${vel(u.mbps) || `<span class="muted">—</span>`}</td>
+        <td>${u.admin ? (u.admin === "ligada" ? "Ligada" : `<span style="color:var(--bad)">Desligada</span>`) : `<span class="muted">—</span>`}</td>
+        <td>${portaStatus(u.status === "up" && u.mbps ? `up ${vel(u.mbps)}` : u.status)}</td>
+        <td>${u.mtu ?? `<span class="muted">—</span>`}</td>
+        <td>${u.onda ? `${u.onda} nm` : `<span class="muted">—</span>`}</td>
+        <td>${u.tx != null || u.rx != null ? `TX ${dbm(u.tx)}<br>RX ${dbm(u.rx)}` : `<span class="muted">—</span>`}</td>
+        <td>${u.temp != null ? `${Math.round(u.temp)}°C` : `<span class="muted">—</span>`}</td>
+        <td>${u.modo ? `<span class="badge">${esc(u.modo)}</span>` : `<span class="muted">—</span>`}</td>
+        <td class="wrap olt-vlans">${u.vlans ? (u.vlans.length ? `${u.vlans.length > 12 ? `<b>${esc(u.vlansTxt)}</b>` : u.vlans.map((v) => `<span class="vtag ${v.modo}" title="${v.modo === "tag" ? "com tag (tagged)" : "sem tag (untagged / nativa)"}">${v.vlan}</span>`).join("")}
+            ${u.nativa && u.nativa !== 1 ? `<div class="muted" style="font-size:11.5px">nativa ${u.nativa}</div>` : ""}` : `<span class="muted">nenhuma</span>`) : `<span class="muted">—</span>`}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">Nenhuma porta uplink encontrada (cadastre a community SNMP da OLT).</div>`}
+      <p class="muted" style="font-size:12px;margin:10px 0 0">Modo: <b>Trunk</b> = VLANs com tag; <b>Access</b> = só a VLAN nativa, sem tag; <b>Hybrid</b> = VLANs com tag + nativa sem tag diferente da 1.
+        Etiquetas: <span class="vtag tag">tag</span> <span class="vtag untag">sem tag</span></p>
+      ${oltAvisos(d.avisos)}</div>`;
+  });
+}
+
+function oltAbaVlans(o, r, box) {
+  const url = `/olts/${enc(o.id)}/vlans`, msg = "Lendo as VLANs na OLT (Telnet)…";
+  const desenhar = (d) => {
+    if (!d.suportado) { box.innerHTML = oltNaoSuportado(d); return; }
+    box.innerHTML = `<div class="card">${oltCabAba(`VLANs <span class="olt-cnt" style="color:var(--muted)">${d.vlans.length}</span>`, d)}
+      <div class="toolbar"><button class="btn primary" id="vlan-nova">+ Criar VLAN</button>
+        <input type="search" id="vlan-q" placeholder="Filtrar por número ou descrição"></div>
+      <div class="table-wrap"><table><thead><tr><th>VLAN</th><th>Descrição</th><th>Tipo</th><th>Atributo</th><th>Uplinks com a VLAN</th><th>ONUs (service-ports)</th></tr></thead>
+      <tbody id="vlan-corpo"></tbody></table></div>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.</p>
+      ${oltAvisos(d.avisos)}</div>`;
+    const corpo = $("#vlan-corpo");
+    const filtrar = (q) => {
+      q = q.trim().toLowerCase();
+      corpo.innerHTML = d.vlans.filter((v) => !q || String(v.vlan).includes(q) || (v.descricao || "").toLowerCase().includes(q)).map((v) => `<tr>
+        <td><b>${v.vlan}</b></td><td>${esc(v.descricao || "") || `<span class="muted">—</span>`}</td><td>${esc(v.tipo || "")}</td><td class="muted">${esc(v.atributo || "")}</td>
+        <td>${v.uplinks.length ? v.uplinks.map((u) => `<code>${esc(u)}</code>`).join(" ") : `<span class="muted">nenhuma</span>`}</td>
+        <td>${v.servicePorts != null ? v.servicePorts : `<span class="muted">—</span>`}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Nenhuma VLAN.</td></tr>`;
+    };
+    filtrar("");
+    $("#vlan-q").addEventListener("input", (e) => filtrar(e.target.value));
+    $("#vlan-nova").addEventListener("click", () => oltVlanForm(o, d, () => oltCarregar(box, url, msg, desenhar, true)));
+  };
+  oltCarregar(box, url, msg, desenhar);
+}
+
+function oltVlanForm(o, d, depois) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog" class="olt-form">
+    <h2>Criar VLAN na OLT ${esc(o.descricao)}</h2>
+    <div class="olt-2">
+      <label>VLAN (2 a 4093)<input name="vlan" type="number" min="2" max="4093" required></label>
+      <label>Tipo<select name="tipo"><option value="smart">smart (padrão)</option><option value="standard">standard</option><option value="mux">mux</option></select></label>
+    </div>
+    <label>Descrição <span class="muted" style="font-weight:400">(sem espaços; ex.: CLIENTES-PPPOE)</span><input name="descricao" maxlength="32" pattern="[A-Za-z0-9_.\\-]{1,32}"></label>
+    <div class="olt-consulta"><b>Passar a VLAN pelas uplinks (com tag)</b>
+      ${d.uplinks.length ? d.uplinks.map((u) => `<label class="olt-chk"><input type="checkbox" name="uplink" value="${esc(u.fsp)}"> <code>${esc(u.nome)}</code> ${u.status ? `<span class="muted">(${esc(u.status)})</span>` : ""}</label>`).join("") : `<p class="muted">Nenhuma uplink lida.</p>`}
+    </div>
+    <label class="olt-chk"><input type="checkbox" name="salvar" checked> Gravar a configuração na OLT depois (<code>save</code>)</label>
+    <p class="muted" style="font-size:12.5px;margin:4px 0 0">O portal envia: <code>vlan N tipo</code>, <code>vlan desc</code>, <code>port vlan N 0/S P</code> para cada uplink marcada e <code>save</code>. A resposta da OLT aparece no fim.</p>
+    <div class="fw-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Criar VLAN</button></div>
+  </form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", async () => {
+    const f = dlg.querySelector("form");
+    const body = { vlan: Number(f.vlan.value), tipo: f.tipo.value, descricao: f.descricao.value.trim(), salvar: f.salvar.checked,
+      uplinks: [...f.querySelectorAll('[name="uplink"]:checked')].map((x) => x.value) };
+    const ok = dlg.returnValue === "ok";
+    dlg.remove();
+    if (!ok) return;
+    if (d.vlans.some((v) => v.vlan === body.vlan) && !body.uplinks.length) return toast(`A VLAN ${body.vlan} já existe nesta OLT.`, true);
+    if (!confirm(`Criar a VLAN ${body.vlan}${body.descricao ? ` (${body.descricao})` : ""} na OLT ${o.descricao}?\n\nUplinks: ${body.uplinks.join(", ") || "nenhuma"}\n${body.salvar ? "A configuração será gravada (save)." : "Sem gravar: some se a OLT reiniciar."}`)) return;
     try {
-      await api(`/olts/${enc(o.id)}/ativo`, { method: "POST", body: { ativo: !o.ativo }, loading: o.ativo ? "Desligando…" : "Ligando…" });
-      toast(o.ativo ? `Consulta da OLT ${o.descricao} desligada.` : `Consulta da OLT ${o.descricao} ligada: lida na próxima coleta (até 1 min).`);
-      route(true);
+      const res = await api(`/olts/${enc(o.id)}/vlans`, { method: "POST", body, loading: `Criando a VLAN ${body.vlan}…` });
+      oltResultado(`VLAN ${body.vlan}${res.jaExiste ? " (já existia)" : ""}`, res);
+      depois();
     } catch (e) { toast(e.message, true); }
-  }));
-  view.querySelectorAll("[data-olt-testar]").forEach((b) => b.addEventListener("click", async () => {
-    try {
-      const r = await api(`/olts/${enc(b.dataset.oltTestar)}/testar`, { method: "POST", loading: "Testando SNMP e Telnet na OLT…" });
-      toast(`SNMP: ${r.snmp.ok ? "ok" : "falhou"} · Telnet: ${r.telnet.ok ? "ok" : "falhou"}`, !(r.snmp.ok && r.telnet.ok));
-      route(true);
-    } catch (e) { toast(e.message, true); }
-  }));
-  view.querySelectorAll("[data-olt-apagar]").forEach((b) => b.addEventListener("click", async () => {
-    const o = olts.find((x) => x.id === b.dataset.oltApagar);
-    if (!confirm(`Apagar a OLT ${o.descricao} (${o.ip}) do portal?\n\nIsso não mexe na OLT, só remove o cadastro.`)) return;
-    try { await api(`/olts/${enc(o.id)}`, { method: "DELETE", loading: "Apagando…" }); toast("OLT removida."); route(true); } catch (e) { toast(e.message, true); }
-  }));
+  });
+  dlg.showModal();
 }
 
 function oltForm(o, tipos, extra = {}) {
@@ -1905,6 +2215,8 @@ async function route(silent = false) {
   if (name !== "device" && speedJob) finishSpeedOverlay();
   if (name === "device" && rest.length) {
     [navKey, title, run] = ["devices", "Dispositivo", () => pageDevice(decodeURIComponent(rest.join("/")))];
+  } else if (name === "olt" && rest.length) {
+    [navKey, title, run] = ["olts", "OLT", () => pageOlt(decodeURIComponent(rest[0]), params)];
   } else {
     [navKey, title, run] = ROUTES[name] || ROUTES[""];
   }
