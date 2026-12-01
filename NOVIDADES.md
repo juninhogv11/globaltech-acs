@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.01-3 — OLT apagada não deixa mais dados para trás
+
+- Ao apagar uma OLT, o portal apaga também as ONUs, o histórico de quedas, a última leitura, a temperatura e os gráficos
+  de sinal dela. As sobras de OLTs apagadas antes desta versão são limpas sozinhas na primeira leitura das OLTs.
+
 ## v2026.12.01-2 — Correção: ONUs da V-SOL na aba Portas PON
 
 - Na OLT **V-SOL**, a aba **Portas PON** listava as ONUs (ex.: `EPON02ONU32`) como se fossem portas da OLT. Agora aparecem

@@ -496,6 +496,7 @@ api.post("/api/olts/:id/ativo", async (req, res) => {
 
 api.delete("/api/olts/:id", async (req, res) => {
   olts.remover(req.params.id);
+  oltcoleta.limparOrfaos(); // ONUs, quedas e séries da OLT apagada
   console.log(new Date().toISOString(), `OLT ${req.params.id} removida por ${req.user.user}`);
   res.json({ ok: true });
 });

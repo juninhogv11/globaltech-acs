@@ -710,10 +710,27 @@ let aparelhosFn = null;
 
 // ---------- Coleta geral ----------
 let rodando = false;
+
+// Apaga o que ficou guardado de OLTs que saíram do cadastro: ONUs, quedas, última leitura, temperatura e séries de sinal.
+// Roda ao apagar uma OLT e no começo de cada coleta (limpa também as sobras de versões antigas, que não apagavam nada).
+function limparOrfaos() {
+  if (rodando) return 0; // a coleta em andamento limpa no começo da próxima
+  load(); loadS();
+  const ids = new Set(olts.listar().map((o) => o.id));
+  const fora = (k) => !ids.has(String(k).split("|")[0]);
+  let n = 0;
+  for (const obj of [db.onus, db.historico, db.coletas, db.status, sdb]) for (const k of Object.keys(obj)) if (fora(k)) { delete obj[k]; n++; }
+  for (const k of Object.keys(hwPons)) if (fora(k)) delete hwPons[k];
+  if (n) { save(); saveS(); }
+  return n;
+}
+
 // forcar = true (botão "Ler ONUs agora"): lê todas, sem esperar o intervalo próprio de cada tipo
 async function coletar(forcar = false) {
   if (rodando) return;
   load();
+  const orfaos = limparOrfaos();
+  if (orfaos) console.log(new Date().toISOString(), `coleta OLT: ${orfaos} registro(s) de OLT apagada removido(s)`);
   // Cada OLT tem o seu intervalo (5, 10 ou 20 min) e pode estar com a consulta desligada; o relógio passa a cada minuto
   // e só lê as que estão na hora (o "Ler ONUs agora" lê todas as ligadas)
   const naHora = olts.listar().filter((o) => {
@@ -958,4 +975,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { coletar, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };
+module.exports = { coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };
