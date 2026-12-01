@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.01-2 — Correção: ONUs da V-SOL na aba Portas PON
+
+- Na OLT **V-SOL**, a aba **Portas PON** listava as ONUs (ex.: `EPON02ONU32`) como se fossem portas da OLT. Agora aparecem
+  só as portas PON de verdade (`EPON0/1`, `EPON0/2`…).
+
 ## v2026.12.01 — OLTs: lista nova e página da OLT com abas
 
 - **Lista de OLTs** reorganizada: situação da última leitura (bolinha), nome, IP, portas Telnet/SNMP, modelo, versão,

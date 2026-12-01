@@ -42,8 +42,9 @@ const IF = {
   nome: "1.3.6.1.2.1.31.1.1.1.1", mbps: "1.3.6.1.2.1.31.1.1.1.15", alias: "1.3.6.1.2.1.31.1.1.1.18",
 };
 const OPER = { 1: "up", 2: "down", 3: "teste", 5: "inativa", 6: "sem módulo", 7: "down" };
-// Interfaces de ONU, VLAN, loopback, gerência etc. ficam fora das abas
-const IGNORAR_IF = /(:\d|\bonu\b|onu_|gpon-onu|epon-onu|\bont\b|vlan|loop|null|meth|mgmt|manage|console|aux|tunnel|virtual|nve|cpu|inband|bridge|sub-?if|\.\d+$)/i;
+// Interfaces de ONU, VLAN, loopback, gerência etc. ficam fora das abas.
+// V-SOL: a interface da ONU tem o nome "EPON02ONU32" (ONU colado no número)
+const IGNORAR_IF = /(:\d|\bonu\b|onu_|onu ?\d|\bont ?\d|gpon-onu|epon-onu|\bont\b|vlan|loop|null|meth|mgmt|manage|console|aux|tunnel|virtual|nve|cpu|inband|bridge|sub-?if|\.\d+$)/i;
 const EH_PON = /(xgs-?pon|xg-?pon|gpon|epon|\bpon\b)/i;
 const EH_ETH = /(ether|\bge\b|xge|gei|xgei|10ge|40ge|100ge|giga|uplink|\beth\b|eth\d|^ge\d|^xg\d)/i;
 
