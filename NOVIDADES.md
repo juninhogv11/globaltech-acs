@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-2 — Criar VLAN nas OLTs V-SOL
+
+- Nas OLTs **V-SOL**, a aba **VLANs** ganhou o botão **Criar VLAN**: informe o VLAN ID, a descrição e o tipo na interface
+  (com tag ou sem tag) e marque as interfaces GE. O portal envia os comandos pelo Telnet, grava a configuração (`write`) e sai;
+  no fim mostra cada comando com a resposta da OLT. Só grava se nenhum comando der erro. Fica registrado no log com o usuário.
+- Correção: descrições de VLAN que caíam logo depois de uma quebra de página da V-SOL não apareciam na aba VLANs.
+
 ## v2026.12.02 — OLTs V-SOL: portas e VLANs pelo Telnet
 
 - Nas OLTs **V-SOL**, as abas da OLT passam a ler tudo pelo Telnet, sem SNMP (o SNMP da V-SOL trava com leituras grandes):

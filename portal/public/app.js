@@ -1906,20 +1906,26 @@ function oltAbaVlans(o, r, box) {
 }
 
 function oltVlanForm(o, d, depois) {
+  const vsol = d.formulario === "vsol";
   const dlg = document.createElement("dialog");
   dlg.className = "fw-dialog";
   dlg.innerHTML = `<form method="dialog" class="olt-form">
     <h2>Criar VLAN na OLT ${esc(o.descricao)}</h2>
     <div class="olt-2">
-      <label>VLAN (2 a 4093)<input name="vlan" type="number" min="2" max="4093" required></label>
-      <label>Tipo<select name="tipo"><option value="smart">smart (padrão)</option><option value="standard">standard</option><option value="mux">mux</option></select></label>
+      <label>VLAN (2 a ${vsol ? 4094 : 4093})<input name="vlan" type="number" min="2" max="${vsol ? 4094 : 4093}" required></label>
+      ${vsol ? `<label>Tipo na interface<select name="tipo"><option value="tagged">tagged — com tag (padrão)</option><option value="untagged">untagged — sem tag</option></select></label>`
+        : `<label>Tipo<select name="tipo"><option value="smart">smart (padrão)</option><option value="standard">standard</option><option value="mux">mux</option></select></label>`}
     </div>
     <label>Descrição <span class="muted" style="font-weight:400">(sem espaços; ex.: CLIENTES-PPPOE)</span><input name="descricao" maxlength="32" pattern="[A-Za-z0-9_.\\-]{1,32}"></label>
-    <div class="olt-consulta"><b>Passar a VLAN pelas uplinks (com tag)</b>
-      ${d.uplinks.length ? d.uplinks.map((u) => `<label class="olt-chk"><input type="checkbox" name="uplink" value="${esc(u.fsp)}"> <code>${esc(u.nome)}</code> ${u.status ? `<span class="muted">(${esc(u.status)})</span>` : ""}</label>`).join("") : `<p class="muted">Nenhuma uplink lida.</p>`}
+    <div class="olt-consulta"><b>${vsol ? "Interfaces que vão levar a VLAN" : "Passar a VLAN pelas uplinks (com tag)"}</b>
+      ${d.uplinks.length ? d.uplinks.map((u) => `<label class="olt-chk"><input type="checkbox" name="uplink" value="${esc(u.fsp)}" ${vsol && u.modo && u.modo !== "hybrid" ? "disabled" : ""}> <code>${esc(u.nome)}</code>
+        ${u.descricao ? `<span class="muted">${esc(u.descricao)}</span>` : ""} ${u.status ? `<span class="muted">(${esc(u.status)})</span>` : ""}
+        ${vsol && u.modo && u.modo !== "hybrid" ? `<span class="muted">(modo ${esc(u.modo)}: não suportado)</span>` : ""}</label>`).join("") : `<p class="muted">Nenhuma porta lida.</p>`}
     </div>
-    <label class="olt-chk"><input type="checkbox" name="salvar" checked> Gravar a configuração na OLT depois (<code>save</code>)</label>
-    <p class="muted" style="font-size:12.5px;margin:4px 0 0">O portal envia: <code>vlan N tipo</code>, <code>vlan desc</code>, <code>port vlan N 0/S P</code> para cada uplink marcada e <code>save</code>. A resposta da OLT aparece no fim.</p>
+    <label class="olt-chk"><input type="checkbox" name="salvar" checked> Gravar a configuração na OLT depois (<code>${vsol ? "write" : "save"}</code>)</label>
+    <p class="muted" style="font-size:12.5px;margin:4px 0 0">${vsol
+      ? `O portal envia pelo Telnet: <code>configure terminal</code>, <code>vlan N</code>, <code>description</code>, <code>interface gigabitethernet 0/P</code> + <code>switchport hybrid vlan N tagged|untagged</code> em cada interface marcada, <code>write</code> e sai.`
+      : `O portal envia: <code>vlan N tipo</code>, <code>vlan desc</code>, <code>port vlan N 0/S P</code> para cada uplink marcada e <code>save</code>.`} A resposta da OLT aparece no fim.</p>
     <div class="fw-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Criar VLAN</button></div>
   </form>`;
   document.body.appendChild(dlg);
@@ -1931,7 +1937,7 @@ function oltVlanForm(o, d, depois) {
     dlg.remove();
     if (!ok) return;
     if (d.vlans.some((v) => v.vlan === body.vlan) && !body.uplinks.length) return toast(`A VLAN ${body.vlan} já existe nesta OLT.`, true);
-    if (!confirm(`Criar a VLAN ${body.vlan}${body.descricao ? ` (${body.descricao})` : ""} na OLT ${o.descricao}?\n\nUplinks: ${body.uplinks.join(", ") || "nenhuma"}\n${body.salvar ? "A configuração será gravada (save)." : "Sem gravar: some se a OLT reiniciar."}`)) return;
+    if (!confirm(`Criar a VLAN ${body.vlan}${body.descricao ? ` (${body.descricao})` : ""} na OLT ${o.descricao}?\n\n${vsol ? `Interfaces (${body.tipo})` : "Uplinks"}: ${body.uplinks.map((u) => (vsol ? "GE" + u : u)).join(", ") || "nenhuma"}\n${body.salvar ? `A configuração será gravada (${vsol ? "write" : "save"}).` : "Sem gravar: some se a OLT reiniciar."}`)) return;
     try {
       const res = await api(`/olts/${enc(o.id)}/vlans`, { method: "POST", body, loading: `Criando a VLAN ${body.vlan}…` });
       oltResultado(`VLAN ${body.vlan}${res.jaExiste ? " (já existia)" : ""}`, res);

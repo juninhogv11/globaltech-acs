@@ -87,7 +87,8 @@ const ERRO_CLI = /^\s*(% ?.*(unknown command|error|incomplete|invalid|parameter|
 // Executa um comando; responde "y" às confirmações (y/n) quando sim = true (senão responde "n" e falha)
 async function rodar(s, cmd, { ms = 30000, sim = false } = {}) {
   // "quit" fora de um modo (config...) desconecta a Huawei ("Are you sure to log out? (y/n)"): só sai de modo
-  if (cmd === "quit" && s.ultimoPrompt && !/\(config/i.test(s.ultimoPrompt)) return "";
+  // (vale também para o "exit" da V-SOL, que no modo enable encerra a sessão)
+  if ((cmd === "quit" || cmd === "exit") && s.ultimoPrompt && !/\(config/i.test(s.ultimoPrompt)) return "";
   s.enviar(cmd);
   const pr = s.promptRe || /[>#]\s*$/;
   const fim = new RegExp(`${pr.source}|${YN_RE.source}`);
@@ -98,7 +99,8 @@ async function rodar(s, cmd, { ms = 30000, sim = false } = {}) {
     todo += "\n" + t;
     if (!sim) throw new Error(`a OLT pediu confirmação para "${cmd}" e o portal respondeu não`);
   }
-  const linhas = todo.split("\n");
+  // V-SOL apaga o "--More--" com retrocessos (\b) e espaços, que ficam no começo da linha seguinte (ex.: "\b\b…vlan 3999")
+  const linhas = todo.replace(/\x08/g, "").split("\n");
   if (linhas.length && linhas[0].includes(cmd.trim())) linhas.shift();
   s.ultimoPrompt = (linhas.pop() || "").trim(); // ex.: "MA5608T(config-if-mcu-0/2)#"
   return linhas.join("\n");
@@ -311,7 +313,7 @@ function lerVsolConfig(txt) {
   const portas = {}, pons = {}, vlans = {};
   let cur = null;
   for (const bruta of String(txt).split("\n")) {
-    const l = bruta.trim();
+    const l = bruta.replace(//g, "").trim();
     let m;
     if (!l || l === "!") { cur = null; continue; }
     if ((m = l.match(/^interface (gigabitethernet|xgigabitethernet|tengigabitethernet|ethernet|ge|xge) (\d+\/\d+)$/i))) {
@@ -532,8 +534,8 @@ async function vlansVsol(o, forcar) {
   const porVlan = {};
   for (const p of Object.values(v.cfg.portas)) for (const x of new Set([...p.tagged, ...p.untagged])) (porVlan[x] = porVlan[x] || []).push(p.porta);
   return {
-    suportado: true, podeCriar: false, em: new Date().toISOString(), avisos: v.avisos,
-    uplinks: Object.values(v.cfg.portas).map((p) => ({ fsp: p.porta, nome: p.nome, status: null })),
+    suportado: true, podeCriar: true, formulario: "vsol", em: new Date().toISOString(), avisos: v.avisos,
+    uplinks: Object.values(v.cfg.portas).map((p) => ({ fsp: p.porta, nome: p.nome, status: null, descricao: p.descricao || "", modo: p.modo || null })),
     vlans: Object.values(v.cfg.vlans).sort((a, b) => a.vlan - b.vlan).map((x) => ({ vlan: x.vlan, descricao: x.descricao || "", tipo: "", atributo: "",
       servicePorts: null, uplinks: (porVlan[x.vlan] || []).sort(cmpFsp) })),
   };
@@ -553,7 +555,7 @@ async function vlans(id, forcar) {
   try { if (o.temCommunity) ups = (await ifTabela(o, false)).filter((x) => x.classe === "uplink").map((x) => ({ fsp: normFsp(x.fsp), nome: x.nome, status: x.status })); } catch {}
   for (const k of Object.keys(hv.cfg.portas)) if (!ups.some((u) => u.fsp === k)) ups.push({ fsp: k, nome: `ethernet${k}`, status: null });
   return {
-    suportado: true, podeCriar: true, em: new Date().toISOString(), avisos: hv.avisos,
+    suportado: true, podeCriar: true, formulario: "huawei", em: new Date().toISOString(), avisos: hv.avisos,
     uplinks: ups.sort((a, b) => cmpFsp(a.fsp, b.fsp)),
     vlans: [...todas.values()].sort((a, b) => a.vlan - b.vlan).map((x) => ({
       ...x, descricao: (hv.cfg.vlans[x.vlan] || {}).descricao || (hv.cfg.vlans[x.vlan] || {}).nome || "",
@@ -564,8 +566,58 @@ async function vlans(id, forcar) {
 
 // ---------- Escrita (Huawei) ----------
 // Cada ação abre a sua sessão, roda só comandos montados aqui (nada vem pronto do navegador) e devolve a saída.
+// V-SOL: configure terminal / vlan N / description / exit / interface gigabitethernet 0/P / switchport hybrid vlan N tagged|untagged
+// / exit ... / exit / write. Comandos conferidos na ajuda da CLI da Córrego Preto (02/12/2026); só portas em modo hybrid.
+async function criarVlanVsol(o, dados, usuario) {
+  const vlan = Number(dados.vlan);
+  if (!Number.isInteger(vlan) || vlan < 2 || vlan > 4094) throw bad("VLAN deve ser um número de 2 a 4094.");
+  const descricao = String(dados.descricao || "").trim();
+  if (descricao && !/^[\w.\-]{1,32}$/.test(descricao)) throw bad("Descrição: até 32 letras, números, ponto, hífen ou sublinhado (sem espaço).");
+  const modoTag = dados.tipo === "untagged" ? "untagged" : "tagged";
+  const pedidas = [...new Set((Array.isArray(dados.uplinks) ? dados.uplinks : []).map(normFsp))];
+  if (pedidas.some((u) => !/^\d+\/\d+$/.test(u))) throw bad("Interface inválida.");
+  const v = await vsolLer(o, true, false);
+  const jaExiste = !!v.cfg.vlans[vlan];
+  for (const u of pedidas) {
+    const p = v.cfg.portas[u];
+    if (!p) throw bad(`A interface ${u} não é uma porta ethernet desta OLT.`);
+    if (p.modo && p.modo !== "hybrid") throw bad(`A interface GE${u} está em modo ${p.modo}: o portal só marca VLAN em porta hybrid.`);
+  }
+  if (jaExiste && !pedidas.length) throw bad(`A VLAN ${vlan} já existe nesta OLT.`);
+  const passos = [];
+  const res = await olts.sessaoCli(o.id, async (s) => {
+    const cmd = async (c, opt) => { const t = await rodar(s, c, opt); passos.push({ comando: c, saida: t.trim().slice(0, 600), erro: erroDe(t) }); return t; };
+    await cmd("configure terminal");
+    if (!/\(config/i.test(s.ultimoPrompt || "")) return { ok: false };
+    const pConfig = s.ultimoPrompt;
+    const cv = await cmd(`vlan ${vlan}`);
+    if (erroDe(cv)) return { ok: false };
+    // "vlan N" entra no submodo da VLAN (prompt muda); só então a descrição e o "exit" (senão o exit sairia do config)
+    if (s.ultimoPrompt !== pConfig) {
+      if (descricao) await cmd(`description ${descricao}`);
+      await cmd("exit");
+    } else if (descricao) passos.push({ comando: `description ${descricao}`, saida: "não enviada: a OLT não entrou no modo da VLAN", erro: null });
+    for (const u of pedidas) {
+      const e = await cmd(`interface gigabitethernet ${u}`);
+      if (erroDe(e) || !/config-if/i.test(s.ultimoPrompt || "")) continue;
+      await cmd(`switchport hybrid vlan ${vlan} ${modoTag}`);
+      await cmd("exit");
+    }
+    await cmd("exit");
+    const ok = !passos.some((p) => p.erro);
+    // Só grava se tudo deu certo (com erro, a configuração fica só na memória e some se a OLT reiniciar)
+    if (ok && dados.salvar !== false) await cmd("write", { ms: 120000, sim: true });
+    return { ok: !passos.some((p) => p.erro), jaExiste };
+  });
+  esquecer(o.id);
+  console.log(new Date().toISOString(), `OLT ${o.descricao} (${o.ip}): VLAN ${vlan} ${res.jaExiste ? "(já existia) " : ""}criada por ${usuario}` +
+    `${pedidas.length ? ` nas interfaces ${pedidas.map((u) => "GE" + u).join(", ")} (${modoTag})` : ""}${res.ok ? "" : " — com erro: " + (passos.find((p) => p.erro) || {}).erro}`);
+  return { ...res, passos };
+}
+
 async function criarVlan(id, dados, usuario) {
   const o = oltPublica(id);
+  if (o.tipo === "vsol") return criarVlanVsol(o, dados, usuario);
   if (!olts.ehHuawei(o.tipo)) throw bad(`Criar VLAN ainda não é suportado para ${o.tipoNome}.`);
   const vlan = Number(dados.vlan);
   if (!Number.isInteger(vlan) || vlan < 2 || vlan > 4093) throw bad("VLAN deve ser um número de 2 a 4093.");
