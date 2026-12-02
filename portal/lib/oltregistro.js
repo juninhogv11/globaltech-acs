@@ -31,14 +31,17 @@ function oltDe(id) {
   if (!o) throw bad("OLT não encontrada.", 404);
   return o;
 }
-// Autorizar, Mover e Resync: Huawei, V-SOL (EPON) e ZTE C610.
+// Autorizar e Mover: Huawei, V-SOL (EPON), ZTE C610 e Nokia ISAM. Resync: Huawei, V-SOL e ZTE.
 const RESYNC_TIPOS = new Set(["vsol", "zte"]);
-const ehOutra = (o) => RESYNC_TIPOS.has(o.tipo); // V-SOL / ZTE (comandos próprios, sem perfis de linha/serviço)
+const OUTRAS = new Set(["vsol", "zte", "nokia"]);
+const ehOutra = (o) => OUTRAS.has(o.tipo); // V-SOL / ZTE / Nokia (comandos próprios, sem perfis de linha/serviço)
 const suportada = (o) => olts.ehHuawei(o.tipo) || ehOutra(o);
-const exigirSuportada = (o) => { if (!suportada(o)) throw bad(`Registrar ONU ainda não é feito para ${o.tipoNome} (Huawei, V-SOL e ZTE C610).`); };
-// Serial (Huawei/ZTE, maiúsculo) ou MAC (V-SOL EPON: 12 hex minúsculos, sem separador) para comparar ONUs
+const exigirSuportada = (o) => { if (!suportada(o)) throw bad(`Registrar ONU ainda não é feito para ${o.tipoNome} (Huawei, V-SOL, ZTE C610 e Nokia).`); };
+// Serial (Huawei/ZTE/Nokia, maiúsculo; a Nokia mostra "MONU:00ABCDEF") ou MAC (V-SOL EPON: 12 hex minúsculos) para comparar ONUs
 function normId(s) {
   const t = String(s || "").trim();
+  // Antes do teste de MAC: na Tumiritinga há serial só com hexadecimais ("hhhh:hhhhhhhh"), que pareceria um MAC
+  if (/^[A-Z0-9]{4}:[0-9A-F]{8}$/i.test(t)) return t.replace(":", "").toUpperCase();
   if (/^[0-9a-f]{2}([:-]?[0-9a-f]{2}){5}$/i.test(t) || /^[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}$/i.test(t)) return t.toLowerCase().replace(/[^0-9a-f]/g, "");
   return t.toUpperCase();
 }
@@ -240,7 +243,111 @@ const cmdsResyncZte = (t) => ["configure terminal", `interface gpon_olt-${t.fsp}
   ...t.vports.flatMap((v) => [`interface ${v.nome}`, ...v.linhas, "exit"]),
   "end", "write"];
 
-// ---------- V-SOL / ZTE: não autorizadas, VLANs, modelo e comandos de Autorizar / Remover ----------
+// ---------- Nokia ISAM (conferido na OLT Tumiritinga, 7362 DF-16GW, em 02/12/2026; só leitura) ----------
+//   info configure equipment ont flat: "configure equipment ont interface 1/1/1/1/2 sw-ver-pland disabled desc1 Bridge
+//     desc2 "..." sernum MONU:00ABCDEF subslocid WILDCARD ... log-auth-pwd plain:****** ...", "... admin-state up" e
+//     "configure equipment ont slot 1/1/1/1/2/1 planned-card-type ethernet plndnumdataports 1 plndnumvoiceports 0"
+//   info configure bridge flat: "configure bridge port 1/1/1/1/2/1/1 max-unicast-mac 32 max-committed-mac 1", "vlan-id 401", "pvid 401"
+//   info configure tr069serv flat: "configure tr069serv ont 1/1/1/2/5/14/1 securi-prof 1 vlan 402 admin-state up" (roteador, VEIP)
+//   QoS: "configure qos interface 1/1/1/1/2/1/1 upstream-queue 0 bandwidth-profile name:HSI_1G_UP" — lida só nas portas da
+//     ONT modelo (a seção "info configure qos interface flat" inteira leva ~80 s); o resto da seção é padrão da OLT.
+//   Ordem obrigatória (logs de C:\GenAcs\olt): a OLT recusa o vlan-id sem bandwidth-profile na fila ("VLAN MGT error 277")
+//   e o tr069serv sem a VLAN na porta. Cada "configure ..." deixa a CLI no nó ("typ:isadmin>configure>bridge>port>...$");
+//   comando com caminho completo vale de qualquer nó. A ISAM desenha um "girador" (-\|/) antes de algumas linhas.
+//   Remover: "admin-state down" e "configure equipment ont no interface X" — apaga junto bridge, QoS e tr069serv da ONT
+//   (conferido na OLT real). Gravar: "admin save". Recadastrada, a ONT reinicia e volta em ~2 a 3 min.
+const limparNokia = (txt) => String(txt || "").replace(/\x08/g, "").replace(/\r/g, "").split("\n")
+  .map((l) => l.replace(/^[\s\-\\|/]+(?=configure )/, "").trim()).filter((l) => l.startsWith("configure "));
+function lerConfigNokia(equip, bridge, tr069) {
+  const onts = new Map();
+  const ont = (idx) => {
+    if (!onts.has(idx)) {
+      const [, fsp, id] = idx.match(/^(\d+\/\d+\/\d+\/\d+)\/(\d+)$/);
+      onts.set(idx, { idx, fsp, id: Number(id), sn: "", sernum: "", desc: "", desc1: "", iface: null, ifaceExtra: [], slots: [], portas: new Map(), tr069: [] });
+    }
+    return onts.get(idx);
+  };
+  for (const l of limparNokia(equip)) {
+    let m;
+    if ((m = l.match(/^configure equipment ont interface (\d+\/\d+\/\d+\/\d+\/\d+) (.*)$/))) {
+      const x = ont(m[1]);
+      if (/\bsernum /.test(m[2])) {
+        x.iface = l.replace(/ log-auth-pwd \S+/, ""); // a OLT mostra a senha mascarada (plain:******): não reenviar
+        x.sernum = (m[2].match(/\bsernum (\S+)/) || [])[1] || "";
+        x.sn = normId(x.sernum);
+        const d2 = m[2].match(/\bdesc2 (?:"([^"]*)"|(\S+))/);
+        x.desc = d2 ? d2[1] ?? d2[2] : "";
+        x.desc1 = (m[2].match(/\bdesc1 (?:"([^"]*)"|(\S+))/) || []).slice(1).find((v) => v != null) || "";
+      } else x.ifaceExtra.push(l);
+    } else if ((m = l.match(/^configure equipment ont slot (\d+\/\d+\/\d+\/\d+\/\d+)\/\d+ /))) ont(m[1]).slots.push(l);
+  }
+  for (const l of limparNokia(bridge)) {
+    const m = l.match(/^configure bridge port ((\d+\/\d+\/\d+\/\d+\/\d+)\/\d+\/\d+) /);
+    if (!m || !onts.has(m[2])) continue;
+    const x = onts.get(m[2]);
+    if (!x.portas.has(m[1])) x.portas.set(m[1], []);
+    x.portas.get(m[1]).push(l);
+  }
+  for (const l of limparNokia(tr069)) {
+    const m = l.match(/^configure tr069serv ont (\d+\/\d+\/\d+\/\d+\/\d+)\/\d+\/\d+ /);
+    if (m && onts.has(m[1])) onts.get(m[1]).tr069.push(l);
+  }
+  return [...onts.values()].filter((x) => x.iface).map((x) => {
+    const portas = [...x.portas].map(([porta, linhas]) => ({ porta, linhas }));
+    const linhas = [x.iface, ...x.ifaceExtra, ...x.slots, ...portas.flatMap((p) => p.linhas), ...x.tr069];
+    return { idx: x.idx, fsp: x.fsp, id: x.id, sn: x.sn, sernum: x.sernum, desc: x.desc, desc1: x.desc1, iface: x.iface, ifaceExtra: x.ifaceExtra,
+      slots: x.slots, portas, tr069: x.tr069, linhas, config: linhas, privado: linhas.some((c) => PRIVADO.test(c)) };
+  });
+}
+// "show pon unprovision-onu": tabela alarm-idx | gpon-index | sernum | ... ("unprovision-onu count : 0" = vazia).
+// Real (Tumiritinga, 02/12/2026): "197       1/1/1/2           MONU00ABCDEF 123456                          1.25g" — o serial
+// vem SEM ":" (devolvido com ":" para o "sernum"). Aparece ~10 s depois do "no interface" de uma ONT ligada.
+function lerUnprovNokia(txt) {
+  const out = [];
+  for (const l of String(txt || "").replace(/\x08/g, "").split("\n")) {
+    const p = l.match(/\b(\d+\/\d+\/\d+\/\d+)\b/);
+    // Com ":" o fabricante pode ser só dígitos/hex; sem ":" exige letra no começo (para não pegar um número qualquer)
+    const s = l.match(/\b([A-Z0-9]{4}):([0-9A-F]{8})\b/) || l.match(/\b([A-Z][A-Z0-9]{3})([0-9A-F]{8})\b/);
+    if (!p || !s) continue;
+    const sernum = `${s[1]}:${s[2]}`, sn = normId(sernum);
+    if (!out.some((x) => x.sn === sn)) out.push({ fsp: p[1], sn, sernum, modelo: "", versao: "", quando: "" });
+  }
+  return out;
+}
+// Linhas de QoS das portas da ONT (só "upstream-queue N bandwidth-profile ..."); guardadas na própria ONT (cache do estado)
+async function qosNokia(o, t) {
+  if (t.qos) return t.qos;
+  t.qos = await olts.sessaoCli(o.id, async (s) => {
+    const out = [];
+    for (const p of t.portas)
+      out.push(...limparNokia(await rodar(s, `info configure qos interface ${p.porta} flat`, { ms: 60000 }))
+        .filter((l) => /^configure qos interface \S+ upstream-queue \d+ bandwidth-profile /.test(l)));
+    return out;
+  });
+  return t.qos;
+}
+// Copia a ONT modelo para o índice novo: troca índice, serial, descrição, VLAN e (se escolhido) o bandwidth-profile
+function cmdsAutorizarNokia(p, t, id) {
+  const novo = `${p.fsp}/${id}`;
+  const vAnt = vlanDe({ tipo: "nokia" }, t);
+  const reIdx = new RegExp(`(^|[ :])${t.idx.replace(/\//g, "\\/")}(?=[/ :]|$)`, "g");
+  const troca = (l) => {
+    let x = l.replace(reIdx, `$1${novo}`);
+    if (vAnt != null && p.vlan != null && vAnt !== p.vlan) x = x.replace(new RegExp(`\\b(vlan-id|pvid|vlan) ${vAnt}\\b`, "g"), `$1 ${p.vlan}`);
+    if (p.perfil != null) x = x.replace(/\bbandwidth-profile name:\S+/, `bandwidth-profile name:${p.perfil}`);
+    return x;
+  };
+  let iface = troca(t.iface).replace(/\bsernum \S+/, `sernum ${p.sernum}`);
+  iface = /\bdesc2 /.test(iface) ? iface.replace(/\bdesc2 (?:"[^"]*"|\S+)/, `desc2 "${p.descricao}"`) : iface.replace(/ sernum /, ` desc2 "${p.descricao}" sernum `);
+  const portas = t.portas.flatMap((pt) => [
+    ...(t.qos || []).filter((l) => l.startsWith(`configure qos interface ${pt.porta} `)).map(troca),
+    `configure interface port uni:${troca(pt.porta)} admin-up`,
+    ...pt.linhas.map(troca)]);
+  return [iface, ...t.ifaceExtra.map(troca), ...t.slots.map(troca), ...portas, ...t.tr069.map(troca), "exit all", "admin save"];
+}
+const cmdsRemoverNokia = (t) => [`configure equipment ont interface ${t.idx} admin-state down`, `configure equipment ont no interface ${t.idx}`, "exit all", "admin save"];
+
+// ---------- V-SOL / ZTE / Nokia: não autorizadas, VLANs, modelo e comandos de Autorizar / Remover ----------
 // V-SOL: "show onu auto-find" no modo da PON; vazio = "no unauthorized onu information!" (o formato com ONU ainda não
 // foi visto numa OLT real: vale qualquer linha com um MAC). ZTE C610: "show pon onu uncfg" (vazio = sem saída; o
 // "show gpon onu uncfg" não existe nela). Formato com ONU ainda não visto: vale linha com gpon_olt/gpon_onu e um serial.
@@ -272,6 +379,7 @@ function lerUncfgZte(txt) {
 // Lê as não autorizadas numa sessão já aberta (modo enable). V-SOL: as portas EPON vêm do running-config.
 async function pendentesOutra(o, s, cfg) {
   if (o.tipo === "zte") return lerUncfgZte(await rodar(s, "show pon onu uncfg", { ms: 60000 }));
+  if (o.tipo === "nokia") return lerUnprovNokia(await rodar(s, "show pon unprovision-onu", { ms: 60000 }));
   const portas = [...new Set([...String(cfg).matchAll(/^\s*interface epon (\d+\/\d+)\s*$/gm)].map((m) => m[1]))];
   const out = [];
   await rodar(s, "configure terminal");
@@ -283,15 +391,18 @@ async function pendentesOutra(o, s, cfg) {
   await rodar(s, "exit"); // V-SOL não tem "end"
   return out;
 }
-// VLAN da ONU: V-SOL "vlan pvid N"; ZTE a do service-port
+// VLAN da ONU: V-SOL "vlan pvid N"; ZTE a do service-port; Nokia o "vlan-id" da bridge port
 function vlanDe(o, x) {
-  const m = o.tipo === "vsol" ? x.linhas.join("\n").match(/\bvlan pvid (\d+)/) : (x.servicePorts || []).join("\n").match(/(?:^|\s)vlan (\d+)/);
+  const m = o.tipo === "vsol" ? x.linhas.join("\n").match(/\bvlan pvid (\d+)/)
+    : o.tipo === "nokia" ? (x.portas || []).flatMap((p) => p.linhas).join("\n").match(/\bvlan-id (\d+)/)
+    : (x.servicePorts || []).join("\n").match(/(?:^|\s)vlan (\d+)/);
   return m ? Number(m[1]) : null;
 }
 // VLANs da OLT: as declaradas no running-config + as usadas pelas ONUs (com a contagem de ONUs)
 function vlansOutra(o, cfg, onts) {
   const decl = new Set();
   if (o.tipo === "vsol") for (const v of Object.keys(lerVsolGeral(cfg).vlans)) decl.add(Number(v));
+  else if (o.tipo === "nokia") for (const m of String(cfg).matchAll(/^\s*configure vlan id (\d+)\b/gm)) decl.add(Number(m[1]));
   else for (const m of String(cfg).matchAll(/^\s*vlan (?:list )?([\d,\s-]+?)\s*$/gm)) for (const v of vlansDeTexto(m[1])) decl.add(Number(v));
   const uso = {};
   for (const x of onts) { const v = vlanDe(o, x); if (v != null) { uso[v] = (uso[v] || 0) + 1; decl.add(v); } }
@@ -299,6 +410,9 @@ function vlansOutra(o, cfg, onts) {
 }
 // ONU modelo: sem usuário/senha, com VLAN, da forma de configuração mais comum na OLT; depois mesma PON
 function formaOutra(o, x) {
+  if (o.tipo === "nokia")
+    return [`desc1 ${x.desc1}`, ...x.ifaceExtra, ...x.slots, ...x.portas.flatMap((p) => p.linhas), ...x.tr069].join("|")
+      .split(x.idx).join("ONT").replace(/\b(vlan-id|pvid|vlan) \d+/g, "$1 V");
   const l = o.tipo === "vsol" ? x.linhas.filter((c) => !/^onu \d+ description /.test(c)).map((c) => c.replace(/^onu \d+ /, ""))
     : [x.modelo, ...x.onuIf.filter((c) => !/^(name|description) /.test(c)), ...x.mng, ...x.vports.map((v) => v.nome.replace(/^.*:/, "G") + ";" + v.linhas.join(";"))];
   return l.join("|").replace(/\b(vlan pvid|user-vlan|cvlan|vlan) \d+/g, "$1 V");
@@ -323,9 +437,12 @@ function idLivre(est, fsp, max = 128) {
   return null;
 }
 // Perfis importados (aba Perfis da OLT): V-SOL "onu N profile srv id X"; ZTE "tcont N profile NOME"
-const PERFIL_CAT = { vsol: "servico", zte: "tcont" };
+// Nokia: bandwidth-profile da fila de subida (lido com qosNokia antes)
+const PERFIL_CAT = { vsol: "servico", zte: "tcont", nokia: "banda" };
+const PERFIL_NOME = { vsol: "Perfil de serviço (profile srv)", zte: "Perfil de banda (tcont profile)", nokia: "Perfil de banda (bandwidth-profile)" };
 function perfilDoModelo(o, t) {
   if (!t) return null;
+  if (o.tipo === "nokia") { const m = (t.qos || []).join("\n").match(/\bbandwidth-profile name:(\S+)/); return m ? m[1] : null; }
   const m = o.tipo === "vsol" ? t.linhas.join("\n").match(/^onu \d+ profile srv id (\d+)$/m) : (t.onuIf || []).join("\n").match(/^tcont \d+ (?:name \S+ )?profile (\S+)/m);
   return m ? m[1] : null;
 }
@@ -335,6 +452,8 @@ function resumoPerfil(p) {
   if (p.categoria === "servico" && r.portas) return Object.entries(r.portas).filter(([, v]) => v && v !== "adaptive").map(([k, v]) => `${k} ${v}`).join(", ");
   if (p.categoria === "servico") return [r.portasLan != null ? `LAN ${r.portasLan}` : "", ...(r.vlans || []).map((v) => `VLAN ${v.vlan}`)].filter(Boolean).join(", ");
   if (p.categoria === "tcont") return r.maximaKbps ? `máx. ${Math.round(r.maximaKbps / 1000)} Mbps` : "";
+  if (p.categoria === "banda") return [r.fixaKbps ? `fixa ${Math.round(r.fixaKbps / 1000)} Mbps` : "", r.garantidaKbps ? `garantida ${Math.round(r.garantidaKbps / 1000)} Mbps` : "",
+    r.maximaKbps ? `máx. ${Math.round(r.maximaKbps / 1000)} Mbps` : ""].filter(Boolean).join(", ");
   return "";
 }
 const trocaVlan = (l, de, para) => (de != null && para != null && de !== para ? l.replace(new RegExp(`\\b(vlan pvid|user-vlan|cvlan|vlan) ${de}\\b`, "g"), `$1 ${para}`) : l);
@@ -362,7 +481,7 @@ function cmdsAutorizarZte(p, t, id) {
     "end", "write"];
 }
 // Remover (Mover): V-SOL tira a autorização (a ONU passa a ser recusada); ZTE apaga a ONU e tudo dela
-const cmdsRemoverOutra = (o, t) => (o.tipo === "vsol"
+const cmdsRemoverOutra = (o, t) => (o.tipo === "nokia" ? cmdsRemoverNokia(t) : o.tipo === "vsol"
   ? ["configure terminal", `interface epon ${t.fsp}`, `no onu auth onuid ${t.id}`, "exit", "exit", "write"]
   : ["configure terminal", `interface gpon_olt-${t.fsp}`, `no onu ${t.id}`, "exit", "end", "write"]);
 // A senha é o último parâmetro da linha e pode ter aspas e espaços dentro: mascara até o fim da linha
@@ -382,6 +501,17 @@ const esquecer = (id) => { for (const k of cache.keys()) if (k.startsWith(id + "
 // Estado da OLT para autorizar: autofind, configuração das ONTs, perfis e VLANs (uma sessão Telnet, ~6 s)
 async function lerEstado(o, forcar) {
   exigirSuportada(o);
+  // Nokia: ONTs (~9 s), bridge (~10 s), TR-069, VLANs e pendentes; a QoS só da ONT modelo, depois (qosNokia)
+  if (o.tipo === "nokia") return guardado(`${o.id}:estado`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
+    const eq = await rodar(s, "info configure equipment ont flat", { ms: 240000 });
+    const br = await rodar(s, "info configure bridge flat", { ms: 240000 });
+    const tr = await rodar(s, "info configure tr069serv flat", { ms: 60000 });
+    const vl = await rodar(s, "info configure vlan flat", { ms: 60000 });
+    const onts = lerConfigNokia(eq, br, tr);
+    if (!onts.length) throw bad(`Nenhuma ONT reconhecida em "info configure equipment ont flat" da OLT ${o.descricao}${erroDe(eq) ? ": " + erroDe(eq) : ""}.`);
+    const autofind = await pendentesOutra(o, s, "");
+    return { em: new Date().toISOString(), onts, autofind, linhas: [], servicos: [], vlans: vlansOutra(o, vl, onts) };
+  }));
   if (ehOutra(o)) return guardado(`${o.id}:estado`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
     const t = await rodar(s, "show running-config", { ms: 240000 });
     const onts = o.tipo === "vsol" ? lerConfigVsol(t) : lerConfigZte(t);
@@ -406,7 +536,11 @@ async function lerEstado(o, forcar) {
 // Chave = serial (Huawei/ZTE) ou MAC (V-SOL EPON), normalizados por normId
 function registradasPorSn() {
   const m = new Map();
-  for (const [key, x] of oltcoleta.todasOnus()) { const k = x.sn || x.mac; if (k) m.set(normId(k), { key, ...x }); }
+  for (const [key, x] of oltcoleta.todasOnus()) {
+    // A coleta guarda o serial da Nokia sem ":" — devolvido para não ser lido como MAC quando é todo hexadecimal
+    const k = x.sn && x.oltTipo === "nokia" && /^[A-Z0-9]{12}$/i.test(x.sn) ? `${x.sn.slice(0, 4)}:${x.sn.slice(4)}` : x.sn || x.mac;
+    if (k) m.set(normId(k), { key, ...x });
+  }
   return m;
 }
 // ids: só estas OLTs são lidas (a tela escolhe; null = todas as ativas). "todas" vai sempre, para a tela montar a escolha.
@@ -436,6 +570,8 @@ async function naoAutorizadas(forcar = false, ids = null) {
 // ---------- Montagem dos comandos ----------
 // V-SOL e ZTE: sem espaço, só letras, números, ponto, hífen e sublinhado (o "?" da CLI mostraria a ajuda)
 const limparDesc = (d, o) => {
+  // Nokia: desc2 vai entre aspas (aceita espaço, como "1234 - aa:bb:cc:dd:ee:ff" nas ONTs atuais)
+  if (o.tipo === "nokia") return String(d || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w .:@/-]/g, "").replace(/\s+/g, " ").trim().slice(0, 64);
   const t = String(d || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/["?\\]/g, "").trim().replace(/\s+/g, "_");
   if (ehOutra(o)) return t.replace(/[^\w.-]/g, "").slice(0, o.tipo === "vsol" ? 32 : 64);
   return t.slice(0, o.tipo === "huawei_ma5608t" ? 64 : 120);
@@ -504,12 +640,13 @@ async function opcoes(oltId, fsp, sn, forcar) {
   if (ehOutra(o)) {
     // V-SOL / ZTE: sem perfis de linha/serviço; a configuração vem da ONU modelo
     const modelo = escolherModeloOutra(o, est, fsp, onu.sn);
+    if (o.tipo === "nokia" && modelo) await qosNokia(o, modelo);
     const sg = vlanSugeridaOutra(o, est, fsp, modelo);
     const guard = oltperfis.guardados(o.id, PERFIL_CAT[o.tipo]);
-    return { onu, estadoEm: est.em, perfis: false, vlans: est.vlans, linhas: [], servicos: [],
+    return { onu, estadoEm: est.em, perfis: false, vlans: est.vlans, linhas: [], servicos: [], descEspacos: o.tipo === "nokia",
       sugestao: { vlan: sg.vlan, vlanMotivo: sg.motivo, servico: null, linha: null, servicoPeloModelo: true, perfil: perfilDoModelo(o, modelo) },
       perfisGuardados: guard.map((p) => ({ id: String(p.id), nome: p.nome, uso: p.uso, resumo: resumoPerfil(p) })),
-      perfilTipo: o.tipo === "vsol" ? "Perfil de serviço (profile srv)" : "Perfil de banda (tcont profile)",
+      perfilTipo: PERFIL_NOME[o.tipo],
       perfisImportados: guard.length > 0 || oltperfis.guardados(o.id).length > 0,
       modelo: modelo ? { fsp: modelo.fsp, id: modelo.id, desc: modelo.desc } : null };
   }
@@ -537,8 +674,8 @@ function validarPedido(d) {
   // sn = serial (Huawei/ZTE) ou MAC (V-SOL); comparado sempre por normId
   const p = { acao: String(d.acao || ""), olt: String(d.olt || ""), fsp: String(d.fsp || ""), sn: String(d.sn || "").trim() };
   if (!["autorizar", "mover", "resync"].includes(p.acao)) throw bad("Ação inválida.");
-  // V-SOL EPON: "0/1" (sem placa); Huawei e ZTE: F/S/P
-  if (!/^\d+\/\d+(\/\d+)?$/.test(p.fsp)) throw bad("Porta PON inválida.");
+  // V-SOL EPON: "0/1" (sem placa); Huawei e ZTE: F/S/P; Nokia: rack/shelf/slot/PON ("1/1/1/2")
+  if (!/^\d+(\/\d+){1,3}$/.test(p.fsp)) throw bad("Porta PON inválida.");
   if (p.acao !== "resync") {
     // Perfis de linha/serviço só na Huawei (conferidos no plano); V-SOL e ZTE mandam null
     for (const k of ["vlan", "linha", "servico"]) {
@@ -559,6 +696,7 @@ function validarPedido(d) {
 async function plano(d, forcar = false) {
   const p = validarPedido(d);
   const o = oltDe(p.olt);
+  if (p.acao === "resync" && o.tipo === "nokia") throw bad("O Resync ainda não é feito pelo portal na Nokia (só Autorizar e Mover).");
   const est = await lerEstado(o, forcar);
   const etapas = [], avisos = [];
   if (p.acao === "resync") {
@@ -587,6 +725,10 @@ async function plano(d, forcar = false) {
   if (ehOutra(o)) {
     modelo = escolherModeloOutra(o, est, p.fsp, onu.sn);
     if (!modelo) throw bad("Nenhuma ONU registrada nesta OLT para servir de modelo (é preciso ao menos uma com VLAN e sem usuário/senha na configuração).");
+    if (o.tipo === "nokia") {
+      await qosNokia(o, modelo);
+      if (!modelo.qos.length) avisos.push("A ONT modelo não tem bandwidth-profile na fila de subida: a OLT pode recusar a VLAN (\"VLAN MGT error 277\").");
+    }
     if (p.perfil != null) {
       const pf = oltperfis.guardados(o.id, PERFIL_CAT[o.tipo]).find((x) => String(x.id) === p.perfil);
       if (!pf) throw bad(`O perfil ${p.perfil} não está entre os perfis importados desta OLT (aba Perfis: importe de novo).`);
@@ -627,15 +769,20 @@ async function plano(d, forcar = false) {
     if (reg.online) avisos.push(`Na última leitura a ONU estava ONLINE na OLT ${oa.descricao}: a remoção só acontece se ela estiver offline na hora.`);
     origem = { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: t.desc };
     if (!p.descricao) p.descricao = t.desc;
-    etapas.push({ olt: oa.id, oltNome: oa.descricao, marca: ehOutra(oa) ? oa.tipo : undefined, titulo: `Remover da OLT ${oa.descricao} (${t.fsp}:${t.id})`,
+    etapas.push({ olt: oa.id, oltNome: oa.descricao, marca: ehOutra(oa) ? oa.tipo : undefined, titulo: `Remover da OLT ${oa.descricao} (${t.fsp}${oa.tipo === "nokia" ? "/" : ":"}${t.id})`,
       comandos: ehOutra(oa) ? cmdsRemoverOutra(oa, t) : cmdsRemover(t), backup: t, conferirOffline: { fsp: t.fsp, id: t.id } });
   }
   const descricao = limparDesc(p.descricao || (o.tipo === "vsol" ? "" : onu.sn), o);
-  const titulo = `Autorizar ${onu.sn} na OLT ${o.descricao} (${p.fsp}), VLAN ${p.vlan}`;
+  const titulo = `Autorizar ${onu.sernum || onu.sn} na OLT ${o.descricao} (${p.fsp}), VLAN ${p.vlan}`;
   if (ehOutra(o)) {
     const id = idLivre(est, p.fsp);
     if (id == null) throw bad(`A porta ${p.fsp} da OLT ${o.descricao} não tem ID livre.`);
-    if (o.tipo === "vsol") {
+    if (o.tipo === "nokia") {
+      // A Nokia guarda a configuração mesmo com a ONT fora do ar: não precisa esperar ela registrar
+      const sernum = onu.sernum || `${onu.sn.slice(0, 4)}:${onu.sn.slice(4)}`;
+      etapas.push({ olt: o.id, oltNome: o.descricao, marca: o.tipo, titulo: `${titulo}, ONT ${p.fsp}/${id}`, idNovo: id,
+        comandos: cmdsAutorizarNokia({ ...p, sernum, descricao }, modelo, id), conferirAutofind: { fsp: p.fsp, sn: onu.sn } });
+    } else if (o.tipo === "vsol") {
       if (!/^confirm onu mac /.test(modelo.confirm)) throw bad("A ONU modelo não é autorizada por MAC: o portal só autoriza V-SOL por MAC.");
       const c = cmdsAutorizarVsol({ ...p, mac: onu.mac, descricao }, modelo, id);
       etapas.push({ olt: o.id, oltNome: o.descricao, marca: o.tipo, titulo: `${titulo}, ID ${id}`, comandos: c.comandos, idNovo: id,
@@ -670,6 +817,11 @@ async function rodarEtapa(e, usuario) {
   const passos = [];
   let id = null;
   const r = await olts.sessaoCli(e.olt, async (s) => {
+    if (e.marca === "nokia") {
+      // "typ:isadmin>configure>equipment>ont>interface>1/1/1/1/2$": o prompt aprendido aceita até 40 letras depois do nome
+      if (s.promptRe) s.promptRe = new RegExp(s.promptRe.source.replace("{0,40}", "{0,160}"));
+      await rodar(s, "environment inhibit-alarms mode batch", { ms: 30000 });
+    }
     const cmd = async (c, opt) => {
       const t = await rodar(s, c.replace("{ID}", id), { ms: 60000, ...opt });
       const erro = erroDe(t);
@@ -680,6 +832,7 @@ async function rodarEtapa(e, usuario) {
       // V-SOL não tem "end" (fica no modo e o próximo "configure terminal" dá "Unknown command"; teste real Porto 02/12/2026):
       // sai com "exit" — o rodar() só manda "exit" se o prompt for de submodo, então não derruba a sessão
       if (e.marca === "vsol") { await rodar(s, "exit").catch(() => {}); await rodar(s, "exit").catch(() => {}); return; }
+      if (e.marca === "nokia") { await rodar(s, "exit all").catch(() => {}); return; }
       if (e.marca) { await rodar(s, "end").catch(() => {}); return; } // ZTE
       await rodar(s, "quit").catch(() => {}); await rodar(s, "quit").catch(() => {});
     };
@@ -699,6 +852,11 @@ async function rodarEtapa(e, usuario) {
         const { t } = await cmd(`show gpon onu detail-info gpon_onu-${fsp}:${oid}`);
         const ph = ((t.match(/Phase state\s*:\s*(\S+)/i) || [])[1] || "").toLowerCase();
         st = !ph ? "" : ph === "working" ? "online" : "offline";
+      } else if (e.marca === "nokia") {
+        // "1/1/1/1  1/1/1/1/4  MONU:00123456  up  up  -26.3 ..." (pon, ont, sernum, admin, oper)
+        const { t } = await cmd(`show equipment ont status pon ${fsp}`);
+        const m = t.match(new RegExp(`^\\s*\\S+\\s+${fsp.replace(/\//g, "\\/")}\\/${oid}\\s+\\S+\\s+(up|down)\\s+(up|down)\\b`, "im"));
+        st = !m ? "" : m[2] === "up" ? "online" : "offline";
       } else {
         const [f, sl, pt] = fsp.split("/");
         await cmd("config"); await cmd(`interface gpon ${f}/${sl}`);
@@ -716,6 +874,7 @@ async function rodarEtapa(e, usuario) {
         lista = lerAutofindVsol((await cmd("show onu auto-find")).t, fsp);
         await sair();
       } else if (e.marca === "zte") lista = lerUncfgZte((await cmd("show pon onu uncfg")).t);
+      else if (e.marca === "nokia") lista = lerUnprovNokia((await cmd("show pon unprovision-onu")).t);
       else lista = lerAutofind((await cmd("display ont autofind all")).t);
       if (!lista.some((x) => x.fsp === fsp && normId(x.sn) === normId(sn))) return { ok: false, motivo: `A ONU ${sn} não está mais pendente na porta ${fsp}.` };
     }
@@ -755,7 +914,7 @@ async function rodarEtapa(e, usuario) {
       }
       // "{ID}" só existe depois do "ont add" sem ID: a OLT responde "PortID :0, ONTID :12"
       if (c.includes("{ID}") && id == null) return { ok: false, motivo: "A OLT não informou o ID da ONU depois do ont add." };
-      const { t, erro } = await cmd(c, /^(ont delete|save|no onu|write)\b/.test(c) ? { sim: true, ms: 180000 } : {});
+      const { t, erro } = await cmd(c, /^(ont delete|save|no onu|write|admin save|configure equipment ont no interface)\b/.test(c) ? { sim: true, ms: 180000 } : {});
       if (/^ont add /.test(c) && !/^ont add \d+ \d+ /.test(c)) { const m = t.match(/ONTID\s*:\s*(\d+)/i); if (m) id = Number(m[1]); }
       if (erro && !(c.startsWith("undo service-port") && /not exist/i.test(erro))) { await sair(); return { ok: false, motivo: `A OLT recusou "${mascarar(c.replace("{ID}", id ?? "{ID}"))}": ${erro}` }; }
     }
@@ -783,4 +942,4 @@ async function executar(d, usuario) {
 }
 
 module.exports = { naoAutorizadas, opcoes, plano: async (d) => planoPublico(await plano(d)), executar,
-  _teste: { normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };
+  _teste: { lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

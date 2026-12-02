@@ -84,7 +84,7 @@ async function ifTabela(o, forcar) {
 // ---------- CLI (Telnet) ----------
 const YN_RE = /\((y\/n|yes\/no)\)\s*(\[[yYnN]\])?\s*:?\s*$/;
 // V-SOL também responde "% There is no matched command."; ZTE "%Error 140305: Incomplete command."
-const ERRO_CLI = /^\s*(% ?.*(unknown command|error|incomplete|invalid|parameter|not exist|failure|no matched).*|failure:.*|error:.*)$/im;
+const ERRO_CLI = /^\s*(% ?.*(unknown command|error|incomplete|invalid|parameter|not exist|failure|no matched).*|failure:.*|error\s*:.*)$/im; // Nokia ISAM: "Error : invalid token"
 // Executa um comando; responde "y" às confirmações (y/n) quando sim = true (senão responde "n" e falha)
 async function rodar(s, cmd, { ms = 30000, sim = false } = {}) {
   // "quit" fora de um modo (config...) desconecta a Huawei ("Are you sure to log out? (y/n)"): só sai de modo

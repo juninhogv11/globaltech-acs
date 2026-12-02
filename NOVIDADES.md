@@ -4,6 +4,17 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-9 — Registrar ONU na Nokia ISAM
+
+- **Registrar ONU** agora funciona também na **Nokia ISAM** (7360/7362): a OLT Nokia pode ser marcada na escolha de
+  OLTs e as ONTs não autorizadas dela aparecem na lista, com **Autorizar** e **Mover**.
+  - **Autorizar** copia a configuração mais comum das ONTs da OLT (normalmente bridge) para o menor ID livre da PON, com a
+    VLAN e a descrição escolhidas, na ordem que a Nokia exige (fila de QoS antes da VLAN) e grava com `admin save`.
+  - **Mover** apaga a ONT da OLT antiga (só se estiver offline na hora) e autoriza na nova.
+  - Depois de autorizada, a ONT reinicia e leva de 2 a 3 minutos para voltar.
+  - O Resync ainda não é feito pelo portal na Nokia.
+- Testado numa OLT Nokia real (remover e recadastrar uma ONT: voltou com a mesma configuração e o mesmo sinal).
+
 ## v2026.12.02-8 — Perfis da Nokia ISAM
 
 - A aba **Perfis** da OLT agora também importa os perfis da **Nokia 7362 ISAM**: banda de subida (bandwidth), shaper de

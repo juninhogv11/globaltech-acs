@@ -1897,9 +1897,9 @@ async function regDialog(acao, o, x, depois) {
     <h2>${acao === "mover" ? "Mover" : "Autorizar"} ONU ${esc(x.sn)}</h2>
     <p class="muted" style="margin:0">OLT <b>${esc(o.oltNome)}</b> · porta <code>${esc(x.fsp)}</code>${x.modelo ? ` · modelo <b>${esc(x.modelo)}</b>` : ""}</p>
     ${acao === "mover" ? `<p class="reg-aviso">Registrada em <b>${esc(x.registrada.oltNome)}</b> <code>${esc(x.registrada.index)}</code>. Ela será apagada de lá (só se estiver offline na hora) e autorizada aqui.</p>` : ""}
-    <label>Descrição <span class="muted" style="font-weight:400">(nome do cliente; espaços viram _${op.perfis === false ? "; sem acentos e símbolos" : ""})</span><input name="descricao" maxlength="120" value="${esc(desc)}"></label>
+    <label>Descrição <span class="muted" style="font-weight:400">(nome do cliente; ${op.descEspacos ? "sem acentos" : `espaços viram _${op.perfis === false ? "; sem acentos e símbolos" : ""}`})</span><input name="descricao" maxlength="120" value="${esc(desc)}"></label>
     <label>VLAN<select name="vlan" required>${op.vlans.map((v) => `<option value="${v.vlan}" ${v.vlan === sg.vlan ? "selected" : ""}>${v.vlan}${v.servicePorts != null ? ` — ${v.servicePorts} ONU(s)` : ""}${v.vlan === sg.vlan ? ` (sugerida: ${esc(sg.vlanMotivo || "")})` : ""}</option>`).join("")}</select></label>
-    ${op.perfis === false ? (op.modelo ? `<p class="muted" style="font-size:12.5px;margin:0">Configuração copiada da ONU <code>${esc(op.modelo.fsp)}:${op.modelo.id}</code>${op.modelo.desc ? ` (${esc(op.modelo.desc.slice(0, 40))})` : ""}; a VLAN é trocada pela escolhida.</p>` : "")
+    ${op.perfis === false ? (op.modelo ? `<p class="muted" style="font-size:12.5px;margin:0">Configuração copiada da ONU <code>${esc(op.modelo.fsp)}${op.descEspacos ? "/" : ":"}${op.modelo.id}</code>${op.modelo.desc ? ` (${esc(op.modelo.desc.slice(0, 40))})` : ""}; a VLAN é trocada pela escolhida.</p>` : "")
       + ((op.perfisGuardados || []).length
         ? `<label>${esc(op.perfilTipo || "Perfil")} <span class="muted" style="font-weight:400">(importado da OLT)</span><select name="perfil">
             <option value="">Igual à ONU modelo${sg.perfil ? ` (${esc(sg.perfil)})` : ""}</option>
