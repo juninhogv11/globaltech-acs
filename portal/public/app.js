@@ -1787,36 +1787,100 @@ async function pageOnus() {
 }
 
 // ---------- Registrar ONU (Huawei, V-SOL EPON e ZTE C610): não autorizadas, Autorizar, Mover e Resync ----------
-async function pageRegistrar(params, forcar = false) {
+// Só as OLTs escolhidas na caixa "OLTs" são lidas (Telnet); a escolha fica guardada no navegador.
+const REG_SEL = "registrar-olts";
+const regSelLer = () => { try { return JSON.parse(localStorage.getItem(REG_SEL)) || []; } catch { return []; } };
+const regSelGravar = (ids) => localStorage.setItem(REG_SEL, JSON.stringify(ids));
+async function pageRegistrar(params) {
   view.innerHTML = `<div class="page-head"><h1>Registrar ONU</h1><span class="muted">ONUs que pediram autorização nas OLTs (autofind)</span>
-      <button class="btn" id="reg-atualizar" style="margin-left:auto">Atualizar</button></div>
-    <div id="reg-lista"><div class="card"><div class="empty"><span class="ov-spinner olt-spin"></span> Lendo as ONUs não autorizadas nas OLTs (Telnet)…</div></div></div>`;
-  $("#reg-atualizar").addEventListener("click", () => pageRegistrar(params, true));
-  const hash = location.hash;
-  let r;
-  try { r = await api("/registro" + (forcar ? "?atualizar=1" : "")); }
-  catch (e) { if (location.hash === hash) $("#reg-lista").innerHTML = `<div class="error-box">Erro: ${esc(e.message)}</div>`; return; }
-  if (location.hash !== hash) return;
-  const box = $("#reg-lista");
-  if (!r.olts.length) { box.innerHTML = `<div class="card"><div class="empty">Nenhuma OLT com consulta ligada. <a href="#/olts">Cadastrar OLT</a></div></div>`; return; }
-  box.innerHTML = r.olts.map((o, i) => `<div class="card reg-olt">
-    <div class="card-head"><h2>${OLT_ICON} ${esc(o.oltNome)}</h2><span class="muted">${esc(o.tipoNome || "")}${o.em ? ` · lida ${timeAgo(o.em)}` : ""}</span></div>
-    ${!o.suportado ? `<p class="muted">Registrar ONU ainda não é feito pelo portal para ${esc(o.tipoNome)} (por enquanto Huawei, V-SOL e ZTE C610).</p>`
+      <div class="reg-acoes"><details class="reg-pick" id="reg-pick"><summary class="btn">OLTs…</summary><div class="reg-pick-painel"></div></details>
+      <button class="btn primary" id="reg-atualizar">Atualizar</button></div></div>
+    <div id="reg-lista"><div class="card"><div class="empty"><span class="ov-spinner olt-spin"></span> Carregando as OLTs…</div></div></div>`;
+  const hash = location.hash, aqui = () => location.hash === hash;
+  let todas;
+  try { todas = (await api("/registro?olts=")).todas; }
+  catch (e) { if (aqui()) $("#reg-lista").innerHTML = `<div class="error-box">Erro: ${esc(e.message)}</div>`; return; }
+  if (!aqui()) return;
+  if (!todas.length) { $("#reg-lista").innerHTML = `<div class="card"><div class="empty">Nenhuma OLT com consulta ligada. <a href="#/olts">Cadastrar OLT</a></div></div>`; return; }
+  const ok = todas.filter((o) => o.suportado);
+  let sel = regSelLer().filter((id) => ok.some((o) => o.olt === id));
+  const lidas = new Map(); // olt -> resultado da última leitura (sem a chave = lendo)
+  const pick = $("#reg-pick"), painel = pick.querySelector(".reg-pick-painel");
+  painel.innerHTML = `<input type="search" class="reg-pick-busca" placeholder="Buscar OLT">
+    <label class="reg-pick-item reg-pick-todas"><input type="checkbox" data-todas> <b>Selecionar todas</b> <span class="muted">(${ok.length})</span></label>
+    <div class="reg-pick-lista">${todas.map((o) => `<label class="reg-pick-item${o.suportado ? "" : " off"}" data-nome="${esc(o.oltNome.toLowerCase())}"${o.suportado ? "" : ` title="Registrar ONU ainda não é feito para ${esc(o.tipoNome || "")}"`}>
+      <input type="checkbox" value="${esc(o.olt)}"${o.suportado ? "" : " disabled"}> <span>${esc(o.oltNome)}</span> <span class="muted">${esc(o.tipoNome || "")}</span></label>`).join("")}</div>`;
+  const caixas = [...painel.querySelectorAll(".reg-pick-lista input")], todasCx = painel.querySelector("[data-todas]");
+  const rotulo = () => {
+    caixas.forEach((c) => { c.checked = sel.includes(c.value); });
+    todasCx.checked = sel.length === ok.length; todasCx.indeterminate = sel.length > 0 && sel.length < ok.length;
+    pick.querySelector("summary").textContent = !sel.length ? "Escolher OLTs ▾" : sel.length === ok.length ? `Todas as OLTs (${sel.length}) ▾`
+      : sel.length === 1 ? `${ok.find((o) => o.olt === sel[0]).oltNome} ▾` : `${sel.length} OLTs ▾`;
+  };
+  rotulo();
+  let mudou = false;
+  painel.addEventListener("change", (e) => {
+    if (e.target.matches("[data-todas]")) sel = e.target.checked ? ok.map((o) => o.olt) : [];
+    else sel = caixas.filter((c) => c.checked).map((c) => c.value);
+    regSelGravar(sel); rotulo(); mudou = true;
+  });
+  painel.querySelector(".reg-pick-busca").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    painel.querySelectorAll(".reg-pick-lista .reg-pick-item").forEach((l) => { l.style.display = !q || l.dataset.nome.includes(q) ? "" : "none"; });
+  });
+  // Fechar a caixa (ou clicar fora) aplica a escolha: lê só as OLTs que ainda não foram lidas
+  pick.addEventListener("toggle", () => {
+    if (pick.open) return painel.querySelector(".reg-pick-busca").focus();
+    if (mudou) { mudou = false; ler(sel.filter((id) => !lidas.has(id)), false); }
+  });
+  document.addEventListener("click", function fora(e) {
+    if (!document.body.contains(pick)) return document.removeEventListener("click", fora);
+    if (pick.open && !pick.contains(e.target)) pick.open = false;
+  });
+
+  const desenhar = () => {
+    const box = $("#reg-lista");
+    if (!sel.length) { box.innerHTML = `<div class="card"><div class="empty">Escolha em <b>OLTs</b> quais OLTs consultar (uma, algumas ou todas). Só as escolhidas são lidas.</div></div>`; return; }
+    box.innerHTML = sel.map((id) => {
+      const o = lidas.get(id) || { ...ok.find((x) => x.olt === id), lendo: true };
+      return `<div class="card reg-olt">
+    <div class="card-head"><h2>${OLT_ICON} ${esc(o.oltNome)}</h2><span class="muted" style="margin-left:auto">${esc(o.tipoNome || "")}${o.em ? ` · lida ${timeAgo(o.em)}` : ""}</span>
+      <button class="btn sm" data-ler="${esc(id)}" title="Ler de novo só esta OLT"${o.lendo ? " disabled" : ""}>Atualizar</button></div>
+    ${o.lendo ? `<div class="empty"><span class="ov-spinner olt-spin"></span> Lendo as ONUs não autorizadas (Telnet)…</div>`
       : o.erro ? `<div class="error-box">Erro ao ler a OLT: ${esc(o.erro)}</div>`
       : !o.onus.length ? `<p class="reg-vazio">Nenhuma ONU esperando autorização.</p>`
       : `<div class="table-wrap"><table><thead><tr><th>Porta PON</th><th>SN / MAC</th><th>Modelo</th><th>Versão</th><th>Encontrada</th><th>Situação</th><th></th></tr></thead><tbody>
         ${o.onus.map((x, j) => `<tr><td><code>${esc(x.fsp)}</code></td><td><code>${esc(x.sn)}</code></td><td>${esc(x.modelo || "—")}</td>
           <td class="muted">${esc(x.versao || "")}</td><td class="muted" style="font-size:12px">${esc(x.quando || "")}</td>
           <td>${x.registrada ? `<span class="badge warn" title="Mesmo serial/MAC já registrado">já registrada</span><div class="muted" style="font-size:12px">${esc(x.registrada.oltNome)} <code>${esc(x.registrada.index)}</code> · ${x.registrada.online ? "online" : "offline"}${x.registrada.descricao ? ` · ${esc(x.registrada.descricao)}` : ""}</div>` : `<span class="badge">nova</span>`}</td>
-          <td style="text-align:right">${x.registrada ? `<button class="btn sm" data-reg="mover" data-o="${i}" data-x="${j}">Mover</button>` : `<button class="btn sm primary" data-reg="autorizar" data-o="${i}" data-x="${j}">Autorizar</button>`}</td></tr>`).join("")}
+          <td style="text-align:right">${x.registrada ? `<button class="btn sm" data-reg="mover" data-o="${esc(id)}" data-x="${j}">Mover</button>` : `<button class="btn sm primary" data-reg="autorizar" data-o="${esc(id)}" data-x="${j}">Autorizar</button>`}</td></tr>`).join("")}
       </tbody></table></div>`}
-  </div>`).join("") + `<p class="muted" style="font-size:12px">A ONU nova recebe a mesma configuração das ONUs já registradas (mesmo perfil na Huawei; a forma mais comum na V-SOL e na ZTE; de preferência na mesma PON),
+  </div>`;
+    }).join("") + `<p class="muted" style="font-size:12px">A ONU nova recebe a mesma configuração das ONUs já registradas (mesmo perfil na Huawei; a forma mais comum na V-SOL e na ZTE; de preferência na mesma PON),
     trocando o serial, a descrição e a VLAN escolhida. Antes de enviar, o portal mostra os comandos. <b>Mover</b>: o serial/MAC já está registrado em outra OLT/PON;
     o portal apaga a ONU de lá (só se estiver offline) e autoriza aqui. A configuração apagada fica guardada no servidor.</p>`;
-  box.addEventListener("click", (e) => {
+  };
+  // Cada OLT numa chamada: a tela mostra cada uma assim que chega
+  const ler = (ids, forcar) => {
+    ids.forEach((id) => lidas.delete(id));
+    desenhar();
+    return Promise.all(ids.map(async (id) => {
+      let o;
+      try { o = (await api(`/registro?olts=${encodeURIComponent(id)}${forcar ? "&atualizar=1" : ""}`)).olts[0]; }
+      catch (e) { o = { ...ok.find((x) => x.olt === id), erro: e.message }; }
+      if (!aqui() || !o) return;
+      lidas.set(id, o);
+      desenhar();
+    }));
+  };
+  $("#reg-atualizar").addEventListener("click", () => { mudou = false; pick.open = false; ler(sel, true); });
+  $("#reg-lista").addEventListener("click", (e) => {
+    const l = e.target.closest("[data-ler]");
+    if (l) return ler([l.dataset.ler], true);
     const b = e.target.closest("[data-reg]");
-    if (b) regDialog(b.dataset.reg, r.olts[b.dataset.o], r.olts[b.dataset.o].onus[b.dataset.x], () => pageRegistrar(params, true));
+    if (b) { const o = lidas.get(b.dataset.o); regDialog(b.dataset.reg, o, o.onus[b.dataset.x], () => ler([b.dataset.o], true)); }
   });
+  ler(sel, false);
 }
 
 async function regDialog(acao, o, x, depois) {

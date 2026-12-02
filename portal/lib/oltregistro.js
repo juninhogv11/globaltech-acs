@@ -409,10 +409,13 @@ function registradasPorSn() {
   for (const [key, x] of oltcoleta.todasOnus()) { const k = x.sn || x.mac; if (k) m.set(normId(k), { key, ...x }); }
   return m;
 }
-async function naoAutorizadas(forcar = false) {
+// ids: só estas OLTs são lidas (a tela escolhe; null = todas as ativas). "todas" vai sempre, para a tela montar a escolha.
+async function naoAutorizadas(forcar = false, ids = null) {
   const reg = registradasPorSn();
   const nomes = Object.fromEntries(olts.listar().map((o) => [o.id, o.descricao]));
-  const lista = olts.listar().filter((o) => o.ativo);
+  const ativas = olts.listar().filter((o) => o.ativo);
+  const todas = ativas.map((o) => ({ olt: o.id, oltNome: o.descricao, tipoNome: o.tipoNome, suportado: suportada(o) }));
+  const lista = ids ? ativas.filter((o) => ids.includes(o.id)) : ativas;
   const res = await Promise.all(lista.map(async (o) => {
     const base = { olt: o.id, oltNome: o.descricao, tipoNome: o.tipoNome, suportado: suportada(o) };
     if (!base.suportado) return base;
@@ -427,7 +430,7 @@ async function naoAutorizadas(forcar = false) {
       }) };
     } catch (e) { return { ...base, erro: e.message }; }
   }));
-  return { olts: res };
+  return { olts: res, todas };
 }
 
 // ---------- Montagem dos comandos ----------

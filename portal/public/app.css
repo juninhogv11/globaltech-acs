@@ -612,3 +612,19 @@ tr.olt-vazio td { opacity: .55; }
 .reg-aviso { background: #fdf1df; color: #8a5300; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin: 8px 0; }
 .reg-etapa { font-size: 14px; margin: 14px 0 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .perf-tit { font-size: 14px; margin: 18px 0 8px; color: var(--ink); } .perf-tit .muted { font-weight: 400; font-size: 12.5px; }
+
+/* Registrar ONU: escolha das OLTs lidas */
+.reg-acoes { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.reg-pick { position: relative; }
+.reg-pick > summary { list-style: none; cursor: pointer; user-select: none; }
+.reg-pick > summary::-webkit-details-marker { display: none; }
+.reg-pick-painel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 340px; max-width: 86vw; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 10px; }
+.reg-pick-busca { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.reg-pick-lista { max-height: 340px; overflow-y: auto; }
+.reg-pick-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+.reg-pick-item:hover { background: var(--brand-soft); }
+.reg-pick-item .muted { margin-left: auto; font-size: 12px; white-space: nowrap; }
+.reg-pick-item.off { opacity: .5; cursor: not-allowed; }
+.reg-pick-todas { border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; margin-bottom: 4px; }
+.reg-olt .card-head { gap: 10px; }

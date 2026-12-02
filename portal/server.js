@@ -483,7 +483,12 @@ api.get("/api/olts/totais", async (req, res) => res.json(oltcoleta.totais(new UR
 // ONUs de todas as OLTs (menu "ONUs"): da última coleta, sem abrir sessão na OLT
 // Registrar ONU: não autorizadas, opções do diálogo, plano (comandos que serão enviados) e execução
 // (Autorizar/Mover: Huawei; Resync: Huawei, V-SOL e ZTE C610)
-api.get("/api/registro", async (req, res) => res.json(await oltregistro.naoAutorizadas(new URL(req.url, "http://x").searchParams.get("atualizar") === "1")));
+api.get("/api/registro", async (req, res) => {
+  // ?olts=id1,id2 lê só as escolhidas na tela ("olts=" vazio = nenhuma, só a lista de OLTs); sem o parâmetro = todas
+  const p = new URL(req.url, "http://x").searchParams;
+  const ids = p.has("olts") ? p.get("olts").split(",").map((x) => x.trim()).filter(Boolean) : null;
+  res.json(await oltregistro.naoAutorizadas(p.get("atualizar") === "1", ids));
+});
 api.get("/api/registro/:olt/opcoes", async (req, res) => {
   const p = new URL(req.url, "http://x").searchParams;
   res.json(await oltregistro.opcoes(req.params.olt, p.get("fsp"), p.get("sn"), p.get("atualizar") === "1"));
