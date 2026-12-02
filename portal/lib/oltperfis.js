@@ -27,7 +27,7 @@ function oltDe(id) {
   if (!o) throw bad("OLT não encontrada.", 404);
   return o;
 }
-const suportada = (o) => olts.ehHuawei(o.tipo) || o.tipo === "vsol" || o.tipo === "zte";
+const suportada = (o) => olts.ehHuawei(o.tipo) || o.tipo === "vsol" || o.tipo === "zte" || o.tipo === "nokia";
 
 // Tudo o que vem depois de usuário/senha/chave vai embora (a senha pode ter espaços e ser o último campo)
 const SEGREDO = /\b(username|user-name|password|passwd|pwd|cipher|secret|community|key|shared-key)\b\s+.*$/i;
@@ -170,14 +170,61 @@ function lerPerfisZte(txt) {
   return [...tcont, ...tipos.values(), ...vlan];
 }
 
+// ---------- Nokia ISAM (7362 DF-16GW / 7360 FX) ----------
+// "info configure qos profiles flat": uma linha por perfil, "configure qos profiles <tipo> <nome> <chave valor ...>";
+// "info configure pon flat": uri-prof / auth-sec-prof / sec-uri-profile (TR-069; o auth-sec-prof tem usuário e senha).
+// Uso: "name:<perfil>" em "info configure qos interface flat" e "securi-prof N" em "info configure tr069serv flat".
+// A ISAM desenha um "girador" (-\|/) antes de algumas linhas. Conferido na Nokia Tumiritinga em 02/12/2026.
+const NOKIA_CAT = { bandwidth: "banda", shaper: "shaper", session: "sessao", policer: "policer", "ingress-qos": "ingress-qos", queue: "fila" };
+const pares = (r) => { const o = {}; const t = String(r || "").split(/\s+/).filter(Boolean); for (let i = 0; i + 1 < t.length; i += 2) o[t[i]] = t[i + 1]; return o; };
+function lerPerfisNokia(qos, pon, usoQos, usoTr069) {
+  const out = [];
+  const limpar = (t) => String(t || "").replace(/\x08/g, "").replace(/\r/g, "").split("\n").map((l) => l.replace(/^[\s\-\\|/]+(?=configure )/, "").trim());
+  const conta = (texto, re) => (String(texto || "").match(re) || []).length;
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const l of limpar(qos)) {
+    const m = l.match(/^configure qos profiles (\S+) (\S+)(?: (.*))?$/);
+    if (!m) continue;
+    const [, tipo, nome, resto] = m;
+    const kv = pares(resto);
+    const resumo = { tipo };
+    if (tipo === "bandwidth") Object.assign(resumo, { fixaKbps: num(kv["committed-info-rate"]), garantidaKbps: num(kv["assured-info-rate"]), maximaKbps: num(kv["excessive-info-rate"]) });
+    else if (tipo === "shaper") Object.assign(resumo, { fixaKbps: num(kv["committed-info-rate"]), maximaKbps: num(kv["excess-info-rate"]) });
+    else if (tipo === "policer") Object.assign(resumo, { fixaKbps: num(kv["committed-info-rate"]) });
+    else if (tipo === "session") Object.assign(resumo, { subida: (kv["up-policer"] || "").replace(/^name:/, "") || null, descida: (kv["down-policer"] || "").replace(/^name:/, "") || null });
+    else resumo.config = resto || "";
+    out.push({ categoria: NOKIA_CAT[tipo] || "qos", id: nome, nome, uso: conta(usoQos, new RegExp(`name:${esc(nome)}(?![\\w-])`, "g")), resumo, texto: mascarar(l) });
+  }
+  for (const l of limpar(pon)) {
+    let m;
+    if ((m = l.match(/^configure pon (uri-prof|auth-sec-prof|sec-uri-profile) (\d+)(?: (.*))?$/))) {
+      const kv = pares(m[3]);
+      const tipo = { "uri-prof": "endereço do ACS", "auth-sec-prof": "autenticação", "sec-uri-profile": "perfil TR-069 (usado na ONT)" }[m[1]];
+      const resumo = { tipo, endereco: kv.address || null, esquema: kv["validation-scheme"] || null,
+        uri: kv["uri-prof"] || null, autenticacao: kv["auth-securi-prof"] || null, temSenha: /password|user-name/.test(m[3] || "") };
+      out.push({ categoria: "tr069", id: `${m[1]} ${m[2]}`, nome: kv.name || `${m[1]} ${m[2]}`,
+        uso: m[1] === "sec-uri-profile" ? conta(usoTr069, new RegExp(`securi-prof ${m[2]}(?!\\d)`, "g")) : null, resumo, texto: mascarar(l) });
+    }
+  }
+  return out;
+}
+
 // ---------- Importar / listar / apagar ----------
 async function importar(oltId, usuario) {
   const o = oltDe(oltId);
-  if (!suportada(o)) throw bad(`Importar perfis ainda não é feito para ${o.tipoNome} (Huawei, V-SOL e ZTE C610).`);
+  if (!suportada(o)) throw bad(`Importar perfis ainda não é feito para ${o.tipoNome} (Huawei, V-SOL, ZTE C610 e Nokia).`);
   if (!o.temSenha) throw bad("Cadastre usuário e senha Telnet da OLT para importar os perfis.");
   const t0 = Date.now();
   const perfis = await olts.sessaoCli(o.id, async (s) => {
     if (olts.ehHuawei(o.tipo)) return importarHuawei(o, s);
+    if (o.tipo === "nokia") {
+      const qos = await rodar(s, "info configure qos profiles flat", { ms: 120000 });
+      if (!/configure qos profiles /.test(qos)) throw bad(`A OLT não devolveu perfis de QoS${erroDe(qos) ? ": " + erroDe(qos) : ""}.`);
+      const pon = await rodar(s, "info configure pon flat", { ms: 120000 });
+      const usoQos = await rodar(s, "info configure qos interface flat", { ms: 240000 });
+      const usoTr = await rodar(s, "info configure tr069serv flat", { ms: 120000 });
+      return lerPerfisNokia(qos, pon, usoQos, usoTr);
+    }
     const cfg = await rodar(s, "show running-config", { ms: 240000 });
     if (erroDe(cfg) && cfg.length < 500) throw bad(`A OLT não aceitou "show running-config": ${erroDe(cfg)}`);
     return o.tipo === "vsol" ? lerPerfisVsol(cfg) : lerPerfisZte(cfg);
@@ -217,4 +264,4 @@ function limparOrfaos() {
 }
 
 module.exports = { importar, listar, apagar, guardados, limparOrfaos,
-  _teste: { lerListaHw, lerDbaHw, lerLinhaHw, lerServicoHw, lerPerfisVsol, lerPerfisZte, mascarar } };
+  _teste: { lerPerfisNokia, lerListaHw, lerDbaHw, lerLinhaHw, lerServicoHw, lerPerfisVsol, lerPerfisZte, mascarar } };

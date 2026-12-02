@@ -1,16 +1,24 @@
 # Novidades
 
 O que muda em cada versão, em português simples. A página **Atualizações** do portal mostra a seção de cada
-versão mais nova que a instalada. Cada versão começa com uma linha `## v2026.12.02-7 — Registrar ONU: escolher quais OLTs consultar
+versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
+para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
+
+## v2026.12.02-8 — Perfis da Nokia ISAM
+
+- A aba **Perfis** da OLT agora também importa os perfis da **Nokia 7362 ISAM**: banda de subida (bandwidth), shaper de
+  descida, sessão, policers, ingress QoS, filas, outros perfis de QoS e os perfis de TR-069 (endereço do ACS, autenticação e
+  o perfil usado nas ONTs), com quantas ONTs usam cada um. O usuário e a senha do ACS ficam mascarados. Na Nokia a
+  importação leva cerca de 1 a 2 minutos.
+- Correção no texto das novidades: as notas das versões 2026.12.02-5 e 2026.12.02-7 não apareciam na página Atualizações.
+
+## v2026.12.02-7 — Registrar ONU: escolher quais OLTs consultar
 
 - Em **Registrar ONU**, o botão **OLTs** abre uma lista com busca, **Selecionar todas** e uma caixa por OLT: o portal lê
   só as OLTs marcadas, em vez de todas de uma vez. A escolha fica guardada no navegador.
   - **Atualizar** (no alto) lê de novo as OLTs marcadas; cada OLT também tem o seu **Atualizar**, que relê só ela.
   - Cada OLT aparece assim que a leitura dela termina, sem esperar as outras.
   - Na primeira vez nenhuma OLT é lida: escolha antes quais consultar.
-
-## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
-para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
 ## v2026.12.02-6 — Perfis das OLTs: importar e usar no Autorizar/Mover
 

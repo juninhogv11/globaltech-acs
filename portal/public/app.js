@@ -2196,6 +2196,14 @@ const PERFIL_CAT = [
   ["tcont", "Perfis T-CONT (banda)", "ZTE: profile tcont"],
   ["tipo-onu", "Tipos de ONU", "ZTE: onu-type e portas"],
   ["vlan", "Perfis de VLAN", "ZTE: onu profile vlan"],
+  ["banda", "Banda de subida (bandwidth)", "Nokia: qos profiles bandwidth, usado na fila de subida da ONT"],
+  ["shaper", "Shaper (descida)", "Nokia: qos profiles shaper"],
+  ["sessao", "Perfis de sessão", "Nokia: qos profiles session"],
+  ["policer", "Policers", "Nokia: qos profiles policer"],
+  ["ingress-qos", "Ingress QoS", "Nokia: qos profiles ingress-qos"],
+  ["fila", "Filas", "Nokia: qos profiles queue"],
+  ["qos", "Outros perfis de QoS", "Nokia: cac, marker, scheduler-node..."],
+  ["tr069", "TR-069 (ACS)", "Nokia: configure pon uri-prof / auth-sec-prof / sec-uri-profile"],
 ];
 const kbpsTxt = (k) => (k == null ? "—" : k >= 1000 ? `${Math.round(k / 100) / 10} Mbps` : `${k} kbps`);
 function perfilResumo(p) {
@@ -2208,7 +2216,11 @@ function perfilResumo(p) {
   if (p.categoria === "servico" && r.portas) return esc(Object.entries(r.portas).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(" · ") + (r.nativeVlan ? ` · Native VLAN ${r.nativeVlan}` : ""));
   if (p.categoria === "servico") return esc([r.portasLan != null ? `LAN ${r.portasLan}` : "", r.modoVlan ? `VLAN ${r.modoVlan}` : "",
     ...(r.vlans || []).map((v) => `eth ${v.porta}: VLAN ${v.vlan}`)].filter(Boolean).join(" · ")) + (r.temSenha ? ` <span class="badge warn" title="O perfil grava usuário/senha na ONU; no portal fica mascarado">tem senha</span>` : "");
-  if (p.categoria === "dba" || p.categoria === "tcont") return esc([r.tipo != null ? `tipo ${r.tipo}${r.tipoNome ? ` (${r.tipoNome})` : ""}` : "", r.fixaKbps ? `fixa ${kbpsTxt(r.fixaKbps)}` : "",
+  if (p.categoria === "sessao") return esc([r.subida ? `subida ${r.subida}` : "", r.descida ? `descida ${r.descida}` : ""].filter(Boolean).join(" · "));
+  if (p.categoria === "tr069") return esc([r.tipo, r.endereco, r.esquema, r.uri ? `uri-prof ${r.uri}` : "", r.autenticacao ? `auth-sec-prof ${r.autenticacao}` : ""].filter(Boolean).join(" · "))
+    + (r.temSenha ? ` <span class="badge warn" title="Usuário/senha do ACS; no portal fica mascarado">tem senha</span>` : "");
+  if (["fila", "ingress-qos", "qos"].includes(p.categoria)) return esc([p.categoria === "qos" ? r.tipo : "", String(r.config || "").slice(0, 90)].filter(Boolean).join(": "));
+  if (["dba", "tcont", "banda", "shaper", "policer"].includes(p.categoria)) return esc([typeof r.tipo === "number" ? `tipo ${r.tipo}${r.tipoNome ? ` (${r.tipoNome})` : ""}` : "", r.fixaKbps ? `fixa ${kbpsTxt(r.fixaKbps)}` : "",
     r.garantidaKbps ? `garantida ${kbpsTxt(r.garantidaKbps)}` : "", r.maximaKbps ? `máxima ${kbpsTxt(r.maximaKbps)}` : ""].filter(Boolean).join(" · "));
   if (p.categoria === "tipo-onu") return esc([r.descricao, (r.portas || []).join(", ")].filter(Boolean).join(" · "));
   if (p.categoria === "vlan") return esc([r.modo, r.cvlan != null ? `cvlan ${r.cvlan}` : "", r.svlan != null ? `svlan ${r.svlan}` : ""].filter(Boolean).join(" · "));
@@ -2216,7 +2228,7 @@ function perfilResumo(p) {
 }
 function oltAbaPerfis(o, r, box) {
   const desenhar = (d) => {
-    if (!d.suportado) { box.innerHTML = `<div class="card"><div class="empty">Importar perfis ainda não é feito para ${esc(d.tipoNome)} (Huawei, V-SOL e ZTE C610).</div></div>`; return; }
+    if (!d.suportado) { box.innerHTML = `<div class="card"><div class="empty">Importar perfis ainda não é feito para ${esc(d.tipoNome)} (Huawei, V-SOL, ZTE C610 e Nokia).</div></div>`; return; }
     const tem = Array.isArray(d.perfis);
     const cats = tem ? PERFIL_CAT.filter(([c]) => d.perfis.some((p) => p.categoria === c)) : [];
     box.innerHTML = `<div class="card">
@@ -2236,7 +2248,7 @@ function oltAbaPerfis(o, r, box) {
     const imp = $("#perf-importar");
     imp.addEventListener("click", async () => {
       try {
-        const res = await api(`/olts/${enc(o.id)}/perfis/importar`, { method: "POST", loading: "Lendo os perfis na OLT (pode levar até 1 min)…" });
+        const res = await api(`/olts/${enc(o.id)}/perfis/importar`, { method: "POST", loading: "Lendo os perfis na OLT (pode levar até 2 min; a Nokia é a mais lenta)…" });
         toast(`${res.perfis.length} perfil(is) importado(s).`);
         desenhar({ suportado: true, ...res });
       } catch (e) { toast(e.message, true); }
