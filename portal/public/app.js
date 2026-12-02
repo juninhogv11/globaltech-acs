@@ -1835,10 +1835,16 @@ async function regDialog(acao, o, x, depois) {
     ${acao === "mover" ? `<p class="reg-aviso">Registrada em <b>${esc(x.registrada.oltNome)}</b> <code>${esc(x.registrada.index)}</code>. Ela será apagada de lá (só se estiver offline na hora) e autorizada aqui.</p>` : ""}
     <label>Descrição <span class="muted" style="font-weight:400">(nome do cliente; espaços viram _${op.perfis === false ? "; sem acentos e símbolos" : ""})</span><input name="descricao" maxlength="120" value="${esc(desc)}"></label>
     <label>VLAN<select name="vlan" required>${op.vlans.map((v) => `<option value="${v.vlan}" ${v.vlan === sg.vlan ? "selected" : ""}>${v.vlan}${v.servicePorts != null ? ` — ${v.servicePorts} ONU(s)` : ""}${v.vlan === sg.vlan ? ` (sugerida: ${esc(sg.vlanMotivo || "")})` : ""}</option>`).join("")}</select></label>
-    ${op.perfis === false ? (op.modelo ? `<p class="muted" style="font-size:12.5px;margin:0">Configuração copiada da ONU <code>${esc(op.modelo.fsp)}:${op.modelo.id}</code>${op.modelo.desc ? ` (${esc(op.modelo.desc.slice(0, 40))})` : ""}; a VLAN é trocada pela escolhida.</p>` : "") : `<div class="olt-2">
+    ${op.perfis === false ? (op.modelo ? `<p class="muted" style="font-size:12.5px;margin:0">Configuração copiada da ONU <code>${esc(op.modelo.fsp)}:${op.modelo.id}</code>${op.modelo.desc ? ` (${esc(op.modelo.desc.slice(0, 40))})` : ""}; a VLAN é trocada pela escolhida.</p>` : "")
+      + ((op.perfisGuardados || []).length
+        ? `<label>${esc(op.perfilTipo || "Perfil")} <span class="muted" style="font-weight:400">(importado da OLT)</span><select name="perfil">
+            <option value="">Igual à ONU modelo${sg.perfil ? ` (${esc(sg.perfil)})` : ""}</option>
+            ${op.perfisGuardados.map((p) => `<option value="${esc(p.id)}">${esc(p.id)} — ${esc(p.nome)}${p.resumo ? ` · ${esc(p.resumo)}` : ""} (${p.uso ?? 0} ONU)</option>`).join("")}</select></label>`
+        : `<p class="muted" style="font-size:12px;margin:4px 0 0">Para escolher o perfil da ONU, importe os perfis na página da OLT (aba <a href="#/olt/${enc(o.olt)}?aba=perfis">Perfis</a>).</p>`)
+      : `<div class="olt-2">
       <label>Perfil de serviço${sg.servicoPeloModelo ? ` <span class="muted" style="font-weight:400">(pelo modelo)</span>` : ""}<select name="servico" required>
-        ${sg.servico == null ? `<option value="">— escolha —</option>` : ""}${op.servicos.map((p) => `<option value="${p.id}" ${p.id === sg.servico ? "selected" : ""}>${p.id} — ${esc(p.nome)} (${p.uso})</option>`).join("")}</select></label>
-      <label>Perfil de linha<select name="linha" required>${op.linhas.map((p) => `<option value="${p.id}" ${p.id === sg.linha ? "selected" : ""}>${p.id} — ${esc(p.nome)} (${p.uso})</option>`).join("")}</select></label>
+        ${sg.servico == null ? `<option value="">— escolha —</option>` : ""}${op.servicos.map((p) => `<option value="${p.id}" ${p.id === sg.servico ? "selected" : ""}>${p.id} — ${esc(p.nome)}${p.resumo ? ` · ${esc(p.resumo)}` : ""} (${p.uso})</option>`).join("")}</select></label>
+      <label>Perfil de linha<select name="linha" required>${op.linhas.map((p) => `<option value="${p.id}" ${p.id === sg.linha ? "selected" : ""}>${p.id} — ${esc(p.nome)}${p.resumo ? ` · ${esc(p.resumo)}` : ""} (${p.uso})</option>`).join("")}</select></label>
     </div>
     ${!sg.servicoPeloModelo ? `<p class="reg-aviso">Nenhum perfil de serviço com o nome do modelo ${esc(x.modelo || "")}: confira o perfil.</p>` : ""}`}
     <div class="fw-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Ver comandos</button></div>
@@ -1846,7 +1852,8 @@ async function regDialog(acao, o, x, depois) {
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => {
     const f = dlg.querySelector("form");
-    const body = { acao, olt: o.olt, fsp: x.fsp, sn: x.sn, vlan: Number(f.vlan.value), linha: f.linha ? Number(f.linha.value) : null, servico: !f.servico || f.servico.value === "" ? null : Number(f.servico.value), descricao: f.descricao.value.trim() };
+    const body = { acao, olt: o.olt, fsp: x.fsp, sn: x.sn, vlan: Number(f.vlan.value), linha: f.linha ? Number(f.linha.value) : null, servico: !f.servico || f.servico.value === "" ? null : Number(f.servico.value), descricao: f.descricao.value.trim(),
+      perfil: f.perfil && f.perfil.value !== "" ? f.perfil.value : null };
     const ok = dlg.returnValue === "ok";
     dlg.remove();
     if (ok) regPlano(body, depois);
@@ -1901,7 +1908,7 @@ function regResultado(nome, r) {
 }
 
 // ---------- Página da OLT ----------
-const OLT_ABAS = [["detalhes", "Detalhes"], ["slots", "Slots"], ["pons", "Portas PON"], ["uplink", "Uplink"], ["vlans", "VLANs"]];
+const OLT_ABAS = [["detalhes", "Detalhes"], ["slots", "Slots"], ["pons", "Portas PON"], ["uplink", "Uplink"], ["vlans", "VLANs"], ["perfis", "Perfis"]];
 async function pageOlt(id, params) {
   const aba = OLT_ABAS.some(([k]) => k === params.get("aba")) ? params.get("aba") : "detalhes";
   const r = await api("/olts");
@@ -1918,7 +1925,7 @@ async function pageOlt(id, params) {
     <nav class="olt-abas">${OLT_ABAS.map(([k, n]) => `<a href="#/olt/${enc(id)}?aba=${k}" class="${k === aba ? "on" : ""}">${n}</a>`).join("")}</nav>
     <div id="olt-aba"></div>`;
   const box = $("#olt-aba");
-  const abas = { detalhes: oltAbaDetalhes, slots: oltAbaSlots, pons: oltAbaPons, uplink: oltAbaUplink, vlans: oltAbaVlans };
+  const abas = { detalhes: oltAbaDetalhes, slots: oltAbaSlots, pons: oltAbaPons, uplink: oltAbaUplink, vlans: oltAbaVlans, perfis: oltAbaPerfis };
   await abas[aba](o, r, box);
 }
 
@@ -2115,6 +2122,82 @@ function oltAbaVlans(o, r, box) {
     if (d.podeCriar) $("#vlan-nova").addEventListener("click", () => oltVlanForm(o, d, () => oltCarregar(box, url, msg, desenhar, true)));
   };
   oltCarregar(box, url, msg, desenhar);
+}
+
+// ---------- Aba Perfis: importados da OLT e guardados no portal (usados no Autorizar/Mover) ----------
+const PERFIL_CAT = [
+  ["linha", "Perfis de linha", "T-CONT/DBA e mapeamento das GEMs (Huawei: ont-lineprofile)"],
+  ["servico", "Perfis de serviço", "portas e VLAN da ONU (Huawei: ont-srvprofile; V-SOL: profile srv)"],
+  ["dba", "Perfis DBA (banda)", "banda de subida de cada T-CONT"],
+  ["tcont", "Perfis T-CONT (banda)", "ZTE: profile tcont"],
+  ["tipo-onu", "Tipos de ONU", "ZTE: onu-type e portas"],
+  ["vlan", "Perfis de VLAN", "ZTE: onu profile vlan"],
+];
+const kbpsTxt = (k) => (k == null ? "—" : k >= 1000 ? `${Math.round(k / 100) / 10} Mbps` : `${k} kbps`);
+function perfilResumo(p) {
+  const r = p.resumo || {};
+  if (p.categoria === "linha") return [
+    (r.tconts || []).map((t) => `T-CONT ${t.tcont} → DBA ${t.dba}`).join(", "),
+    (r.gems || []).map((g) => `GEM ${g.gem}: ${g.mapas.map((m) => [m.vlan != null ? `VLAN ${m.vlan}` : "", m.prioridade != null ? `pri ${m.prioridade}` : ""].filter(Boolean).join(" ") || "—").join(", ")}`).join(" · "),
+    r.tr069 ? `TR-069 ${r.tr069}` : "",
+  ].filter(Boolean).map(esc).join("<br>");
+  if (p.categoria === "servico" && r.portas) return esc(Object.entries(r.portas).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(" · ") + (r.nativeVlan ? ` · Native VLAN ${r.nativeVlan}` : ""));
+  if (p.categoria === "servico") return esc([r.portasLan != null ? `LAN ${r.portasLan}` : "", r.modoVlan ? `VLAN ${r.modoVlan}` : "",
+    ...(r.vlans || []).map((v) => `eth ${v.porta}: VLAN ${v.vlan}`)].filter(Boolean).join(" · ")) + (r.temSenha ? ` <span class="badge warn" title="O perfil grava usuário/senha na ONU; no portal fica mascarado">tem senha</span>` : "");
+  if (p.categoria === "dba" || p.categoria === "tcont") return esc([r.tipo != null ? `tipo ${r.tipo}${r.tipoNome ? ` (${r.tipoNome})` : ""}` : "", r.fixaKbps ? `fixa ${kbpsTxt(r.fixaKbps)}` : "",
+    r.garantidaKbps ? `garantida ${kbpsTxt(r.garantidaKbps)}` : "", r.maximaKbps ? `máxima ${kbpsTxt(r.maximaKbps)}` : ""].filter(Boolean).join(" · "));
+  if (p.categoria === "tipo-onu") return esc([r.descricao, (r.portas || []).join(", ")].filter(Boolean).join(" · "));
+  if (p.categoria === "vlan") return esc([r.modo, r.cvlan != null ? `cvlan ${r.cvlan}` : "", r.svlan != null ? `svlan ${r.svlan}` : ""].filter(Boolean).join(" · "));
+  return "";
+}
+function oltAbaPerfis(o, r, box) {
+  const desenhar = (d) => {
+    if (!d.suportado) { box.innerHTML = `<div class="card"><div class="empty">Importar perfis ainda não é feito para ${esc(d.tipoNome)} (Huawei, V-SOL e ZTE C610).</div></div>`; return; }
+    const tem = Array.isArray(d.perfis);
+    const cats = tem ? PERFIL_CAT.filter(([c]) => d.perfis.some((p) => p.categoria === c)) : [];
+    box.innerHTML = `<div class="card">
+      <div class="card-head"><h2>Perfis ${tem ? `<span class="olt-cnt" style="color:var(--muted)">${d.perfis.length}</span>` : ""}</h2>
+        <span class="muted">${tem ? `importados ${timeAgo(d.importadoEm)}${d.importadoPor ? ` por ${esc(d.importadoPor)}` : ""}${d.segundos != null ? ` em ${d.segundos} s` : ""}` : "nunca importados"}
+          <button class="btn sm primary" id="perf-importar">${tem ? "Importar de novo" : "Importar perfis da OLT"}</button>
+          ${tem ? `<button class="btn sm danger" id="perf-apagar">Apagar do portal</button>` : ""}</span></div>
+      <p class="muted" style="font-size:12.5px;margin:0 0 12px">O portal lê os perfis na OLT (só leitura) e guarda aqui. O <b>Autorizar</b> e o <b>Mover</b> usam os perfis guardados
+        para escolher o perfil da ONU nova. Importe de novo depois de criar ou mudar perfis na OLT. Usuários e senhas que aparecem nos perfis ficam mascarados.</p>
+      ${!tem ? `<div class="empty">Clique em "Importar perfis da OLT".</div>` : !cats.length ? `<div class="empty">A OLT não tem perfis desses tipos.</div>` : cats.map(([c, titulo, dica]) => {
+        const lista = d.perfis.filter((p) => p.categoria === c);
+        return `<h3 class="perf-tit">${esc(titulo)} <span class="muted">(${lista.length}) · ${esc(dica)}</span></h3>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Nome</th><th>ONUs usando</th><th>Resumo</th><th></th></tr></thead><tbody>
+        ${lista.map((p, i) => `<tr><td><b>${esc(p.id)}</b></td><td>${esc(p.nome)}</td><td>${p.uso != null ? p.uso : "—"}</td><td class="wrap">${perfilResumo(p) || `<span class="muted">—</span>`}</td>
+          <td style="text-align:right">${p.texto ? `<button class="btn sm" data-perf="${esc(c)}|${i}">Ver</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+      }).join("")}</div>`;
+    const imp = $("#perf-importar");
+    imp.addEventListener("click", async () => {
+      try {
+        const res = await api(`/olts/${enc(o.id)}/perfis/importar`, { method: "POST", loading: "Lendo os perfis na OLT (pode levar até 1 min)…" });
+        toast(`${res.perfis.length} perfil(is) importado(s).`);
+        desenhar({ suportado: true, ...res });
+      } catch (e) { toast(e.message, true); }
+    });
+    const ap = $("#perf-apagar");
+    if (ap) ap.addEventListener("click", async () => {
+      if (!confirm(`Apagar do portal os perfis importados da OLT ${o.descricao}?
+
+Nada muda na OLT; o Autorizar volta a usar só a configuração das ONUs já registradas.`)) return;
+      try { await api(`/olts/${enc(o.id)}/perfis`, { method: "DELETE", loading: "Apagando…" }); toast("Perfis apagados do portal."); desenhar({ suportado: true, perfis: null }); }
+      catch (e) { toast(e.message, true); }
+    });
+    box.querySelectorAll("[data-perf]").forEach((b) => b.addEventListener("click", () => {
+      const [c, i] = b.dataset.perf.split("|");
+      const p = d.perfis.filter((x) => x.categoria === c)[Number(i)];
+      const dlg = document.createElement("dialog");
+      dlg.className = "fw-dialog";
+      dlg.innerHTML = `<form method="dialog"><h2>${esc(p.nome)} <span class="muted" style="font-weight:400">(ID ${esc(p.id)})</span></h2>
+        <pre class="script">${esc(p.texto)}</pre><div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
+      document.body.appendChild(dlg);
+      dlg.addEventListener("close", () => dlg.remove());
+      dlg.showModal();
+    }));
+  };
+  oltCarregar(box, `/olts/${enc(o.id)}/perfis`, "Carregando os perfis guardados…", desenhar);
 }
 
 function oltVlanForm(o, d, depois) {

@@ -1,7 +1,19 @@
 # Novidades
 
 O que muda em cada versão, em português simples. A página **Atualizações** do portal mostra a seção de cada
-versão mais nova que a instalada. Cada versão começa com uma linha `## v2026.12.02-5 — Registrar ONU na V-SOL e na ZTE; correção do Resync da ZTE
+versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
+para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
+
+## v2026.12.02-6 — Perfis das OLTs: importar e usar no Autorizar/Mover
+
+- Nova aba **Perfis** na página da OLT (Huawei, V-SOL e ZTE C610): o botão **Importar perfis da OLT** lê os perfis na OLT
+  (só leitura) e guarda no portal, com resumo e o texto de cada um. Huawei: perfis de linha, de serviço e DBA; V-SOL: perfis
+  de serviço; ZTE: perfis de banda (T-CONT), tipos de ONU e perfis de VLAN. Usuários e senhas que aparecem nos perfis ficam
+  mascarados. Importe de novo depois de criar ou mudar perfis na OLT.
+- **Autorizar/Mover:** na V-SOL dá para escolher o perfil de serviço importado e na ZTE o perfil de banda; sem escolher, a ONU
+  nova continua com a configuração da ONU modelo, como antes. Na Huawei, os perfis de linha e de serviço aparecem com o resumo.
+
+## v2026.12.02-5 — Registrar ONU na V-SOL e na ZTE; correção do Resync da ZTE
 
 - **Registrar ONU** agora também nas OLTs **V-SOL (EPON)** e **ZTE C610**: a lista mostra as ONUs pendentes (V-SOL pelo
   MAC, ZTE pelo serial) com os botões **Autorizar** e **Mover**.
@@ -14,9 +26,6 @@ versão mais nova que a instalada. Cada versão começa com uma linha `## v2026.
 - **Correção no Resync da ZTE C610:** a OLT mostra o nome e a descrição das ONUs como `********`, e o Resync da versão
   anterior regravava esses asteriscos no lugar do nome. Agora o nome oculto não é reenviado e o portal avisa antes que
   a ONU volta sem nome.
-
-## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
-para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
 ## v2026.12.02-4 — Registrar ONU e Resync (Huawei, V-SOL e ZTE)
 

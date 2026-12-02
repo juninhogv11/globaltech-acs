@@ -20,6 +20,7 @@ const { USERS_FILE } = require("./env");
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const { rodar, erroDe, lerVlanAll, lerVsolConfig: lerVsolGeral, vlansDeTexto } = require("./oltdetalhe");
+const oltperfis = require("./oltperfis");
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -321,12 +322,32 @@ function idLivre(est, fsp, max = 128) {
   for (let i = 1; i <= max; i++) if (!usados.has(i)) return i;
   return null;
 }
+// Perfis importados (aba Perfis da OLT): V-SOL "onu N profile srv id X"; ZTE "tcont N profile NOME"
+const PERFIL_CAT = { vsol: "servico", zte: "tcont" };
+function perfilDoModelo(o, t) {
+  if (!t) return null;
+  const m = o.tipo === "vsol" ? t.linhas.join("\n").match(/^onu \d+ profile srv id (\d+)$/m) : (t.onuIf || []).join("\n").match(/^tcont \d+ (?:name \S+ )?profile (\S+)/m);
+  return m ? m[1] : null;
+}
+function resumoPerfil(p) {
+  const r = p.resumo || {};
+  if (p.categoria === "linha") return (r.tconts || []).map((t) => `T-CONT ${t.tcont}: DBA ${t.dba}`).join(", ");
+  if (p.categoria === "servico" && r.portas) return Object.entries(r.portas).filter(([, v]) => v && v !== "adaptive").map(([k, v]) => `${k} ${v}`).join(", ");
+  if (p.categoria === "servico") return [r.portasLan != null ? `LAN ${r.portasLan}` : "", ...(r.vlans || []).map((v) => `VLAN ${v.vlan}`)].filter(Boolean).join(", ");
+  if (p.categoria === "tcont") return r.maximaKbps ? `máx. ${Math.round(r.maximaKbps / 1000)} Mbps` : "";
+  return "";
+}
 const trocaVlan = (l, de, para) => (de != null && para != null && de !== para ? l.replace(new RegExp(`\\b(vlan pvid|user-vlan|cvlan|vlan) ${de}\\b`, "g"), `$1 ${para}`) : l);
 function cmdsAutorizarVsol(p, t, id) {
   const vAnt = vlanDe({ tipo: "vsol" }, t);
   const confirm = t.confirm.replace(/^(confirm onu mac )\S+/, `$1${p.mac}`).replace(/\bonuid \d+/, `onuid ${id}`);
-  const linhas = [...t.linhas.filter((c) => !/^onu \d+ description /.test(c)).map((c) => trocaVlan(c.replace(/^onu \d+ /, `onu ${id} `), vAnt, p.vlan)),
+  let linhas = [...t.linhas.filter((c) => !/^onu \d+ description /.test(c)).map((c) => trocaVlan(c.replace(/^onu \d+ /, `onu ${id} `), vAnt, p.vlan)),
     ...(p.descricao ? [`onu ${id} description ${p.descricao}`] : [])];
+  // Perfil de serviço escolhido (importado): troca o da ONU modelo ou entra antes das outras linhas
+  if (p.perfil != null) {
+    const pf = `onu ${id} profile srv id ${p.perfil}`;
+    linhas = linhas.some((c) => /^onu \d+ profile srv id \d+$/.test(c)) ? linhas.map((c) => (/^onu \d+ profile srv id \d+$/.test(c) ? pf : c)) : [pf, ...linhas];
+  }
   return { linhas, comandos: ["configure terminal", `interface epon ${p.fsp}`, confirm, ESPERAR_ONLINE, ...linhas, "exit", "exit", CONFERIR_VSOL, "write"] };
 }
 function cmdsAutorizarZte(p, t, id) {
@@ -334,7 +355,8 @@ function cmdsAutorizarZte(p, t, id) {
   const add = t.add.replace(/^onu \d+ /, `onu ${id} `).replace(/\bsn \S+/, `sn ${p.sn}`);
   const nomes = p.descricao ? [`name ${p.descricao}`, `description ${p.descricao}`] : [];
   return ["configure terminal", `interface gpon_olt-${p.fsp}`, add, "exit",
-    `interface gpon_onu-${p.fsp}:${id}`, ...nomes, ...t.onuIf.filter((c) => !/^(name|description) /.test(c)), "exit",
+    `interface gpon_onu-${p.fsp}:${id}`, ...nomes, ...t.onuIf.filter((c) => !/^(name|description) /.test(c))
+      .map((c) => (p.perfil != null ? c.replace(/^(tcont \d+ (?:name \S+ )?profile )\S+/, `$1${p.perfil}`) : c)), "exit",
     ...(t.mng.length ? [`pon-onu-mng gpon_onu-${p.fsp}:${id}`, ...t.mng.map((c) => trocaVlan(c, vAnt, p.vlan)), "exit"] : []),
     ...t.vports.flatMap((v) => [`interface ${v.nome.replace(/^vport-\S+?\.\d+:/, `vport-${p.fsp}.${id}:`)}`, ...v.linhas.map((c) => trocaVlan(c, vAnt, p.vlan)), "exit"]),
     "end", "write"];
@@ -480,8 +502,12 @@ async function opcoes(oltId, fsp, sn, forcar) {
     // V-SOL / ZTE: sem perfis de linha/serviço; a configuração vem da ONU modelo
     const modelo = escolherModeloOutra(o, est, fsp, onu.sn);
     const sg = vlanSugeridaOutra(o, est, fsp, modelo);
+    const guard = oltperfis.guardados(o.id, PERFIL_CAT[o.tipo]);
     return { onu, estadoEm: est.em, perfis: false, vlans: est.vlans, linhas: [], servicos: [],
-      sugestao: { vlan: sg.vlan, vlanMotivo: sg.motivo, servico: null, linha: null, servicoPeloModelo: true },
+      sugestao: { vlan: sg.vlan, vlanMotivo: sg.motivo, servico: null, linha: null, servicoPeloModelo: true, perfil: perfilDoModelo(o, modelo) },
+      perfisGuardados: guard.map((p) => ({ id: String(p.id), nome: p.nome, uso: p.uso, resumo: resumoPerfil(p) })),
+      perfilTipo: o.tipo === "vsol" ? "Perfil de serviço (profile srv)" : "Perfil de banda (tcont profile)",
+      perfisImportados: guard.length > 0 || oltperfis.guardados(o.id).length > 0,
       modelo: modelo ? { fsp: modelo.fsp, id: modelo.id, desc: modelo.desc } : null };
   }
   const sv = servicoDoModelo(est, onu.modelo);
@@ -489,7 +515,12 @@ async function opcoes(oltId, fsp, sn, forcar) {
   return {
     onu, estadoEm: est.em,
     vlans: est.vlans.map((v) => ({ vlan: v.vlan, tipo: v.tipo, servicePorts: v.servicePorts })),
-    linhas: est.linhas, servicos: est.servicos,
+    // Resumo dos perfis importados (aba Perfis), se houver: aparece junto do nome na escolha
+    ...(() => {
+      const g = oltperfis.guardados(o.id);
+      const res = (cat, x) => { const p = g.find((y) => y.categoria === cat && Number(y.id) === x.id); return p ? resumoPerfil(p) : ""; };
+      return { linhas: est.linhas.map((x) => ({ ...x, resumo: res("linha", x) })), servicos: est.servicos.map((x) => ({ ...x, resumo: res("servico", x) })), perfisImportados: g.length > 0 };
+    })(),
     sugestao: {
       servico: sv ? sv.id : modelo ? modelo.servico : null, servicoPeloModelo: !!sv,
       linha: modelo ? modelo.linha : (est.linhas.slice().sort((a, b) => b.uso - a.uso)[0] || {}).id ?? null,
@@ -515,6 +546,9 @@ function validarPedido(d) {
     }
     if (p.vlan < 1 || p.vlan > 4094) throw bad("VLAN deve ser de 1 a 4094.");
     p.descricao = String(d.descricao || "");
+    // Perfil importado escolhido (V-SOL: id do profile srv; ZTE: nome do tcont profile); vazio = o da ONU modelo
+    p.perfil = d.perfil == null || String(d.perfil).trim() === "" ? null : String(d.perfil).trim();
+    if (p.perfil != null && !/^[\w.-]{1,32}$/.test(p.perfil)) throw bad("Perfil inválido.");
   } else p.id = Number(d.id);
   return p;
 }
@@ -550,6 +584,14 @@ async function plano(d, forcar = false) {
   if (ehOutra(o)) {
     modelo = escolherModeloOutra(o, est, p.fsp, onu.sn);
     if (!modelo) throw bad("Nenhuma ONU registrada nesta OLT para servir de modelo (é preciso ao menos uma com VLAN e sem usuário/senha na configuração).");
+    if (p.perfil != null) {
+      const pf = oltperfis.guardados(o.id, PERFIL_CAT[o.tipo]).find((x) => String(x.id) === p.perfil);
+      if (!pf) throw bad(`O perfil ${p.perfil} não está entre os perfis importados desta OLT (aba Perfis: importe de novo).`);
+      const doModelo = perfilDoModelo(o, modelo);
+      if (o.tipo === "zte" && !doModelo) avisos.push(`A ONU modelo não tem "tcont ... profile": o perfil ${p.perfil} não é aplicado.`);
+      else if (doModelo !== p.perfil) avisos.push(`Perfil ${o.tipo === "vsol" ? "de serviço" : "de banda"} escolhido: ${p.perfil} (${pf.nome}); a ONU modelo usa ${doModelo || "nenhum"}.`);
+      if (o.tipo === "vsol" && pf.resumo && pf.resumo.temSenha) avisos.push(`O perfil ${p.perfil} grava usuário/senha de administração na ONU (mascarado no portal).`);
+    }
   } else {
     if (!onu.snHex) throw bad(`Serial ${p.sn} em formato desconhecido.`);
     if (p.linha == null) throw bad("Escolha o perfil de linha.");

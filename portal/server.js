@@ -16,6 +16,7 @@ const diagnostico = require("./lib/diagnostico");
 const olts = require("./lib/olts");
 const oltcoleta = require("./lib/oltcoleta");
 const oltdetalhe = require("./lib/oltdetalhe");
+const oltperfis = require("./lib/oltperfis");
 const oltregistro = require("./lib/oltregistro");
 if (!env.VERIFICAR) oltcoleta.iniciar(() => devices.all());
 const assistente = require("./lib/assistente");
@@ -513,6 +514,7 @@ api.post("/api/olts/:id/ativo", async (req, res) => {
 api.delete("/api/olts/:id", async (req, res) => {
   olts.remover(req.params.id);
   oltcoleta.limparOrfaos(); // ONUs, quedas e séries da OLT apagada
+  oltperfis.limparOrfaos(); // perfis importados da OLT apagada
   console.log(new Date().toISOString(), `OLT ${req.params.id} removida por ${req.user.user}`);
   res.json({ ok: true });
 });
@@ -535,6 +537,10 @@ api.get("/api/olts/:id/uplinks", async (req, res) => res.json(await oltdetalhe.u
 api.get("/api/olts/:id/vlans", async (req, res) => res.json(await oltdetalhe.vlans(req.params.id, forcar(req))));
 // Ações que mudam a OLT (só Huawei por enquanto; comandos montados no servidor, registrados no log)
 api.post("/api/olts/:id/vlans", async (req, res) => res.json(await oltdetalhe.criarVlan(req.params.id, req.body || {}, req.user.user)));
+// Perfis da OLT importados (Huawei, V-SOL, ZTE C610): guardados no portal para o Autorizar/Mover
+api.get("/api/olts/:id/perfis", async (req, res) => res.json(oltperfis.listar(req.params.id)));
+api.post("/api/olts/:id/perfis/importar", async (req, res) => res.json(await oltperfis.importar(req.params.id, req.user.user)));
+api.delete("/api/olts/:id/perfis", async (req, res) => res.json(oltperfis.apagar(req.params.id, req.user.user)));
 api.post("/api/olts/:id/slots/:slot/reiniciar", async (req, res) => res.json(await oltdetalhe.reiniciarPlaca(req.params.id, req.params.slot, req.user.user)));
 
 // ---------- Backups (API de backup no servidor GenieACS) ----------
