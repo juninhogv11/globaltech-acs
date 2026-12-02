@@ -678,5 +678,5 @@ async function reiniciarPlaca(id, slot, usuario) {
   return { ok: !erro, placa: p.placa, passos };
 }
 
-module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca, rodar, erroDe, lerVlanAll,
+module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca, rodar, erroDe, lerVlanAll, lerVsolConfig, vlansDeTexto,
   _teste: { rodar, huaweiLer, lerVsolConfig, lerVsolInterface, vlansDeTexto, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };

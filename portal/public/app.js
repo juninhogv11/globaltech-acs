@@ -1786,7 +1786,7 @@ async function pageOnus() {
   if (onuFiltro.q) { const i = $("#onu-q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
 
-// ---------- Registrar ONU (Huawei): não autorizadas, Autorizar, Mover e Resync ----------
+// ---------- Registrar ONU (Huawei, V-SOL EPON e ZTE C610): não autorizadas, Autorizar, Mover e Resync ----------
 async function pageRegistrar(params, forcar = false) {
   view.innerHTML = `<div class="page-head"><h1>Registrar ONU</h1><span class="muted">ONUs que pediram autorização nas OLTs (autofind)</span>
       <button class="btn" id="reg-atualizar" style="margin-left:auto">Atualizar</button></div>
@@ -1801,17 +1801,17 @@ async function pageRegistrar(params, forcar = false) {
   if (!r.olts.length) { box.innerHTML = `<div class="card"><div class="empty">Nenhuma OLT com consulta ligada. <a href="#/olts">Cadastrar OLT</a></div></div>`; return; }
   box.innerHTML = r.olts.map((o, i) => `<div class="card reg-olt">
     <div class="card-head"><h2>${OLT_ICON} ${esc(o.oltNome)}</h2><span class="muted">${esc(o.tipoNome || "")}${o.em ? ` · lida ${timeAgo(o.em)}` : ""}</span></div>
-    ${!o.suportado ? `<p class="muted">Registrar ONU ainda não é feito pelo portal para ${esc(o.tipoNome)} (por enquanto só Huawei).</p>`
+    ${!o.suportado ? `<p class="muted">Registrar ONU ainda não é feito pelo portal para ${esc(o.tipoNome)} (por enquanto Huawei, V-SOL e ZTE C610).</p>`
       : o.erro ? `<div class="error-box">Erro ao ler a OLT: ${esc(o.erro)}</div>`
       : !o.onus.length ? `<p class="reg-vazio">Nenhuma ONU esperando autorização.</p>`
-      : `<div class="table-wrap"><table><thead><tr><th>Porta PON</th><th>SN</th><th>Modelo</th><th>Versão</th><th>Encontrada</th><th>Situação</th><th></th></tr></thead><tbody>
+      : `<div class="table-wrap"><table><thead><tr><th>Porta PON</th><th>SN / MAC</th><th>Modelo</th><th>Versão</th><th>Encontrada</th><th>Situação</th><th></th></tr></thead><tbody>
         ${o.onus.map((x, j) => `<tr><td><code>${esc(x.fsp)}</code></td><td><code>${esc(x.sn)}</code></td><td>${esc(x.modelo || "—")}</td>
           <td class="muted">${esc(x.versao || "")}</td><td class="muted" style="font-size:12px">${esc(x.quando || "")}</td>
-          <td>${x.registrada ? `<span class="badge warn" title="Mesmo serial já registrado">já registrada</span><div class="muted" style="font-size:12px">${esc(x.registrada.oltNome)} <code>${esc(x.registrada.index)}</code> · ${x.registrada.online ? "online" : "offline"}${x.registrada.descricao ? ` · ${esc(x.registrada.descricao)}` : ""}</div>` : `<span class="badge">nova</span>`}</td>
+          <td>${x.registrada ? `<span class="badge warn" title="Mesmo serial/MAC já registrado">já registrada</span><div class="muted" style="font-size:12px">${esc(x.registrada.oltNome)} <code>${esc(x.registrada.index)}</code> · ${x.registrada.online ? "online" : "offline"}${x.registrada.descricao ? ` · ${esc(x.registrada.descricao)}` : ""}</div>` : `<span class="badge">nova</span>`}</td>
           <td style="text-align:right">${x.registrada ? `<button class="btn sm" data-reg="mover" data-o="${i}" data-x="${j}">Mover</button>` : `<button class="btn sm primary" data-reg="autorizar" data-o="${i}" data-x="${j}">Autorizar</button>`}</td></tr>`).join("")}
       </tbody></table></div>`}
-  </div>`).join("") + `<p class="muted" style="font-size:12px">A ONU nova recebe a mesma configuração das ONUs já registradas com o mesmo perfil (de preferência na mesma PON),
-    trocando o serial, a descrição e a VLAN escolhida. Antes de enviar, o portal mostra os comandos. <b>Mover</b>: o serial já está registrado em outra OLT/PON;
+  </div>`).join("") + `<p class="muted" style="font-size:12px">A ONU nova recebe a mesma configuração das ONUs já registradas (mesmo perfil na Huawei; a forma mais comum na V-SOL e na ZTE; de preferência na mesma PON),
+    trocando o serial, a descrição e a VLAN escolhida. Antes de enviar, o portal mostra os comandos. <b>Mover</b>: o serial/MAC já está registrado em outra OLT/PON;
     o portal apaga a ONU de lá (só se estiver offline) e autoriza aqui. A configuração apagada fica guardada no servidor.</p>`;
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-reg]");
@@ -1833,20 +1833,20 @@ async function regDialog(acao, o, x, depois) {
     <h2>${acao === "mover" ? "Mover" : "Autorizar"} ONU ${esc(x.sn)}</h2>
     <p class="muted" style="margin:0">OLT <b>${esc(o.oltNome)}</b> · porta <code>${esc(x.fsp)}</code>${x.modelo ? ` · modelo <b>${esc(x.modelo)}</b>` : ""}</p>
     ${acao === "mover" ? `<p class="reg-aviso">Registrada em <b>${esc(x.registrada.oltNome)}</b> <code>${esc(x.registrada.index)}</code>. Ela será apagada de lá (só se estiver offline na hora) e autorizada aqui.</p>` : ""}
-    <label>Descrição <span class="muted" style="font-weight:400">(nome do cliente; espaços viram _)</span><input name="descricao" maxlength="120" value="${esc(desc)}"></label>
+    <label>Descrição <span class="muted" style="font-weight:400">(nome do cliente; espaços viram _${op.perfis === false ? "; sem acentos e símbolos" : ""})</span><input name="descricao" maxlength="120" value="${esc(desc)}"></label>
     <label>VLAN<select name="vlan" required>${op.vlans.map((v) => `<option value="${v.vlan}" ${v.vlan === sg.vlan ? "selected" : ""}>${v.vlan}${v.servicePorts != null ? ` — ${v.servicePorts} ONU(s)` : ""}${v.vlan === sg.vlan ? ` (sugerida: ${esc(sg.vlanMotivo || "")})` : ""}</option>`).join("")}</select></label>
-    <div class="olt-2">
+    ${op.perfis === false ? (op.modelo ? `<p class="muted" style="font-size:12.5px;margin:0">Configuração copiada da ONU <code>${esc(op.modelo.fsp)}:${op.modelo.id}</code>${op.modelo.desc ? ` (${esc(op.modelo.desc.slice(0, 40))})` : ""}; a VLAN é trocada pela escolhida.</p>` : "") : `<div class="olt-2">
       <label>Perfil de serviço${sg.servicoPeloModelo ? ` <span class="muted" style="font-weight:400">(pelo modelo)</span>` : ""}<select name="servico" required>
         ${sg.servico == null ? `<option value="">— escolha —</option>` : ""}${op.servicos.map((p) => `<option value="${p.id}" ${p.id === sg.servico ? "selected" : ""}>${p.id} — ${esc(p.nome)} (${p.uso})</option>`).join("")}</select></label>
       <label>Perfil de linha<select name="linha" required>${op.linhas.map((p) => `<option value="${p.id}" ${p.id === sg.linha ? "selected" : ""}>${p.id} — ${esc(p.nome)} (${p.uso})</option>`).join("")}</select></label>
     </div>
-    ${!sg.servicoPeloModelo ? `<p class="reg-aviso">Nenhum perfil de serviço com o nome do modelo ${esc(x.modelo || "")}: confira o perfil.</p>` : ""}
+    ${!sg.servicoPeloModelo ? `<p class="reg-aviso">Nenhum perfil de serviço com o nome do modelo ${esc(x.modelo || "")}: confira o perfil.</p>` : ""}`}
     <div class="fw-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Ver comandos</button></div>
   </form>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => {
     const f = dlg.querySelector("form");
-    const body = { acao, olt: o.olt, fsp: x.fsp, sn: x.sn, vlan: Number(f.vlan.value), linha: Number(f.linha.value), servico: f.servico.value === "" ? null : Number(f.servico.value), descricao: f.descricao.value.trim() };
+    const body = { acao, olt: o.olt, fsp: x.fsp, sn: x.sn, vlan: Number(f.vlan.value), linha: f.linha ? Number(f.linha.value) : null, servico: !f.servico || f.servico.value === "" ? null : Number(f.servico.value), descricao: f.descricao.value.trim() };
     const ok = dlg.returnValue === "ok";
     dlg.remove();
     if (ok) regPlano(body, depois);

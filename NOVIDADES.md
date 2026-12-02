@@ -1,7 +1,21 @@
 # Novidades
 
 O que muda em cada versão, em português simples. A página **Atualizações** do portal mostra a seção de cada
-versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
+versão mais nova que a instalada. Cada versão começa com uma linha `## v2026.12.02-5 — Registrar ONU na V-SOL e na ZTE; correção do Resync da ZTE
+
+- **Registrar ONU** agora também nas OLTs **V-SOL (EPON)** e **ZTE C610**: a lista mostra as ONUs pendentes (V-SOL pelo
+  MAC, ZTE pelo serial) com os botões **Autorizar** e **Mover**.
+  - Não há perfis para escolher: o portal copia a configuração mais comum das ONUs já registradas na OLT (de preferência
+    na mesma PON) e troca o MAC/serial, a descrição e a VLAN escolhida. A ONU recebe o menor ID livre da PON.
+  - Na V-SOL o portal espera a ONU registrar, envia a configuração dela, confere se ficou gravada e só então salva.
+  - Testado numa ZTE C610 real (ONU autorizada de volta com tráfego). Na V-SOL as etapas foram testadas na OLT real.
+- ONU apagada da OLT pouco antes (a lista de ONUs ainda não foi atualizada) agora pode ser autorizada de novo: o botão
+  Mover vira Autorizar sozinho.
+- **Correção no Resync da ZTE C610:** a OLT mostra o nome e a descrição das ONUs como `********`, e o Resync da versão
+  anterior regravava esses asteriscos no lugar do nome. Agora o nome oculto não é reenviado e o portal avisa antes que
+  a ONU volta sem nome.
+
+## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
 ## v2026.12.02-4 — Registrar ONU e Resync (Huawei, V-SOL e ZTE)

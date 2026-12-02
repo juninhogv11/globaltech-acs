@@ -1,6 +1,6 @@
 "use strict";
 // Registrar ONU (Huawei MA5608T / MA5800): ONUs não autorizadas (autofind), Autorizar, Mover e Resync.
-// Resync também na V-SOL EPON e na ZTE C610 (formatos mais abaixo).
+// V-SOL EPON e ZTE C610: Autorizar, Mover e Resync com comandos próprios (formatos mais abaixo; sem perfis de linha/serviço).
 // Formatos conferidos (só leitura) na OLT-SABINOPOLIS (MA5800-X17 V100R021) em 02/12/2026:
 //   "display current-configuration section gpon" (399 ONTs) + "section bbs-config" (400 service-ports) em ~4 s:
 //     interface gpon 0/3
@@ -19,7 +19,7 @@ const path = require("path");
 const { USERS_FILE } = require("./env");
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
-const { rodar, erroDe, lerVlanAll } = require("./oltdetalhe");
+const { rodar, erroDe, lerVlanAll, lerVsolConfig: lerVsolGeral, vlansDeTexto } = require("./oltdetalhe");
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -30,10 +30,18 @@ function oltDe(id) {
   if (!o) throw bad("OLT não encontrada.", 404);
   return o;
 }
-// Autorizar e Mover: só Huawei. Resync: Huawei, V-SOL (EPON) e ZTE C610.
-const suportada = (o) => olts.ehHuawei(o.tipo);
+// Autorizar, Mover e Resync: Huawei, V-SOL (EPON) e ZTE C610.
 const RESYNC_TIPOS = new Set(["vsol", "zte"]);
-const exigirHuawei = (o) => { if (!suportada(o)) throw bad(`Autorizar/Mover ONU ainda não é feito para ${o.tipoNome} (só Huawei).`); };
+const ehOutra = (o) => RESYNC_TIPOS.has(o.tipo); // V-SOL / ZTE (comandos próprios, sem perfis de linha/serviço)
+const suportada = (o) => olts.ehHuawei(o.tipo) || ehOutra(o);
+const exigirSuportada = (o) => { if (!suportada(o)) throw bad(`Registrar ONU ainda não é feito para ${o.tipoNome} (Huawei, V-SOL e ZTE C610).`); };
+// Serial (Huawei/ZTE, maiúsculo) ou MAC (V-SOL EPON: 12 hex minúsculos, sem separador) para comparar ONUs
+function normId(s) {
+  const t = String(s || "").trim();
+  if (/^[0-9a-f]{2}([:-]?[0-9a-f]{2}){5}$/i.test(t) || /^[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}$/i.test(t)) return t.toLowerCase().replace(/[^0-9a-f]/g, "");
+  return t.toUpperCase();
+}
+const macComPontos = (s) => normId(s).match(/../g).join(":");
 
 // ---------- Serial ----------
 // "48575443AABBCCDD" <-> "HWTCAABBCCDD"
@@ -205,6 +213,9 @@ function lerConfigZte(txt) {
     if (bloco.tipo === "olt") {
       if ((m = l.match(/^onu (\d+) type (\S+) sn (\S+)/))) { const x = onu(bloco.pon, Number(m[1])); x.add = l; x.sn = m[3].toUpperCase(); x.modelo = m[2]; }
     } else if (bloco.tipo === "if") {
+      // A C610 mostra name/description como "********" (running-config e detail-info; Joao de Barro, 02/12/2026):
+      // reenviar gravaria os asteriscos no lugar do nome real -> a linha fica de fora e a ONU é marcada
+      if (/^(name|description) \*+$/.test(l)) { bloco.x.mascarado = true; continue; }
       bloco.x.onuIf.push(l);
       if ((m = l.match(/^description (.*)$/))) bloco.x.desc = m[1];
       else if ((m = l.match(/^name (.*)$/))) bloco.x.nome = m[1];
@@ -214,7 +225,7 @@ function lerConfigZte(txt) {
   return [...onts.values()].filter((x) => x.add).map((x) => {
     const vports = [...x.vports].filter(([, l]) => l.length).map(([nome, linhas]) => ({ nome, linhas }));
     const todas = [...x.onuIf, ...x.mng, ...vports.flatMap((v) => v.linhas)];
-    return { fsp: x.fsp, id: x.id, sn: x.sn, modelo: x.modelo, desc: x.desc || x.nome, add: x.add, onuIf: x.onuIf, mng: x.mng, vports,
+    return { fsp: x.fsp, id: x.id, sn: x.sn, modelo: x.modelo, desc: x.desc || x.nome, nomeMascarado: !!x.mascarado, add: x.add, onuIf: x.onuIf, mng: x.mng, vports,
       servicePorts: vports.flatMap((v) => v.linhas.filter((l) => /^service-port /.test(l))),
       privado: todas.some((c) => PRIVADO.test(c)),
       config: [`interface gpon_olt-${x.fsp}`, x.add, `interface gpon_onu-${x.fsp}:${x.id}`, ...x.onuIf, `pon-onu-mng gpon_onu-${x.fsp}:${x.id}`, ...x.mng,
@@ -227,6 +238,111 @@ const cmdsResyncZte = (t) => ["configure terminal", `interface gpon_olt-${t.fsp}
   ...(t.mng.length ? [`pon-onu-mng gpon_onu-${t.fsp}:${t.id}`, ...t.mng, "exit"] : []),
   ...t.vports.flatMap((v) => [`interface ${v.nome}`, ...v.linhas, "exit"]),
   "end", "write"];
+
+// ---------- V-SOL / ZTE: não autorizadas, VLANs, modelo e comandos de Autorizar / Remover ----------
+// V-SOL: "show onu auto-find" no modo da PON; vazio = "no unauthorized onu information!" (o formato com ONU ainda não
+// foi visto numa OLT real: vale qualquer linha com um MAC). ZTE C610: "show pon onu uncfg" (vazio = sem saída; o
+// "show gpon onu uncfg" não existe nela). Formato com ONU ainda não visto: vale linha com gpon_olt/gpon_onu e um serial.
+const MAC_RE = /\b([0-9a-f]{2}(?::[0-9a-f]{2}){5}|[0-9a-f]{2}(?:-[0-9a-f]{2}){5}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\b/i;
+const DATA_RE = /\d{4}[/-]\d\d[/-]\d\d[ T]\d\d:\d\d:\d\d/;
+function lerAutofindVsol(txt, fsp) {
+  const out = [];
+  for (const l of String(txt || "").replace(/\x08/g, "").split("\n")) {
+    const m = l.match(MAC_RE);
+    if (!m || /no unauthorized/i.test(l)) continue;
+    const mac = macComPontos(m[1]);
+    if (!out.some((x) => x.sn === mac)) out.push({ fsp, sn: mac, mac, modelo: "", versao: "", quando: (l.match(DATA_RE) || [""])[0] });
+  }
+  return out;
+}
+function lerUncfgZte(txt) {
+  const out = [];
+  for (const l of String(txt || "").split("\n")) {
+    const p = l.match(/gpon[_-]o(?:lt|nu)[_-](\d+\/\d+\/\d+)/i);
+    const s = l.match(/\b([A-Z]{4}[0-9A-F]{8})\b/) || l.match(/\b([0-9A-F]{16})\b/);
+    if (!p || !s) continue;
+    const sn = s[1].length === 16 ? snDeHex(s[1]) : s[1];
+    const modelo = l.replace(p[0], " ").replace(s[0], " ").trim().split(/\s+/)
+      .find((x) => /^[A-Z][A-Z0-9_-]{2,}$/i.test(x) && !/^(unknown|uncfg|n\/a|gpon|onu)$/i.test(x)) || "";
+    if (!out.some((x) => x.sn === sn)) out.push({ fsp: p[1], sn, modelo, versao: "", quando: (l.match(DATA_RE) || [""])[0] });
+  }
+  return out;
+}
+// Lê as não autorizadas numa sessão já aberta (modo enable). V-SOL: as portas EPON vêm do running-config.
+async function pendentesOutra(o, s, cfg) {
+  if (o.tipo === "zte") return lerUncfgZte(await rodar(s, "show pon onu uncfg", { ms: 60000 }));
+  const portas = [...new Set([...String(cfg).matchAll(/^\s*interface epon (\d+\/\d+)\s*$/gm)].map((m) => m[1]))];
+  const out = [];
+  await rodar(s, "configure terminal");
+  for (const p of portas) {
+    await rodar(s, `interface epon ${p}`);
+    out.push(...lerAutofindVsol(await rodar(s, "show onu auto-find", { ms: 30000 }), p));
+    await rodar(s, "exit");
+  }
+  await rodar(s, "exit"); // V-SOL não tem "end"
+  return out;
+}
+// VLAN da ONU: V-SOL "vlan pvid N"; ZTE a do service-port
+function vlanDe(o, x) {
+  const m = o.tipo === "vsol" ? x.linhas.join("\n").match(/\bvlan pvid (\d+)/) : (x.servicePorts || []).join("\n").match(/(?:^|\s)vlan (\d+)/);
+  return m ? Number(m[1]) : null;
+}
+// VLANs da OLT: as declaradas no running-config + as usadas pelas ONUs (com a contagem de ONUs)
+function vlansOutra(o, cfg, onts) {
+  const decl = new Set();
+  if (o.tipo === "vsol") for (const v of Object.keys(lerVsolGeral(cfg).vlans)) decl.add(Number(v));
+  else for (const m of String(cfg).matchAll(/^\s*vlan (?:list )?([\d,\s-]+?)\s*$/gm)) for (const v of vlansDeTexto(m[1])) decl.add(Number(v));
+  const uso = {};
+  for (const x of onts) { const v = vlanDe(o, x); if (v != null) { uso[v] = (uso[v] || 0) + 1; decl.add(v); } }
+  return [...decl].filter((v) => v >= 1 && v <= 4094).sort((a, b) => a - b).map((vlan) => ({ vlan, servicePorts: uso[vlan] || 0 }));
+}
+// ONU modelo: sem usuário/senha, com VLAN, da forma de configuração mais comum na OLT; depois mesma PON
+function formaOutra(o, x) {
+  const l = o.tipo === "vsol" ? x.linhas.filter((c) => !/^onu \d+ description /.test(c)).map((c) => c.replace(/^onu \d+ /, ""))
+    : [x.modelo, ...x.onuIf.filter((c) => !/^(name|description) /.test(c)), ...x.mng, ...x.vports.map((v) => v.nome.replace(/^.*:/, "G") + ";" + v.linhas.join(";"))];
+  return l.join("|").replace(/\b(vlan pvid|user-vlan|cvlan|vlan) \d+/g, "$1 V");
+}
+function escolherModeloOutra(o, est, fsp, idExcluir) {
+  const ok = est.onts.filter((x) => !x.privado && vlanDe(o, x) != null && normId(x.sn) !== normId(idExcluir));
+  const freq = {};
+  for (const x of ok) { const k = formaOutra(o, x); freq[k] = (freq[k] || 0) + 1; }
+  return [...ok].sort((a, b) => freq[formaOutra(o, b)] - freq[formaOutra(o, a)] || (b.fsp === fsp) - (a.fsp === fsp) || a.id - b.id)[0] || null;
+}
+function vlanSugeridaOutra(o, est, fsp, modelo) {
+  const cont = {};
+  for (const x of est.onts) if (x.fsp === fsp) { const v = vlanDe(o, x); if (v != null) cont[v] = (cont[v] || 0) + 1; }
+  const top = Object.entries(cont).sort((a, b) => b[1] - a[1])[0];
+  if (top) return { vlan: Number(top[0]), motivo: "a mais usada nesta PON" };
+  return modelo ? { vlan: vlanDe(o, modelo), motivo: `a da ONU modelo ${modelo.fsp}:${modelo.id}; PON sem ONUs` } : { vlan: null, motivo: "" };
+}
+// Menor ID livre na PON (o portal escolhe; V-SOL e ZTE não devolvem o ID como a Huawei)
+function idLivre(est, fsp, max = 128) {
+  const usados = new Set(est.onts.filter((x) => x.fsp === fsp).map((x) => x.id));
+  for (let i = 1; i <= max; i++) if (!usados.has(i)) return i;
+  return null;
+}
+const trocaVlan = (l, de, para) => (de != null && para != null && de !== para ? l.replace(new RegExp(`\\b(vlan pvid|user-vlan|cvlan|vlan) ${de}\\b`, "g"), `$1 ${para}`) : l);
+function cmdsAutorizarVsol(p, t, id) {
+  const vAnt = vlanDe({ tipo: "vsol" }, t);
+  const confirm = t.confirm.replace(/^(confirm onu mac )\S+/, `$1${p.mac}`).replace(/\bonuid \d+/, `onuid ${id}`);
+  const linhas = [...t.linhas.filter((c) => !/^onu \d+ description /.test(c)).map((c) => trocaVlan(c.replace(/^onu \d+ /, `onu ${id} `), vAnt, p.vlan)),
+    ...(p.descricao ? [`onu ${id} description ${p.descricao}`] : [])];
+  return { linhas, comandos: ["configure terminal", `interface epon ${p.fsp}`, confirm, ESPERAR_ONLINE, ...linhas, "exit", "exit", CONFERIR_VSOL, "write"] };
+}
+function cmdsAutorizarZte(p, t, id) {
+  const vAnt = vlanDe({ tipo: "zte" }, t);
+  const add = t.add.replace(/^onu \d+ /, `onu ${id} `).replace(/\bsn \S+/, `sn ${p.sn}`);
+  const nomes = p.descricao ? [`name ${p.descricao}`, `description ${p.descricao}`] : [];
+  return ["configure terminal", `interface gpon_olt-${p.fsp}`, add, "exit",
+    `interface gpon_onu-${p.fsp}:${id}`, ...nomes, ...t.onuIf.filter((c) => !/^(name|description) /.test(c)), "exit",
+    ...(t.mng.length ? [`pon-onu-mng gpon_onu-${p.fsp}:${id}`, ...t.mng.map((c) => trocaVlan(c, vAnt, p.vlan)), "exit"] : []),
+    ...t.vports.flatMap((v) => [`interface ${v.nome.replace(/^vport-\S+?\.\d+:/, `vport-${p.fsp}.${id}:`)}`, ...v.linhas.map((c) => trocaVlan(c, vAnt, p.vlan)), "exit"]),
+    "end", "write"];
+}
+// Remover (Mover): V-SOL tira a autorização (a ONU passa a ser recusada); ZTE apaga a ONU e tudo dela
+const cmdsRemoverOutra = (o, t) => (o.tipo === "vsol"
+  ? ["configure terminal", `interface epon ${t.fsp}`, `no onu auth onuid ${t.id}`, "exit", "exit", "write"]
+  : ["configure terminal", `interface gpon_olt-${t.fsp}`, `no onu ${t.id}`, "exit", "end", "write"]);
 // A senha é o último parâmetro da linha e pode ter aspas e espaços dentro: mascara até o fim da linha
 const mascarar = (t) => String(t || "").replace(/(\b(?:password|cipher)\s+)[^\n]*/gi, "$1******");
 
@@ -243,13 +359,14 @@ const esquecer = (id) => { for (const k of cache.keys()) if (k.startsWith(id + "
 
 // Estado da OLT para autorizar: autofind, configuração das ONTs, perfis e VLANs (uma sessão Telnet, ~6 s)
 async function lerEstado(o, forcar) {
-  if (RESYNC_TIPOS.has(o.tipo)) return guardado(`${o.id}:estado`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
+  exigirSuportada(o);
+  if (ehOutra(o)) return guardado(`${o.id}:estado`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
     const t = await rodar(s, "show running-config", { ms: 240000 });
     const onts = o.tipo === "vsol" ? lerConfigVsol(t) : lerConfigZte(t);
     if (!onts.length) throw bad(`Nenhuma ONU reconhecida no "show running-config" da OLT ${o.descricao}${erroDe(t) ? ": " + erroDe(t) : ""}.`);
-    return { em: new Date().toISOString(), onts, autofind: [], linhas: [], servicos: [], vlans: [] };
+    const autofind = await pendentesOutra(o, s, t);
+    return { em: new Date().toISOString(), onts, autofind, linhas: [], servicos: [], vlans: vlansOutra(o, t, onts) };
   }));
-  if (!suportada(o)) throw bad(`Registrar ONU ainda não é feito para ${o.tipoNome} (Resync: Huawei, V-SOL e ZTE C610).`);
   return guardado(`${o.id}:estado`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
     const af = await rodar(s, "display ont autofind all", { ms: 60000 });
     const gp = await rodar(s, "display current-configuration section gpon", { ms: 240000 });
@@ -264,9 +381,10 @@ async function lerEstado(o, forcar) {
 }
 
 // ---------- Lista de não autorizadas (todas as OLTs ativas) ----------
+// Chave = serial (Huawei/ZTE) ou MAC (V-SOL EPON), normalizados por normId
 function registradasPorSn() {
   const m = new Map();
-  for (const [key, x] of oltcoleta.todasOnus()) if (x.sn) m.set(String(x.sn).toUpperCase(), { key, ...x });
+  for (const [key, x] of oltcoleta.todasOnus()) { const k = x.sn || x.mac; if (k) m.set(normId(k), { key, ...x }); }
   return m;
 }
 async function naoAutorizadas(forcar = false) {
@@ -277,10 +395,11 @@ async function naoAutorizadas(forcar = false) {
     const base = { olt: o.id, oltNome: o.descricao, tipoNome: o.tipoNome, suportado: suportada(o) };
     if (!base.suportado) return base;
     try {
-      const r = await guardado(`${o.id}:autofind`, 60000, forcar, () => olts.sessaoCli(o.id, async (s) =>
-        ({ em: new Date().toISOString(), onus: lerAutofind(await rodar(s, "display ont autofind all", { ms: 60000 })) })));
+      const r = await guardado(`${o.id}:autofind`, 60000, forcar, () => olts.sessaoCli(o.id, async (s) => ({ em: new Date().toISOString(),
+        onus: !ehOutra(o) ? lerAutofind(await rodar(s, "display ont autofind all", { ms: 60000 }))
+          : await pendentesOutra(o, s, o.tipo === "vsol" ? await rodar(s, "show running-config", { ms: 120000 }) : "") })));
       return { ...base, em: r.em, onus: r.onus.map((x) => {
-        const j = reg.get(x.sn);
+        const j = reg.get(normId(x.sn));
         // Mesmo serial já registrado (noutra OLT ou noutra PON): a ação é "Mover"
         return { ...x, registrada: j ? { olt: j.olt, oltNome: nomes[j.olt] || j.oltNome, index: j.index, online: j.online, descricao: j.descricao || "", tipo: j.oltTipo } : null };
       }) };
@@ -290,8 +409,12 @@ async function naoAutorizadas(forcar = false) {
 }
 
 // ---------- Montagem dos comandos ----------
-const limparDesc = (d, o) => String(d || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/["?\\]/g, "")
-  .trim().replace(/\s+/g, "_").slice(0, o.tipo === "huawei_ma5608t" ? 64 : 120);
+// V-SOL e ZTE: sem espaço, só letras, números, ponto, hífen e sublinhado (o "?" da CLI mostraria a ajuda)
+const limparDesc = (d, o) => {
+  const t = String(d || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/["?\\]/g, "").trim().replace(/\s+/g, "_");
+  if (ehOutra(o)) return t.replace(/[^\w.-]/g, "").slice(0, o.tipo === "vsol" ? 32 : 64);
+  return t.slice(0, o.tipo === "huawei_ma5608t" ? 64 : 120);
+};
 const normModelo = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 function servicoDoModelo(est, modelo) {
   const m = normModelo(modelo);
@@ -350,10 +473,17 @@ function cmdsResync(t) {
 // Opções do diálogo Autorizar/Mover: VLANs, perfis e sugestões (modelo, VLAN, perfis, descrição)
 async function opcoes(oltId, fsp, sn, forcar) {
   const o = oltDe(oltId);
-  exigirHuawei(o);
   const est = await lerEstado(o, forcar);
-  const onu = est.autofind.find((x) => x.fsp === fsp && x.sn === String(sn || "").toUpperCase());
+  const onu = est.autofind.find((x) => x.fsp === fsp && normId(x.sn) === normId(sn));
   if (!onu) throw bad(`A ONU ${sn} não está mais entre as não autorizadas da porta ${fsp} (já autorizada ou desligada).`);
+  if (ehOutra(o)) {
+    // V-SOL / ZTE: sem perfis de linha/serviço; a configuração vem da ONU modelo
+    const modelo = escolherModeloOutra(o, est, fsp, onu.sn);
+    const sg = vlanSugeridaOutra(o, est, fsp, modelo);
+    return { onu, estadoEm: est.em, perfis: false, vlans: est.vlans, linhas: [], servicos: [],
+      sugestao: { vlan: sg.vlan, vlanMotivo: sg.motivo, servico: null, linha: null, servicoPeloModelo: true },
+      modelo: modelo ? { fsp: modelo.fsp, id: modelo.id, desc: modelo.desc } : null };
+  }
   const sv = servicoDoModelo(est, onu.modelo);
   const modelo = escolherModelo(est, fsp, sv ? sv.id : NaN, onu.sn);
   return {
@@ -370,17 +500,20 @@ async function opcoes(oltId, fsp, sn, forcar) {
 
 // ---------- Plano (comandos que serão enviados) ----------
 function validarPedido(d) {
-  const p = { acao: String(d.acao || ""), olt: String(d.olt || ""), fsp: String(d.fsp || ""), sn: String(d.sn || "").toUpperCase() };
+  // sn = serial (Huawei/ZTE) ou MAC (V-SOL); comparado sempre por normId
+  const p = { acao: String(d.acao || ""), olt: String(d.olt || ""), fsp: String(d.fsp || ""), sn: String(d.sn || "").trim() };
   if (!["autorizar", "mover", "resync"].includes(p.acao)) throw bad("Ação inválida.");
   // V-SOL EPON: "0/1" (sem placa); Huawei e ZTE: F/S/P
   if (!/^\d+\/\d+(\/\d+)?$/.test(p.fsp)) throw bad("Porta PON inválida.");
   if (p.acao !== "resync") {
+    // Perfis de linha/serviço só na Huawei (conferidos no plano); V-SOL e ZTE mandam null
     for (const k of ["vlan", "linha", "servico"]) {
+      if (k !== "vlan" && (d[k] == null || d[k] === "")) { p[k] = null; continue; }
       const n = Number(d[k]);
       if (!Number.isInteger(n) || n < 0 || n > 4095) throw bad(`Escolha ${k === "vlan" ? "a VLAN" : k === "linha" ? "o perfil de linha" : "o perfil de serviço"}.`);
       p[k] = n;
     }
-    if (p.vlan < 1 || p.vlan > 4093) throw bad("VLAN deve ser de 1 a 4093.");
+    if (p.vlan < 1 || p.vlan > 4094) throw bad("VLAN deve ser de 1 a 4094.");
     p.descricao = String(d.descricao || "");
   } else p.id = Number(d.id);
   return p;
@@ -398,6 +531,7 @@ async function plano(d, forcar = false) {
       // Senha do ACS (tr069-mgmt), PPPoE etc. aparecem cifradas: reenviar a linha gravaria a senha errada
       if (t.privado) throw bad("Esta ONU tem usuário/senha gravados pela OLT (PPPoE, ACS/TR-069...). O Resync não é feito pelo portal: a senha aparece cifrada na OLT e seria regravada errada.");
       if (o.tipo === "zte" && !t.servicePorts.length) avisos.push("Esta ONU não tem service-port: só o cadastro dela será refeito.");
+      if (o.tipo === "zte" && t.nomeMascarado) avisos.push("A OLT mostra o nome/descrição desta ONU como \"********\" (oculto): o Resync não consegue mantê-los e a ONU volta sem nome.");
       if (o.tipo === "vsol") avisos.push("V-SOL: depois do \"confirm onu\" o portal espera a ONU registrar de novo (até 2 min) para reenviar a configuração dela.");
       etapas.push({ olt: o.id, oltNome: o.descricao, marca: o.tipo, titulo: `Resync da ONU ${p.fsp}:${p.id} (${t.sn || "sem serial"})`,
         comandos: o.tipo === "vsol" ? cmdsResyncVsol(t) : cmdsResyncZte(t), backup: t, esperar: o.tipo === "vsol" ? { fsp: t.fsp, id: t.id, linhas: t.linhas } : null });
@@ -409,37 +543,69 @@ async function plano(d, forcar = false) {
     etapas.push({ olt: o.id, oltNome: o.descricao, titulo: `Resync da ONU ${p.fsp}:${p.id} (${snDeHex(t.sn) || "sem serial"})`, comandos: cmdsResync(t), backup: t });
     return { acao: p.acao, etapas, avisos, onu: { fsp: t.fsp, id: t.id, sn: t.sn, desc: t.desc } };
   }
-  exigirHuawei(o);
-  const onu = est.autofind.find((x) => x.fsp === p.fsp && x.sn === p.sn);
+  const onu = est.autofind.find((x) => x.fsp === p.fsp && normId(x.sn) === normId(p.sn));
   if (!onu) throw bad(`A ONU ${p.sn} não está mais entre as não autorizadas da porta ${p.fsp} da OLT ${o.descricao}.`);
-  if (!onu.snHex) throw bad(`Serial ${p.sn} em formato desconhecido.`);
-  if (!est.linhas.some((x) => x.id === p.linha)) throw bad(`Perfil de linha ${p.linha} não existe na OLT.`);
-  if (!est.servicos.some((x) => x.id === p.servico)) throw bad(`Perfil de serviço ${p.servico} não existe na OLT.`);
   if (!est.vlans.some((x) => x.vlan === p.vlan)) throw bad(`A VLAN ${p.vlan} não existe na OLT ${o.descricao}.`);
-  const modelo = escolherModelo(est, p.fsp, p.servico, onu.sn);
-  if (!modelo) throw bad("Nenhuma ONU registrada nesta OLT para servir de modelo (é preciso ao menos uma com service-port).");
-  if (modelo.servico !== p.servico) avisos.push(`Nenhuma ONU registrada com o perfil de serviço ${p.servico}: a configuração vem de uma ONU com o perfil ${modelo.servico}. Confira os comandos.`);
+  let modelo;
+  if (ehOutra(o)) {
+    modelo = escolherModeloOutra(o, est, p.fsp, onu.sn);
+    if (!modelo) throw bad("Nenhuma ONU registrada nesta OLT para servir de modelo (é preciso ao menos uma com VLAN e sem usuário/senha na configuração).");
+  } else {
+    if (!onu.snHex) throw bad(`Serial ${p.sn} em formato desconhecido.`);
+    if (p.linha == null) throw bad("Escolha o perfil de linha.");
+    if (p.servico == null) throw bad("Escolha o perfil de serviço.");
+    if (!est.linhas.some((x) => x.id === p.linha)) throw bad(`Perfil de linha ${p.linha} não existe na OLT.`);
+    if (!est.servicos.some((x) => x.id === p.servico)) throw bad(`Perfil de serviço ${p.servico} não existe na OLT.`);
+    modelo = escolherModelo(est, p.fsp, p.servico, onu.sn);
+    if (!modelo) throw bad("Nenhuma ONU registrada nesta OLT para servir de modelo (é preciso ao menos uma com service-port).");
+    if (modelo.servico !== p.servico) avisos.push(`Nenhuma ONU registrada com o perfil de serviço ${p.servico}: a configuração vem de uma ONU com o perfil ${modelo.servico}. Confira os comandos.`);
+  }
 
-  // Mover: o mesmo serial já está registrado (outra OLT ou outra PON) -> apaga lá antes, se estiver offline
+  // Mover: o mesmo serial/MAC já está registrado (outra OLT ou outra PON) -> apaga lá antes, se estiver offline
   let origem = null;
-  const jaReg = registradasPorSn().get(onu.sn);
-  if (p.acao === "autorizar" && jaReg) throw bad(`O serial ${onu.sn} já está registrado na OLT ${oltDe(jaReg.olt).descricao} (${jaReg.index}): use Mover.`);
+  let jaReg = registradasPorSn().get(normId(onu.sn));
+  // Registro velho da coleta (olt-onus.json): a ONU foi apagada desta OLT e a coleta ainda não passou.
+  // Nada a remover: vira "Autorizar" (a descrição pedida na tela, que veio do registro antigo, é mantida).
+  if (jaReg && jaReg.olt === o.id && !est.onts.some((x) => normId(x.sn) === normId(onu.sn))) {
+    jaReg = null;
+    if (p.acao === "mover") { p.acao = "autorizar"; avisos.push(`${onu.sn} não está mais na configuração da OLT ${o.descricao} (a lista de ONUs ainda não foi atualizada): será só autorizada, não há nada a remover.`); }
+  }
+  if (p.acao === "autorizar" && jaReg) throw bad(`${o.tipo === "vsol" ? "O MAC" : "O serial"} ${onu.sn} já está registrado na OLT ${oltDe(jaReg.olt).descricao} (${jaReg.index}): use Mover.`);
   if (p.acao === "mover") {
     const reg = jaReg;
-    if (!reg) throw bad(`O serial ${onu.sn} não está registrado em outra OLT: use Autorizar.`);
+    if (!reg) throw bad(`${onu.sn} não está registrado em outra OLT: use Autorizar.`);
     const oa = oltDe(reg.olt);
-    exigirHuawei(oa);
+    exigirSuportada(oa);
     const estA = oa.id === o.id ? est : await lerEstado(oa, forcar);
-    const t = estA.onts.find((x) => x.sn === onu.sn);
-    if (!t) throw bad(`O serial ${onu.sn} não foi achado na configuração da OLT ${oa.descricao} (talvez já removido): use Autorizar.`);
+    const t = estA.onts.find((x) => normId(x.sn) === normId(onu.sn));
+    if (!t) throw bad(`${onu.sn} não foi achado na configuração da OLT ${oa.descricao} (talvez já removido): use Autorizar.`);
     if (reg.online) avisos.push(`Na última leitura a ONU estava ONLINE na OLT ${oa.descricao}: a remoção só acontece se ela estiver offline na hora.`);
     origem = { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: t.desc };
     if (!p.descricao) p.descricao = t.desc;
-    etapas.push({ olt: oa.id, oltNome: oa.descricao, titulo: `Remover da OLT ${oa.descricao} (${t.fsp}:${t.id})`, comandos: cmdsRemover(t), backup: t, conferirOffline: { fsp: t.fsp, id: t.id } });
+    etapas.push({ olt: oa.id, oltNome: oa.descricao, marca: ehOutra(oa) ? oa.tipo : undefined, titulo: `Remover da OLT ${oa.descricao} (${t.fsp}:${t.id})`,
+      comandos: ehOutra(oa) ? cmdsRemoverOutra(oa, t) : cmdsRemover(t), backup: t, conferirOffline: { fsp: t.fsp, id: t.id } });
   }
-  const descricao = limparDesc(p.descricao || onu.sn, o);
-  etapas.push({ olt: o.id, oltNome: o.descricao, titulo: `Autorizar ${onu.sn} na OLT ${o.descricao} (${p.fsp}), VLAN ${p.vlan}`,
-    comandos: cmdsAutorizar(o, est, { ...p, snHex: onu.snHex, descricao, modelo }), conferirAutofind: { fsp: p.fsp, sn: onu.sn } });
+  const descricao = limparDesc(p.descricao || (o.tipo === "vsol" ? "" : onu.sn), o);
+  const titulo = `Autorizar ${onu.sn} na OLT ${o.descricao} (${p.fsp}), VLAN ${p.vlan}`;
+  if (ehOutra(o)) {
+    const id = idLivre(est, p.fsp);
+    if (id == null) throw bad(`A porta ${p.fsp} da OLT ${o.descricao} não tem ID livre.`);
+    if (o.tipo === "vsol") {
+      if (!/^confirm onu mac /.test(modelo.confirm)) throw bad("A ONU modelo não é autorizada por MAC: o portal só autoriza V-SOL por MAC.");
+      const c = cmdsAutorizarVsol({ ...p, mac: onu.mac, descricao }, modelo, id);
+      etapas.push({ olt: o.id, oltNome: o.descricao, marca: o.tipo, titulo: `${titulo}, ID ${id}`, comandos: c.comandos, idNovo: id,
+        conferirAutofind: { fsp: p.fsp, sn: onu.sn }, esperar: { fsp: p.fsp, id, linhas: c.linhas } });
+      avisos.push("V-SOL: depois do \"confirm onu\" o portal espera a ONU registrar (até 2 min), envia a configuração, confere no running-config e só então grava (write).");
+    } else {
+      if (onu.modelo && modelo.modelo && normModelo(onu.modelo) !== normModelo(modelo.modelo) && modelo.modelo !== "ALL")
+        avisos.push(`A ONU pendente informou o modelo ${onu.modelo}; a ONU modelo usa o tipo ${modelo.modelo}. Confira os comandos.`);
+      etapas.push({ olt: o.id, oltNome: o.descricao, marca: o.tipo, titulo: `${titulo}, ID ${id}`, idNovo: id,
+        comandos: cmdsAutorizarZte({ ...p, sn: onu.sn, descricao }, modelo, id), conferirAutofind: { fsp: p.fsp, sn: onu.sn } });
+    }
+  } else {
+    etapas.push({ olt: o.id, oltNome: o.descricao, titulo,
+      comandos: cmdsAutorizar(o, est, { ...p, snHex: onu.snHex, descricao, modelo }), conferirAutofind: { fsp: p.fsp, sn: onu.sn } });
+  }
   return { acao: p.acao, etapas, avisos, onu, origem,
     modelo: { fsp: modelo.fsp, id: modelo.id, desc: modelo.desc, servico: modelo.servico } };
 }
@@ -466,21 +632,47 @@ async function rodarEtapa(e, usuario) {
       return { t, erro };
     };
     const sair = async () => {
-      if (e.marca) { await rodar(s, "end").catch(() => {}); return; } // V-SOL / ZTE
+      // V-SOL não tem "end" (fica no modo e o próximo "configure terminal" dá "Unknown command"; teste real Porto 02/12/2026):
+      // sai com "exit" — o rodar() só manda "exit" se o prompt for de submodo, então não derruba a sessão
+      if (e.marca === "vsol") { await rodar(s, "exit").catch(() => {}); await rodar(s, "exit").catch(() => {}); return; }
+      if (e.marca) { await rodar(s, "end").catch(() => {}); return; } // ZTE
       await rodar(s, "quit").catch(() => {}); await rodar(s, "quit").catch(() => {});
     };
     // Conferências na hora, antes de mexer
     if (e.conferirOffline) {
-      const [f, sl, pt] = e.conferirOffline.fsp.split("/");
-      await cmd("config"); await cmd(`interface gpon ${f}/${sl}`);
-      const { t } = await cmd(`display ont info ${pt} ${e.conferirOffline.id}`);
-      await sair();
-      const st = runState(t);
+      const { fsp, id: oid } = e.conferirOffline;
+      let st;
+      if (e.marca === "vsol") {
+        // "EPON0/1:19  8  online  ..." (sem a linha = não autorizada/registrada: conta como offline)
+        await cmd("configure terminal"); await cmd(`interface epon ${fsp}`);
+        const { t } = await cmd("show onu auth-info");
+        await sair();
+        const l = (t.match(new RegExp(`^\\s*EPON${fsp.replace("/", "\\/")}:${oid}\\s.*$`, "im")) || [""])[0];
+        st = /\bonline\b/i.test(l) ? "online" : "offline";
+      } else if (e.marca === "zte") {
+        // "Phase state: working" = online; LOS, DyingGasp, OffLine... = fora do ar
+        const { t } = await cmd(`show gpon onu detail-info gpon_onu-${fsp}:${oid}`);
+        const ph = ((t.match(/Phase state\s*:\s*(\S+)/i) || [])[1] || "").toLowerCase();
+        st = !ph ? "" : ph === "working" ? "online" : "offline";
+      } else {
+        const [f, sl, pt] = fsp.split("/");
+        await cmd("config"); await cmd(`interface gpon ${f}/${sl}`);
+        const { t } = await cmd(`display ont info ${pt} ${oid}`);
+        await sair();
+        st = runState(t);
+      }
       if (st !== "offline") return { ok: false, motivo: `A ONU está ${st || "em estado desconhecido"} na OLT ${e.oltNome}: só é removida offline.` };
     }
     if (e.conferirAutofind) {
-      const { t } = await cmd("display ont autofind all");
-      if (!lerAutofind(t).some((x) => x.fsp === e.conferirAutofind.fsp && x.sn === e.conferirAutofind.sn)) return { ok: false, motivo: `A ONU ${e.conferirAutofind.sn} não está mais pendente na porta ${e.conferirAutofind.fsp}.` };
+      const { fsp, sn } = e.conferirAutofind;
+      let lista;
+      if (e.marca === "vsol") {
+        await cmd("configure terminal"); await cmd(`interface epon ${fsp}`);
+        lista = lerAutofindVsol((await cmd("show onu auto-find")).t, fsp);
+        await sair();
+      } else if (e.marca === "zte") lista = lerUncfgZte((await cmd("show pon onu uncfg")).t);
+      else lista = lerAutofind((await cmd("display ont autofind all")).t);
+      if (!lista.some((x) => x.fsp === fsp && normId(x.sn) === normId(sn))) return { ok: false, motivo: `A ONU ${sn} não está mais pendente na porta ${fsp}.` };
     }
     for (const c of e.comandos) {
       if (c === ESPERAR_ONLINE) {
@@ -524,7 +716,7 @@ async function rodarEtapa(e, usuario) {
     }
     return { ok: true };
   });
-  return { ...r, passos, id };
+  return { ...r, passos, id: id ?? e.idNovo ?? null };
 }
 
 async function executar(d, usuario) {
@@ -546,4 +738,4 @@ async function executar(d, usuario) {
 }
 
 module.exports = { naoAutorizadas, opcoes, plano: async (d) => planoPublico(await plano(d)), executar,
-  _teste: { lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };
+  _teste: { normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };
