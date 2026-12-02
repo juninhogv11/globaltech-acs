@@ -574,3 +574,4 @@ tr.olt-vazio td { opacity: .55; }
 .vtag.untag { background: #fdf1df; color: var(--warn); }
 .olt-avisos { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
 .olt-avisos ul { margin: 6px 0 0; padding-left: 18px; }
+.olt-motivo { margin-top: 8px; font-size: 12.5px; color: var(--warn); }

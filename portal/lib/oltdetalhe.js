@@ -54,7 +54,11 @@ const nomeCurto = (x) => {
   return n.replace(/^Huawei-[^ ]*-(?=[A-Za-z_]+ ?\d)/i, "").trim();
 };
 
+// V-SOL: o agente SNMP dela perde pedidos e já travou com leituras grandes (Córrego Preto, 20/11/2026: só voltou com
+// "no snmp-server" + "snmp-server start" na OLT). As abas não varrem o IF-MIB dela; a coleta da V-SOL já é só pelo Telnet.
+const SEM_SNMP_IF = new Set(["vsol"]);
 async function ifTabela(o, forcar) {
+  if (SEM_SNMP_IF.has(o.tipo)) throw bad(`a ${o.tipoNome} não é consultada por SNMP (o agente SNMP dela trava com leituras grandes); portas pelo Telnet ainda não feitas para este modelo`);
   return guardado(`${o.id}:if`, 60000, forcar, async () => {
     const t = await olts.snmpColunas(o.id, Object.values(IF), 4000);
     const por = {};
@@ -297,6 +301,86 @@ async function huaweiLer(o, partes, forcar, uplinks = []) {
   return out;
 }
 
+// ---------- V-SOL (1600D): portas pelo Telnet (sem SNMP; conferido na Córrego Preto e na Sapucaia em 02/12/2026) ----------
+// Lista de VLANs da V-SOL: "401 - 403", "80", "67   2067", "10,20-30"
+const vlansDeTexto = (t) => String(t || "").replace(/\s*-\s*/g, "-").split(/[\s,]+/).filter(Boolean)
+  .flatMap((p) => { const [a, b] = p.split("-").map(Number); return Number.isFinite(b) ? Array.from({ length: Math.max(0, Math.min(b, 4094) - a + 1) }, (_, i) => a + i) : Number.isFinite(a) ? [a] : []; });
+// "show running-config": blocos "interface gigabitethernet 0/1" / "interface epon 0/1" (a mesma porta aparece em vários
+// blocos: junta) e "vlan N" (+ "description"); "!" fecha o bloco
+function lerVsolConfig(txt) {
+  const portas = {}, pons = {}, vlans = {};
+  let cur = null;
+  for (const bruta of String(txt).split("\n")) {
+    const l = bruta.trim();
+    let m;
+    if (!l || l === "!") { cur = null; continue; }
+    if ((m = l.match(/^interface (gigabitethernet|xgigabitethernet|tengigabitethernet|ethernet|ge|xge) (\d+\/\d+)$/i))) {
+      cur = portas[m[2]] = portas[m[2]] || { porta: m[2], nome: `GE${m[2]}`, tagged: [], untagged: [] };
+      if (/^(x|ten)/i.test(m[1])) cur.nome = `XGE${m[2]}`;
+      continue;
+    }
+    if ((m = l.match(/^interface epon (\d+\/\d+)$/i))) { cur = pons[m[1]] = pons[m[1]] || { porta: m[1] }; continue; }
+    if (/^interface /i.test(l)) { cur = null; continue; }
+    if ((m = l.match(/^vlan ([\d\s,-]+)$/i))) {
+      const lista = vlansDeTexto(m[1]);
+      for (const v of lista) vlans[v] = vlans[v] || { vlan: v };
+      cur = lista.length === 1 ? vlans[lista[0]] : null;
+      continue;
+    }
+    if (!cur) continue;
+    // Blocos de PON e de VLAN também têm "switchport ...": as listas de VLAN só valem para as portas ethernet
+    if (!cur.tagged) cur.tagged = [], cur.untagged = [], cur.semLista = true;
+    if ((m = l.match(/^description (.+)$/i))) cur.descricao = m[1].trim();
+    else if ((m = l.match(/^switchport mode (\w+)/i))) cur.modo = m[1].toLowerCase();
+    else if ((m = l.match(/^switchport (?:hybrid|trunk) pvid vlan (\d+)/i))) cur.pvid = Number(m[1]);
+    else if ((m = l.match(/^switchport access vlan (\d+)/i))) cur.pvid = Number(m[1]);
+    else if ((m = l.match(/^switchport hybrid vlan ([\d\s,-]+?) (tagged|untagged)$/i))) cur[m[2].toLowerCase()].push(...vlansDeTexto(m[1]));
+    else if ((m = l.match(/^switchport trunk (?:allowed )?vlan (?:add )?([\d\s,-]+)$/i))) cur.tagged.push(...vlansDeTexto(m[1]));
+    else if (/^shutdown$/i.test(l)) cur.desligada = true;
+    else if (/^no shutdown$/i.test(l)) cur.desligada = false;
+  }
+  return { portas, pons, vlans };
+}
+// "show interface gigabitethernet 0/1"
+function lerVsolInterface(txt) {
+  const t = String(txt);
+  const v = (re) => { const m = t.match(re); return m ? m[1].trim() : null; };
+  if (!/current state/i.test(t)) return null;
+  return {
+    status: (v(/current state\s*:\s*(\w+)/i) || "").toLowerCase() || null,
+    mtu: num(v(/Maximum Transmit Unit is (\d+)/i)),
+    // Velocidade só com a porta no ar (desligada, a V-SOL mostra a configurada, ex.: 10000)
+    mbps: /current state\s*:\s*up/i.test(t) ? num(v(/Current link speed:\s*(\d+)\s*Mbps/i)) : null,
+    hardware: v(/Port hardware type is (\S+)/i),
+    modo: (v(/Port link-type:\s*(\w+)/i) || "").toLowerCase() || null,
+    pvid: num(v(/PVID:\s*(\d+)/i)),
+    // [ \t]* e não \s*: com a lista vazia o \s* passava para a linha de baixo ("Last 60 seconds input: 0 ...")
+    untagged: vlansDeTexto(v(/Untagged VLAN ID[ \t]*:[ \t]*([^\n]*)/i)),
+    tagged: vlansDeTexto(v(/\bTagged VLAN ID[ \t]*:[ \t]*([^\n]*)/i)),
+  };
+}
+// Uma sessão: configuração + (se pedir) o estado de cada porta ethernet. Cache de 2 min.
+async function vsolLer(o, forcar, comPortas) {
+  const k = `${o.id}:vsol:${comPortas ? "portas" : "cfg"}`;
+  const c = cache.get(k);
+  if (!forcar && c && Date.now() - c.em < 120000) return c.v;
+  const r = await olts.sessaoCli(o.id, async (s) => {
+    const out = { avisos: [], estado: {} };
+    out.cfg = lerVsolConfig(await rodar(s, "show running-config", { ms: 120000 }));
+    if (!Object.keys(out.cfg.portas).length) out.avisos.push("\"show running-config\" sem portas ethernet reconhecidas");
+    if (comPortas) for (const p of Object.keys(out.cfg.portas)) {
+      try {
+        const e = lerVsolInterface(await rodar(s, `show interface gigabitethernet ${p}`));
+        if (e) out.estado[p] = e; else out.avisos.push(`show interface gigabitethernet ${p}: resposta não reconhecida`);
+      } catch (e) { out.avisos.push(`porta ${p}: ${e.message}`); }
+    }
+    return out;
+  });
+  cache.set(k, { em: Date.now(), v: r });
+  if (comPortas) cache.set(`${o.id}:vsol:cfg`, { em: Date.now(), v: r });
+  return r;
+}
+
 // ---------- Abas ----------
 const PORTAS_PLACA = { GPFD: 16, GPHF: 16, CGHF: 16, GPSF: 16, GPLF: 16, GPUF: 16, GPBD: 8, GPBH: 8, GPMD: 8, XGHD: 8, XSHD: 8, XGSF: 16, EPBD: 8, EPFD: 16 };
 const papelPlaca = (p) => /^active/i.test(p.status) ? "Principal" : /^standby/i.test(p.status) ? "Reserva" : null;
@@ -335,7 +419,8 @@ async function pons(id, forcar) {
   const o = oltPublica(id);
   const r = { em: new Date().toISOString(), avisos: [], pons: [] };
   let ifs = [];
-  if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
+  if (SEM_SNMP_IF.has(o.tipo)) { /* V-SOL: PONs pela coleta + descrição pelo Telnet (abaixo) */ }
+  else if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
   else r.avisos.push("Sem community SNMP: estado e descrição das portas não são lidos.");
   const { pons: cont, coleta } = oltcoleta.onusPorPon(o.id);
   r.coletaEm = coleta && coleta.em;
@@ -366,6 +451,19 @@ async function pons(id, forcar) {
         Object.assign(alvo, { tx: p.tx, estadoOlt: p.estado, laser: p.laser, temp: p.temp, modulo: p.modulo, distanciaMax: p.distanciaMax });
       }
     } catch (e) { r.avisos.push("Telnet (estado/TX das PONs): " + e.message); }
+  } else if (o.tipo === "vsol" && o.temSenha) {
+    // V-SOL: nome "EPON0/1", descrição e "shutdown" pela configuração; a CLI dela não informa estado nem TX da PON
+    try {
+      const v = await vsolLer(o, forcar, false);
+      r.avisos.push(...v.avisos);
+      for (const [k, p] of Object.entries(v.cfg.pons)) if (!r.pons.some((x) => normFsp(x.fsp) === k)) r.pons.push({ fsp: k, nome: k, descricao: "", admin: null, status: null, onus: achar(k), tx: null });
+      for (const x of r.pons) {
+        const p = v.cfg.pons[normFsp(x.fsp)];
+        if (x.semPon) continue;
+        x.nome = `EPON${normFsp(x.fsp)}`;
+        if (p) Object.assign(x, { descricao: p.descricao || x.descricao, admin: p.desligada ? "desligada" : "ligada" });
+      }
+    } catch (e) { r.avisos.push("Telnet (configuração das PONs): " + e.message); }
   } else if (!olts.ehHuawei(o.tipo)) r.avisos.push(`TX das PONs: ainda não lido para ${o.tipoNome}.`);
   r.pons.sort((a, b) => (a.semPon ? 1 : 0) - (b.semPon ? 1 : 0) || cmpFsp(a.fsp, b.fsp));
   return r;
@@ -374,9 +472,10 @@ async function pons(id, forcar) {
 async function uplinks(id, forcar) {
   const o = oltPublica(id);
   const r = { em: new Date().toISOString(), avisos: [], uplinks: [] };
-  if (!o.temCommunity) r.avisos.push("Sem community SNMP: estado, MTU e velocidade das portas não são lidos.");
+  if (o.tipo === "vsol") return uplinksVsol(o, r, forcar);
   let ifs = [];
   if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
+  else r.avisos.push("Sem community SNMP: estado, MTU e velocidade das portas não são lidos.");
   r.uplinks = ifs.filter((x) => x.classe === "uplink").map((x) => ({ fsp: x.fsp, nome: x.nome, descricao: x.descricao, admin: x.admin, status: x.status, mtu: x.mtu, mbps: x.mbps }));
   if (olts.ehHuawei(o.tipo) && o.temSenha) {
     // Uma sessão só: VLANs das portas + óptica
@@ -404,8 +503,45 @@ async function uplinks(id, forcar) {
   return r;
 }
 
+// V-SOL: uplinks pela configuração + "show interface gigabitethernet" de cada porta (uma sessão)
+const MODO_NOME = { hybrid: "Hybrid", trunk: "Trunk", access: "Access" };
+async function uplinksVsol(o, r, forcar) {
+  if (!o.temSenha) { r.avisos.push("Cadastre usuário e senha Telnet da OLT para ler as portas da V-SOL."); return r; }
+  let v;
+  try { v = await vsolLer(o, forcar, true); } catch (e) { r.avisos.push("Telnet: " + e.message); return r; }
+  r.avisos.push(...v.avisos);
+  for (const p of Object.values(v.cfg.portas)) {
+    const e = v.estado[p.porta] || {};
+    const tagged = e.tagged && e.tagged.length ? e.tagged : [...new Set(p.tagged)];
+    const untagged = [...new Set([...(e.untagged || []), ...p.untagged])];
+    const nativa = e.pvid ?? p.pvid ?? 1;
+    const modo = e.modo || p.modo || null;
+    const lista = [...tagged.map((x) => ({ vlan: x, modo: "tag" })), ...untagged.filter((x) => !tagged.includes(x)).map((x) => ({ vlan: x, modo: "untag" }))];
+    if (!lista.some((x) => x.vlan === nativa)) lista.push({ vlan: nativa, modo: "untag" });
+    r.uplinks.push({
+      fsp: p.porta, nome: p.nome, descricao: p.descricao || "", admin: p.desligada ? "desligada" : "ligada",
+      status: e.status || null, mtu: e.mtu ?? null, mbps: e.mbps ?? null, hardware: e.hardware || null,
+      modo: MODO_NOME[modo] || (modo ? modo : null), nativa, vlans: lista.sort((a, b) => a.vlan - b.vlan), vlansTxt: faixas(tagged),
+    });
+  }
+  r.uplinks.sort((a, b) => cmpFsp(a.fsp, b.fsp));
+  return r;
+}
+async function vlansVsol(o, forcar) {
+  const v = await vsolLer(o, forcar, false);
+  const porVlan = {};
+  for (const p of Object.values(v.cfg.portas)) for (const x of new Set([...p.tagged, ...p.untagged])) (porVlan[x] = porVlan[x] || []).push(p.porta);
+  return {
+    suportado: true, podeCriar: false, em: new Date().toISOString(), avisos: v.avisos,
+    uplinks: Object.values(v.cfg.portas).map((p) => ({ fsp: p.porta, nome: p.nome, status: null })),
+    vlans: Object.values(v.cfg.vlans).sort((a, b) => a.vlan - b.vlan).map((x) => ({ vlan: x.vlan, descricao: x.descricao || "", tipo: "", atributo: "",
+      servicePorts: null, uplinks: (porVlan[x.vlan] || []).sort(cmpFsp) })),
+  };
+}
+
 async function vlans(id, forcar) {
   const o = oltPublica(id);
+  if (o.tipo === "vsol" && o.temSenha) return vlansVsol(o, forcar);
   if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `As VLANs ainda não são lidas para ${o.tipoNome}.` };
   if (!o.temSenha) return { suportado: false, motivo: "Cadastre usuário e senha Telnet da OLT para ler as VLANs." };
   const hv = (await huaweiLer(o, ["vlans"], forcar)).vlans;
@@ -417,7 +553,7 @@ async function vlans(id, forcar) {
   try { if (o.temCommunity) ups = (await ifTabela(o, false)).filter((x) => x.classe === "uplink").map((x) => ({ fsp: normFsp(x.fsp), nome: x.nome, status: x.status })); } catch {}
   for (const k of Object.keys(hv.cfg.portas)) if (!ups.some((u) => u.fsp === k)) ups.push({ fsp: k, nome: `ethernet${k}`, status: null });
   return {
-    suportado: true, em: new Date().toISOString(), avisos: hv.avisos,
+    suportado: true, podeCriar: true, em: new Date().toISOString(), avisos: hv.avisos,
     uplinks: ups.sort((a, b) => cmpFsp(a.fsp, b.fsp)),
     vlans: [...todas.values()].sort((a, b) => a.vlan - b.vlan).map((x) => ({
       ...x, descricao: (hv.cfg.vlans[x.vlan] || {}).descricao || (hv.cfg.vlans[x.vlan] || {}).nome || "",
@@ -489,4 +625,4 @@ async function reiniciarPlaca(id, slot, usuario) {
 }
 
 module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca,
-  _teste: { rodar, huaweiLer, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };
+  _teste: { rodar, huaweiLer, lerVsolConfig, lerVsolInterface, vlansDeTexto, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };

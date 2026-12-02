@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02 — OLTs V-SOL: portas e VLANs pelo Telnet
+
+- Nas OLTs **V-SOL**, as abas da OLT passam a ler tudo pelo Telnet, sem SNMP (o SNMP da V-SOL trava com leituras grandes):
+  - **Uplink:** portas GE com descrição, estado, MTU, velocidade, modo (Hybrid/Trunk/Access), VLAN nativa e VLANs com e sem tag.
+  - **Portas PON:** EPON0/1, EPON0/2… com a descrição da OLT e as ONUs online/total.
+  - **VLANs:** lista com descrição e as portas de cada VLAN (criar VLAN continua só nas Huawei).
+- Quando uma aba não acha portas, mostra o motivo em vez de uma mensagem genérica.
+
 ## v2026.12.01-3 — OLT apagada não deixa mais dados para trás
 
 - Ao apagar uma OLT, o portal apaga também as ONUs, o histórico de quedas, a última leitura, a temperatura e os gráficos

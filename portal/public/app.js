@@ -1839,7 +1839,7 @@ function oltAbaPons(o, r, box) {
             <td>${p.semPon ? `<span class="muted">—</span>` : `<div class="olt-ocup ${pct >= 85 ? "bad" : pct >= 70 ? "warn" : ""}"><i style="width:${pct}%"></i><span>${u.total}/${max} (${pct}%)</span></div>`}</td>
             <td class="muted" style="font-size:12.5px">${u.total - u.online ? `${u.energia} energia · ${u.fibra} fibra${outros ? ` · ${outros} outros` : ""}` : "—"}</td>
             <td>${dbm(p.tx)}</td><td>${p.temp != null ? `${Math.round(p.temp)}°C` : `<span class="muted">—</span>`}</td></tr>`;
-        }).join("")}</tbody></table></div>` : `<div class="empty">Nenhuma porta PON encontrada (cadastre a community SNMP ou aguarde a primeira leitura das ONUs).</div>`}
+        }).join("")}</tbody></table></div>` : `<div class="empty">Nenhuma porta PON encontrada (aguarde a primeira leitura das ONUs).${d.avisos && d.avisos.length ? `<div class="olt-motivo">${d.avisos.map(esc).join("<br>")}</div>` : ""}</div>`}
         <p class="muted" style="font-size:12px;margin:10px 0 0">ONUs pela última leitura das ONUs${d.coletaEm ? ` (${timeAgo(d.coletaEm)})` : ""}; estado e descrição pelo SNMP${olts_ehHuawei(o) ? "; TX e estado óptico pelo Telnet (display port state)" : ""}.</p>
         ${oltAvisos(d.avisos)}</div>`;
       const sel = $("#pon-slot");
@@ -1872,7 +1872,7 @@ function oltAbaUplink(o, r, box) {
         <td>${u.modo ? `<span class="badge">${esc(u.modo)}</span>` : `<span class="muted">—</span>`}</td>
         <td class="wrap olt-vlans">${u.vlans ? (u.vlans.length ? `${u.vlans.length > 12 ? `<b>${esc(u.vlansTxt)}</b>` : u.vlans.map((v) => `<span class="vtag ${v.modo}" title="${v.modo === "tag" ? "com tag (tagged)" : "sem tag (untagged / nativa)"}">${v.vlan}</span>`).join("")}
             ${u.nativa && u.nativa !== 1 ? `<div class="muted" style="font-size:11.5px">nativa ${u.nativa}</div>` : ""}` : `<span class="muted">nenhuma</span>`) : `<span class="muted">—</span>`}</td></tr>`).join("")}
-      </tbody></table></div>` : `<div class="empty">Nenhuma porta uplink encontrada (cadastre a community SNMP da OLT).</div>`}
+      </tbody></table></div>` : `<div class="empty">Nenhuma porta uplink encontrada.${d.avisos && d.avisos.length ? `<div class="olt-motivo">${d.avisos.map(esc).join("<br>")}</div>` : ""}</div>`}
       <p class="muted" style="font-size:12px;margin:10px 0 0">Modo: <b>Trunk</b> = VLANs com tag; <b>Access</b> = só a VLAN nativa, sem tag; <b>Hybrid</b> = VLANs com tag + nativa sem tag diferente da 1.
         Etiquetas: <span class="vtag tag">tag</span> <span class="vtag untag">sem tag</span></p>
       ${oltAvisos(d.avisos)}</div>`;
@@ -1884,11 +1884,11 @@ function oltAbaVlans(o, r, box) {
   const desenhar = (d) => {
     if (!d.suportado) { box.innerHTML = oltNaoSuportado(d); return; }
     box.innerHTML = `<div class="card">${oltCabAba(`VLANs <span class="olt-cnt" style="color:var(--muted)">${d.vlans.length}</span>`, d)}
-      <div class="toolbar"><button class="btn primary" id="vlan-nova">+ Criar VLAN</button>
+      <div class="toolbar">${d.podeCriar ? `<button class="btn primary" id="vlan-nova">+ Criar VLAN</button>` : `<span class="muted" style="align-self:center">Criar VLAN ainda não é feito pelo portal neste modelo.</span>`}
         <input type="search" id="vlan-q" placeholder="Filtrar por número ou descrição"></div>
       <div class="table-wrap"><table><thead><tr><th>VLAN</th><th>Descrição</th><th>Tipo</th><th>Atributo</th><th>Uplinks com a VLAN</th><th>ONUs (service-ports)</th></tr></thead>
       <tbody id="vlan-corpo"></tbody></table></div>
-      <p class="muted" style="font-size:12px;margin:10px 0 0">VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.</p>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">${d.podeCriar ? 'VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.' : "VLANs e portas lidas da configuração da OLT (show running-config)."}</p>
       ${oltAvisos(d.avisos)}</div>`;
     const corpo = $("#vlan-corpo");
     const filtrar = (q) => {
@@ -1900,7 +1900,7 @@ function oltAbaVlans(o, r, box) {
     };
     filtrar("");
     $("#vlan-q").addEventListener("input", (e) => filtrar(e.target.value));
-    $("#vlan-nova").addEventListener("click", () => oltVlanForm(o, d, () => oltCarregar(box, url, msg, desenhar, true)));
+    if (d.podeCriar) $("#vlan-nova").addEventListener("click", () => oltVlanForm(o, d, () => oltCarregar(box, url, msg, desenhar, true)));
   };
   oltCarregar(box, url, msg, desenhar);
 }
