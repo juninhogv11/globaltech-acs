@@ -1688,6 +1688,97 @@ async function pageOlts() {
   });
 }
 
+// ---------- ONUs de todas as OLTs ----------
+// Lista da última coleta das OLTs (o portal não abre sessão na OLT ao abrir a página): situação, descrição,
+// SN/MAC, OLT + posição (slot/porta:ONU) e sinal. Filtros e páginas de 100 no servidor.
+let onuFiltro = { q: "", olt: "", pon: "", estado: "", sinal: "", ordem: "", pagina: 1 };
+const ONU_ESTADO = {
+  online: ["good", "Online"],
+  energia: ["warn", "Sem energia (dying gasp)"],
+  fibra: ["bad", "Sem sinal na fibra (LOS)"],
+  offline: ["none", "Offline"],
+};
+const ONU_ICO = {
+  online: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  energia: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8ZM12 18v4"/></svg>',
+  fibra: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 4 8M8 12h3M3 3l18 18"/></svg>',
+  offline: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
+};
+const onuBarras = (nivel) => `<span class="onu-barras ${nivel}">${[1, 2, 3, 4].map((i) => `<i style="height:${i * 25}%"></i>`).join("")}</span>`;
+
+async function pageOnus() {
+  const qs = new URLSearchParams(Object.entries(onuFiltro).filter(([, v]) => v !== "" && v != null));
+  const r = await api("/onus?" + qs);
+  onuFiltro.pagina = r.pagina;
+  const c = r.contagem;
+  const sel = (id, atual, ops) => `<select id="${id}">${ops.map(([v, n]) => `<option value="${esc(v)}" ${String(atual) === String(v) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+  const chip = (campo, v, cls, n, titulo) => `<button class="onu-chip ${cls} ${onuFiltro[campo] === v ? "on" : ""}" data-chip="${campo}" data-v="${v}" title="${esc(titulo)}">${n}</button>`;
+  const ultima = Object.values(r.coletas || {}).filter((x) => x && x.ok).map((x) => x.em).sort().pop();
+  const paginas = () => {
+    if (r.paginas <= 1) return "";
+    const p = r.pagina, ns = [...new Set([1, p - 2, p - 1, p, p + 1, p + 2, r.paginas])].filter((n) => n >= 1 && n <= r.paginas);
+    return `<div class="onu-pag">${p > 1 ? `<button class="btn sm" data-pg="${p - 1}">‹</button>` : ""}${ns.map((n, i) => `${i && n - ns[i - 1] > 1 ? "<span>…</span>" : ""}<button class="btn sm ${n === p ? "primary" : ""}" data-pg="${n}">${n}</button>`).join("")}${p < r.paginas ? `<button class="btn sm" data-pg="${p + 1}">›</button>` : ""}</div>`;
+  };
+  const ini = r.filtradas ? (r.pagina - 1) * r.porPagina + 1 : 0, fim = Math.min(r.pagina * r.porPagina, r.filtradas);
+  view.innerHTML = `
+    <div class="page-head"><h1>ONUs</h1><span class="muted">${r.todas} registrada(s) em ${r.olts.filter((o) => o.ativo).length} OLT(s) com consulta ligada${ultima ? ` · lidas ${timeAgo(ultima)}` : ""}</span>
+      <button class="btn" id="onu-coletar" style="margin-left:auto" title="Lê agora as ONUs de todas as OLTs com consulta ligada">Importar das OLTs agora</button></div>
+    <div class="card olt-filtros">
+      <label>Buscar<input type="search" id="onu-q" placeholder="Descrição, SN, MAC, posição, cliente" value="${esc(onuFiltro.q)}"></label>
+      <label>OLT${sel("onu-olt", onuFiltro.olt, [["", "Todas"], ...r.olts.map((o) => [o.id, o.descricao + (o.ativo ? "" : " (desligada)")])])}</label>
+      ${onuFiltro.olt ? `<label>Porta PON${sel("onu-pon", onuFiltro.pon, [["", "Todas"], ...r.pons.map((p) => [p, p])])}</label>` : ""}
+      <label>Ordem${sel("onu-ordem", onuFiltro.ordem, [["", "OLT e posição"], ["sinal", "Pior sinal primeiro"]])}</label>
+      <div class="onu-chips">
+        ${chip("estado", "online", "good", `${ONU_ICO.online}${c.online}`, "Online")}
+        ${chip("estado", "energia", "warn", `${ONU_ICO.energia}${c.energia}`, "Sem energia (dying gasp)")}
+        ${chip("estado", "fibra", "bad", `${ONU_ICO.fibra}${c.fibra}`, "Sem sinal na fibra (LOS)")}
+        ${chip("estado", "offline", "none", `${ONU_ICO.offline}${c.offline}`, "Offline (outro motivo)")}
+        <span class="onu-sep"></span>
+        ${chip("sinal", "good", "good", `${onuBarras("good")}${c.good}`, "Sinal bom (-8 a -24 dBm)")}
+        ${chip("sinal", "warn", "warn", `${onuBarras("warn")}${c.warn}`, "Sinal no limite (-24 a -27 dBm)")}
+        ${chip("sinal", "bad", "bad", `${onuBarras("bad")}${c.bad}`, "Sinal ruim (abaixo de -27 ou acima de -8 dBm)")}
+      </div>
+      <button class="btn sm" id="onu-limpar">✕ Limpar filtros</button>
+    </div>
+    <div class="card">
+      <div class="onu-topo">${paginas()}<b>${r.filtradas ? `${ini}-${fim} de ${r.filtradas} ONUs` : "Nenhuma ONU"}${r.filtradas !== r.todas ? ` <span class="muted">(filtrado de ${r.todas})</span>` : ""}</b></div>
+      ${r.onus.length ? `<div class="table-wrap"><table class="olt-tab onu-tab">
+        <thead><tr><th>Situação</th><th></th><th>Descrição</th><th>SN / MAC</th><th>OLT · posição</th><th>Sinal</th><th>Visto</th></tr></thead>
+        <tbody>${r.onus.map((x) => {
+          const [cls, nome] = ONU_ESTADO[x.estado];
+          const dica = nome + (x.estado !== "online" && (x.motivo || x.estadoOlt) ? ` — OLT: ${x.motivo || x.estadoOlt}` : "");
+          const ap = x.aparelho;
+          return `<tr ${ap ? `class="click" data-dev="${esc(ap.id)}"` : ""}>
+            <td><span class="onu-st ${cls}" title="${esc(dica)}">${ONU_ICO[x.estado]}</span></td>
+            <td>${ap ? `<a class="btn sm primary" href="#/device/${enc(ap.id)}" title="Abrir o aparelho no ACS">Ver</a>` : `<span class="muted" title="Nenhum aparelho do ACS ligado a esta ONU">—</span>`}</td>
+            <td>${x.descricao ? `<b>${esc(x.descricao)}</b>` : `<span class="muted">sem descrição</span>`}${x.endereco ? `<div class="onu-end" title="${esc(x.endereco)}">${esc(x.endereco)}</div>` : ""}${ap && ap.cliente ? `<div class="muted" style="font-size:12px">cliente ${sgpClienteLink(ap.cliente)}</div>` : ""}</td>
+            <td><code>${esc(x.sn || x.mac.replace(/(..)(?!$)/g, "$1:").toUpperCase() || "—")}</code></td>
+            <td><div>${esc(x.oltNome)}</div><code class="muted" title="slot/porta:ONU na OLT">${esc(x.index)}</code></td>
+            <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
+              : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
+            <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td></tr>`;
+        }).join("")}</tbody></table></div>
+        <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
+      : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar das OLTs agora\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
+      <p class="muted" style="font-size:12px;margin:12px 0 0">As ONUs vêm da leitura automática das OLTs cadastradas (SNMP/Telnet). O sinal é o RX da ONU
+        (Huawei, FiberHome, ZTE C220, V-SOL) ou o RX da ONU medido na OLT (ZTE C610, Nokia). Na Huawei, ZTE e FiberHome o sinal é lido em rodízio
+        (alguns segundos por leitura, para não sobrecarregar a OLT) e pode ter até 1-2 h: passe o mouse no sinal para ver a hora.
+        Descrição e endereço: lidos da OLT Huawei; nas outras marcas aparece o cliente do aparelho do ACS ligado à ONU.</p>
+    </div>`;
+  const aplicar = (mud) => { Object.assign(onuFiltro, mud, mud.pagina ? {} : { pagina: 1 }); route(true); };
+  let t;
+  $("#onu-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => aplicar({ q: e.target.value }), 350); });
+  $("#onu-olt").addEventListener("change", (e) => aplicar({ olt: e.target.value, pon: "" }));
+  if ($("#onu-pon")) $("#onu-pon").addEventListener("change", (e) => aplicar({ pon: e.target.value }));
+  $("#onu-ordem").addEventListener("change", (e) => aplicar({ ordem: e.target.value }));
+  $("#onu-limpar").addEventListener("click", () => { onuFiltro = { q: "", olt: "", pon: "", estado: "", sinal: "", ordem: "", pagina: 1 }; route(true); });
+  $("#onu-coletar").addEventListener("click", () => oltAcao("coletar"));
+  view.querySelectorAll("[data-chip]").forEach((b) => b.addEventListener("click", () => aplicar({ [b.dataset.chip]: onuFiltro[b.dataset.chip] === b.dataset.v ? "" : b.dataset.v })));
+  view.querySelectorAll("[data-pg]").forEach((b) => b.addEventListener("click", () => { aplicar({ pagina: Number(b.dataset.pg) }); view.scrollIntoView(); }));
+  // Foco volta para a busca depois de filtrar (a página é redesenhada)
+  if (onuFiltro.q) { const i = $("#onu-q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+
 // ---------- Página da OLT ----------
 const OLT_ABAS = [["detalhes", "Detalhes"], ["slots", "Slots"], ["pons", "Portas PON"], ["uplink", "Uplink"], ["vlans", "VLANs"]];
 async function pageOlt(id, params) {
@@ -2199,6 +2290,7 @@ const ROUTES = {
   conferir: ["conferir", "Conferir instalação", pageConferir],
   atualizacoes: ["atualizacoes", "Atualizações", pageAtualizacoes],
   olts: ["olts", "OLTs", pageOlts],
+  onus: ["onus", "ONUs", pageOnus],
   backups: ["backups", "Backups", pageBackups],
   "": ["dashboard", "Dashboard", pageDashboard],
   devices: ["devices", "Dispositivos", pageDevices],

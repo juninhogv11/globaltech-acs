@@ -478,7 +478,13 @@ api.delete("/api/faults/:id", async (req, res) => {
 // ---------- OLTs (cadastro; senha e community criptografadas e nunca devolvidas) ----------
 // Totais de clientes (ONUs) de todas as OLTs ao longo do tempo (gráfico do dashboard)
 api.get("/api/olts/totais", async (req, res) => res.json(oltcoleta.totais(new URL(req.url, "http://x").searchParams.get("horas"))));
-api.get("/api/olts", async (req, res) => res.json({ olts: olts.listar(), tipos: olts.TIPOS, coleta: oltcoleta.resumo(),
+// ONUs de todas as OLTs (menu "ONUs"): da última coleta, sem abrir sessão na OLT
+api.get("/api/onus", async (req, res) => {
+  const p = new URL(req.url, "http://x").searchParams;
+  res.json(oltcoleta.listarOnus({ q: p.get("q"), olt: p.get("olt"), pon: p.get("pon"), estado: p.get("estado"),
+    sinal: p.get("sinal"), ordem: p.get("ordem"), pagina: p.get("pagina") }));
+});
+api.get("/api/olts", async (req, res) =>res.json({ olts: olts.listar(), tipos: olts.TIPOS, coleta: oltcoleta.resumo(),
   intervalos: olts.INTERVALOS, rxTelnetTipos: Object.keys(olts.RX_TELNET) }));
 
 api.post("/api/olts", async (req, res) => {

@@ -575,3 +575,33 @@ tr.olt-vazio td { opacity: .55; }
 .olt-avisos { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
 .olt-avisos ul { margin: 6px 0 0; padding-left: 18px; }
 .olt-motivo { margin-top: 8px; font-size: 12.5px; color: var(--warn); }
+
+/* ---------- ONUs (lista de todas as OLTs) ---------- */
+.onu-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.onu-chip { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.onu-chip svg { width: 16px; height: 16px; }
+.onu-chip.good svg { color: var(--good); } .onu-chip.warn svg { color: var(--warn); } .onu-chip.bad svg { color: var(--bad); } .onu-chip.none svg { color: var(--none); }
+.onu-chip:hover { border-color: var(--brand); }
+.onu-chip.on { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+.onu-sep { width: 1px; height: 24px; background: var(--border); margin: 0 4px; }
+.onu-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 12px; }
+.onu-topo > b:only-child { margin-left: auto; }
+.onu-pag { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.onu-pag span { color: var(--muted); padding: 0 2px; }
+.onu-st { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 50%; }
+.onu-st svg { width: 19px; height: 19px; }
+.onu-st.good { color: var(--good); background: #e3f6ec; }
+.onu-st.warn { color: var(--warn); background: #fdf1df; }
+.onu-st.bad { color: var(--bad); background: #fde6e6; }
+.onu-st.none { color: var(--none); background: var(--bg); }
+.onu-barras { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+.onu-barras i { width: 3px; border-radius: 1px; background: var(--border); }
+.onu-barras.good i { background: var(--good); }
+.onu-barras.warn i:nth-child(-n+3) { background: var(--warn); }
+.onu-barras.bad i:nth-child(-n+1) { background: var(--bad); }
+.onu-sinal { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.onu-sinal.warn b { color: var(--warn); } .onu-sinal.bad b { color: var(--bad); }
+.onu-sinal small { color: var(--muted); font-size: 11px; }
+.onu-tab code { font-size: 12.5px; }
+.onu-end { color: var(--muted); font-size: 12px; max-width: 360px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

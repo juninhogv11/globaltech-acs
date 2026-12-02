@@ -4,6 +4,20 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-3 — Menu ONUs: todas as ONUs das OLTs
+
+- Novo menu **ONUs** (abaixo de OLTs): lista as ONUs registradas em todas as OLTs cadastradas, com **situação** (online,
+  sem energia, sem fibra, offline), **descrição**, **SN/MAC**, **OLT e posição** (slot/porta:ONU) e **sinal** em dBm.
+  - Filtros por OLT, porta PON, situação e sinal (bom, no limite, ruim), busca por nome, endereço, SN, MAC ou posição,
+    ordem "pior sinal primeiro" e páginas de 100. ONU ligada a um aparelho do ACS ganha o botão **Ver** e o código do cliente.
+  - Botão **Importar das OLTs agora** lê as OLTs na hora (elas também são lidas sozinhas a cada 5-20 min).
+- **Huawei:** a descrição vem da OLT; quem cadastra pelo SmartOLT vê o **nome** do cliente e o **endereço** embaixo.
+  Nas outras marcas aparece o cliente do aparelho do ACS ligado à ONU.
+- O sinal passa a ser lido de **todas** as ONUs (antes só das ligadas ao ACS). Na Huawei, ZTE e FiberHome a leitura é em
+  rodízio, alguns segundos por vez, para não sobrecarregar a OLT: numa OLT de 400 ONUs todas ficam com sinal em ~1h30 e
+  cada valor mostra a hora em que foi lido. A leitura da OLT Huawei passa a levar uns 10 s a mais.
+- ONUs de OLT com a consulta desligada ficam fora da lista (aparecem só escolhendo a OLT no filtro).
+
 ## v2026.12.02-2 — Criar VLAN nas OLTs V-SOL
 
 - Nas OLTs **V-SOL**, a aba **VLANs** ganhou o botão **Criar VLAN**: informe o VLAN ID, a descrição e o tipo na interface
