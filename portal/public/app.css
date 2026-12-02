@@ -605,3 +605,9 @@ tr.olt-vazio td { opacity: .55; }
 .onu-sinal small { color: var(--muted); font-size: 11px; }
 .onu-tab code { font-size: 12.5px; }
 .onu-end { color: var(--muted); font-size: 12px; max-width: 360px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ---------- Registrar ONU ---------- */
+.reg-olt .card-head h2 { display: flex; align-items: center; gap: 8px; }
+.reg-olt .card-head h2 svg { width: 20px; height: 20px; color: var(--brand); }
+.reg-vazio { color: var(--muted); font-size: 15px; margin: 4px 0 0; }
+.reg-aviso { background: #fdf1df; color: #8a5300; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin: 8px 0; }
+.reg-etapa { font-size: 14px; margin: 14px 0 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

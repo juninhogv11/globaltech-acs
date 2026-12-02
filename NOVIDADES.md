@@ -4,6 +4,24 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-4 — Registrar ONU e Resync (Huawei, V-SOL e ZTE)
+
+- Novo menu **Registrar ONU** (abaixo de ONUs): mostra, por OLT, as ONUs que pediram autorização e ainda não foram
+  autorizadas. Por enquanto só nas OLTs **Huawei** (MA5800 / MA5608T).
+  - **Autorizar:** escolha a VLAN (só as que existem na OLT), o perfil de serviço e o de linha e a descrição. O perfil de
+    serviço vem do modelo da ONU e a VLAN sugerida é a mais usada naquela PON. O resto da configuração é copiado do jeito
+    mais comum entre as ONUs já registradas com o mesmo perfil.
+  - **Mover:** aparece no lugar de Autorizar quando o mesmo serial já está registrado em outra OLT ou porta. O portal
+    confere se a ONU está **offline** na OLT antiga, remove ela de lá e autoriza na atual. Se estiver online, não mexe.
+- Na lista de **ONUs**, o botão **Resync** apaga a ONU da OLT e cadastra de novo com a mesma configuração (o cliente fica
+  sem conexão por alguns segundos, até ~1 min e meio na V-SOL). Funciona nas OLTs **Huawei**, **V-SOL (EPON)** e
+  **ZTE C610**. Na V-SOL o portal espera a ONU registrar de novo, confere se a configuração ficou gravada e só então salva.
+- Antes de qualquer ação o portal mostra **os comandos exatos** que vai enviar e pede confirmação. Na hora de executar ele
+  lê a OLT de novo, guarda uma cópia da configuração antiga (`data/onu-backups.json`), para no primeiro erro e no fim
+  grava a configuração da OLT. Fica registrado no log com o usuário.
+- ONU com usuário e senha gravados pela própria OLT (PPPoE, ACS/TR-069) não pode ter Resync pelo portal: a OLT mostra a
+  senha cifrada e ela seria regravada errada.
+
 ## v2026.12.02-3 — Menu ONUs: todas as ONUs das OLTs
 
 - Novo menu **ONUs** (abaixo de OLTs): lista as ONUs registradas em todas as OLTs cadastradas, com **situação** (online,

@@ -83,12 +83,14 @@ async function ifTabela(o, forcar) {
 
 // ---------- CLI (Telnet) ----------
 const YN_RE = /\((y\/n|yes\/no)\)\s*(\[[yYnN]\])?\s*:?\s*$/;
-const ERRO_CLI = /^\s*(% ?.*(unknown command|error|incomplete|invalid|parameter|not exist|failure).*|failure:.*|error:.*)$/im;
+// V-SOL também responde "% There is no matched command."; ZTE "%Error 140305: Incomplete command."
+const ERRO_CLI = /^\s*(% ?.*(unknown command|error|incomplete|invalid|parameter|not exist|failure|no matched).*|failure:.*|error:.*)$/im;
 // Executa um comando; responde "y" às confirmações (y/n) quando sim = true (senão responde "n" e falha)
 async function rodar(s, cmd, { ms = 30000, sim = false } = {}) {
   // "quit" fora de um modo (config...) desconecta a Huawei ("Are you sure to log out? (y/n)"): só sai de modo
   // (vale também para o "exit" da V-SOL, que no modo enable encerra a sessão)
-  if ((cmd === "quit" || cmd === "exit") && s.ultimoPrompt && !/\(config/i.test(s.ultimoPrompt)) return "";
+  // Submodo = prompt com "(" — inclusive os que não têm "config", como o "(gpon-onu-mng-1/3/1:1)#" da ZTE
+  if ((cmd === "quit" || cmd === "exit") && s.ultimoPrompt && !/\(/.test(s.ultimoPrompt)) return "";
   s.enviar(cmd);
   const pr = s.promptRe || /[>#]\s*$/;
   const fim = new RegExp(`${pr.source}|${YN_RE.source}`);
@@ -676,5 +678,5 @@ async function reiniciarPlaca(id, slot, usuario) {
   return { ok: !erro, placa: p.placa, passos };
 }
 
-module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca,
+module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca, rodar, erroDe, lerVlanAll,
   _teste: { rodar, huaweiLer, lerVsolConfig, lerVsolInterface, vlansDeTexto, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };

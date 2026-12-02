@@ -16,6 +16,7 @@ const diagnostico = require("./lib/diagnostico");
 const olts = require("./lib/olts");
 const oltcoleta = require("./lib/oltcoleta");
 const oltdetalhe = require("./lib/oltdetalhe");
+const oltregistro = require("./lib/oltregistro");
 if (!env.VERIFICAR) oltcoleta.iniciar(() => devices.all());
 const assistente = require("./lib/assistente");
 const atualizacao = require("./lib/atualizacao");
@@ -479,6 +480,15 @@ api.delete("/api/faults/:id", async (req, res) => {
 // Totais de clientes (ONUs) de todas as OLTs ao longo do tempo (gráfico do dashboard)
 api.get("/api/olts/totais", async (req, res) => res.json(oltcoleta.totais(new URL(req.url, "http://x").searchParams.get("horas"))));
 // ONUs de todas as OLTs (menu "ONUs"): da última coleta, sem abrir sessão na OLT
+// Registrar ONU: não autorizadas, opções do diálogo, plano (comandos que serão enviados) e execução
+// (Autorizar/Mover: Huawei; Resync: Huawei, V-SOL e ZTE C610)
+api.get("/api/registro", async (req, res) => res.json(await oltregistro.naoAutorizadas(new URL(req.url, "http://x").searchParams.get("atualizar") === "1")));
+api.get("/api/registro/:olt/opcoes", async (req, res) => {
+  const p = new URL(req.url, "http://x").searchParams;
+  res.json(await oltregistro.opcoes(req.params.olt, p.get("fsp"), p.get("sn"), p.get("atualizar") === "1"));
+});
+api.post("/api/registro/plano", async (req, res) => res.json(await oltregistro.plano(req.body || {})));
+api.post("/api/registro/executar", async (req, res) => res.json(await oltregistro.executar(req.body || {}, req.user.user)));
 api.get("/api/onus", async (req, res) => {
   const p = new URL(req.url, "http://x").searchParams;
   res.json(oltcoleta.listarOnus({ q: p.get("q"), olt: p.get("olt"), pon: p.get("pon"), estado: p.get("estado"),

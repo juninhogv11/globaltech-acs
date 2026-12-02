@@ -1706,6 +1706,8 @@ const ONU_ICO = {
 };
 const onuBarras = (nivel) => `<span class="onu-barras ${nivel}">${[1, 2, 3, 4].map((i) => `<i style="height:${i * 25}%"></i>`).join("")}</span>`;
 
+// Marcas com Resync pelo portal (lib/oltregistro.js)
+const RESYNC_TIPOS = /^(huawei_|vsol$|zte$)/;
 async function pageOnus() {
   const qs = new URLSearchParams(Object.entries(onuFiltro).filter(([, v]) => v !== "" && v != null));
   const r = await api("/onus?" + qs);
@@ -1743,7 +1745,7 @@ async function pageOnus() {
     <div class="card">
       <div class="onu-topo">${paginas()}<b>${r.filtradas ? `${ini}-${fim} de ${r.filtradas} ONUs` : "Nenhuma ONU"}${r.filtradas !== r.todas ? ` <span class="muted">(filtrado de ${r.todas})</span>` : ""}</b></div>
       ${r.onus.length ? `<div class="table-wrap"><table class="olt-tab onu-tab">
-        <thead><tr><th>Situação</th><th></th><th>Descrição</th><th>SN / MAC</th><th>OLT · posição</th><th>Sinal</th><th>Visto</th></tr></thead>
+        <thead><tr><th>Situação</th><th></th><th>Descrição</th><th>SN / MAC</th><th>OLT · posição</th><th>Sinal</th><th>Visto</th><th></th></tr></thead>
         <tbody>${r.onus.map((x) => {
           const [cls, nome] = ONU_ESTADO[x.estado];
           const dica = nome + (x.estado !== "online" && (x.motivo || x.estadoOlt) ? ` — OLT: ${x.motivo || x.estadoOlt}` : "");
@@ -1756,7 +1758,8 @@ async function pageOnus() {
             <td><div>${esc(x.oltNome)}</div><code class="muted" title="slot/porta:ONU na OLT">${esc(x.index)}</code></td>
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
-            <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td></tr>`;
+            <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>
+            <td>${RESYNC_TIPOS.test(x.oltTipo) && /^\d+\/\d+(\/\d+)?:\d+$/.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="Apaga e cadastra de novo a ONU na OLT com a mesma configuração">Resync</button>` : ""}</td></tr>`;
         }).join("")}</tbody></table></div>
         <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
       : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar das OLTs agora\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
@@ -1774,9 +1777,127 @@ async function pageOnus() {
   $("#onu-limpar").addEventListener("click", () => { onuFiltro = { q: "", olt: "", pon: "", estado: "", sinal: "", ordem: "", pagina: 1 }; route(true); });
   $("#onu-coletar").addEventListener("click", () => oltAcao("coletar"));
   view.querySelectorAll("[data-chip]").forEach((b) => b.addEventListener("click", () => aplicar({ [b.dataset.chip]: onuFiltro[b.dataset.chip] === b.dataset.v ? "" : b.dataset.v })));
+  view.querySelectorAll("[data-resync]").forEach((b) => b.addEventListener("click", () => {
+    const [olt, index] = b.dataset.resync.split("|"), [fsp, id] = index.split(":");
+    regPlano({ acao: "resync", olt, fsp, id: Number(id) }, () => route(true));
+  }));
   view.querySelectorAll("[data-pg]").forEach((b) => b.addEventListener("click", () => { aplicar({ pagina: Number(b.dataset.pg) }); view.scrollIntoView(); }));
   // Foco volta para a busca depois de filtrar (a página é redesenhada)
   if (onuFiltro.q) { const i = $("#onu-q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+
+// ---------- Registrar ONU (Huawei): não autorizadas, Autorizar, Mover e Resync ----------
+async function pageRegistrar(params, forcar = false) {
+  view.innerHTML = `<div class="page-head"><h1>Registrar ONU</h1><span class="muted">ONUs que pediram autorização nas OLTs (autofind)</span>
+      <button class="btn" id="reg-atualizar" style="margin-left:auto">Atualizar</button></div>
+    <div id="reg-lista"><div class="card"><div class="empty"><span class="ov-spinner olt-spin"></span> Lendo as ONUs não autorizadas nas OLTs (Telnet)…</div></div></div>`;
+  $("#reg-atualizar").addEventListener("click", () => pageRegistrar(params, true));
+  const hash = location.hash;
+  let r;
+  try { r = await api("/registro" + (forcar ? "?atualizar=1" : "")); }
+  catch (e) { if (location.hash === hash) $("#reg-lista").innerHTML = `<div class="error-box">Erro: ${esc(e.message)}</div>`; return; }
+  if (location.hash !== hash) return;
+  const box = $("#reg-lista");
+  if (!r.olts.length) { box.innerHTML = `<div class="card"><div class="empty">Nenhuma OLT com consulta ligada. <a href="#/olts">Cadastrar OLT</a></div></div>`; return; }
+  box.innerHTML = r.olts.map((o, i) => `<div class="card reg-olt">
+    <div class="card-head"><h2>${OLT_ICON} ${esc(o.oltNome)}</h2><span class="muted">${esc(o.tipoNome || "")}${o.em ? ` · lida ${timeAgo(o.em)}` : ""}</span></div>
+    ${!o.suportado ? `<p class="muted">Registrar ONU ainda não é feito pelo portal para ${esc(o.tipoNome)} (por enquanto só Huawei).</p>`
+      : o.erro ? `<div class="error-box">Erro ao ler a OLT: ${esc(o.erro)}</div>`
+      : !o.onus.length ? `<p class="reg-vazio">Nenhuma ONU esperando autorização.</p>`
+      : `<div class="table-wrap"><table><thead><tr><th>Porta PON</th><th>SN</th><th>Modelo</th><th>Versão</th><th>Encontrada</th><th>Situação</th><th></th></tr></thead><tbody>
+        ${o.onus.map((x, j) => `<tr><td><code>${esc(x.fsp)}</code></td><td><code>${esc(x.sn)}</code></td><td>${esc(x.modelo || "—")}</td>
+          <td class="muted">${esc(x.versao || "")}</td><td class="muted" style="font-size:12px">${esc(x.quando || "")}</td>
+          <td>${x.registrada ? `<span class="badge warn" title="Mesmo serial já registrado">já registrada</span><div class="muted" style="font-size:12px">${esc(x.registrada.oltNome)} <code>${esc(x.registrada.index)}</code> · ${x.registrada.online ? "online" : "offline"}${x.registrada.descricao ? ` · ${esc(x.registrada.descricao)}` : ""}</div>` : `<span class="badge">nova</span>`}</td>
+          <td style="text-align:right">${x.registrada ? `<button class="btn sm" data-reg="mover" data-o="${i}" data-x="${j}">Mover</button>` : `<button class="btn sm primary" data-reg="autorizar" data-o="${i}" data-x="${j}">Autorizar</button>`}</td></tr>`).join("")}
+      </tbody></table></div>`}
+  </div>`).join("") + `<p class="muted" style="font-size:12px">A ONU nova recebe a mesma configuração das ONUs já registradas com o mesmo perfil (de preferência na mesma PON),
+    trocando o serial, a descrição e a VLAN escolhida. Antes de enviar, o portal mostra os comandos. <b>Mover</b>: o serial já está registrado em outra OLT/PON;
+    o portal apaga a ONU de lá (só se estiver offline) e autoriza aqui. A configuração apagada fica guardada no servidor.</p>`;
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-reg]");
+    if (b) regDialog(b.dataset.reg, r.olts[b.dataset.o], r.olts[b.dataset.o].onus[b.dataset.x], () => pageRegistrar(params, true));
+  });
+}
+
+async function regDialog(acao, o, x, depois) {
+  let op;
+  showLoading("Lendo perfis, VLANs e ONUs da OLT…");
+  try { op = await api(`/registro/${enc(o.olt)}/opcoes?fsp=${enc(x.fsp)}&sn=${enc(x.sn)}`); }
+  catch (e) { return toast(e.message, true); }
+  finally { hideLoading(); }
+  const sg = op.sugestao;
+  const desc = acao === "mover" && x.registrada ? x.registrada.descricao : "";
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog" class="olt-form">
+    <h2>${acao === "mover" ? "Mover" : "Autorizar"} ONU ${esc(x.sn)}</h2>
+    <p class="muted" style="margin:0">OLT <b>${esc(o.oltNome)}</b> · porta <code>${esc(x.fsp)}</code>${x.modelo ? ` · modelo <b>${esc(x.modelo)}</b>` : ""}</p>
+    ${acao === "mover" ? `<p class="reg-aviso">Registrada em <b>${esc(x.registrada.oltNome)}</b> <code>${esc(x.registrada.index)}</code>. Ela será apagada de lá (só se estiver offline na hora) e autorizada aqui.</p>` : ""}
+    <label>Descrição <span class="muted" style="font-weight:400">(nome do cliente; espaços viram _)</span><input name="descricao" maxlength="120" value="${esc(desc)}"></label>
+    <label>VLAN<select name="vlan" required>${op.vlans.map((v) => `<option value="${v.vlan}" ${v.vlan === sg.vlan ? "selected" : ""}>${v.vlan}${v.servicePorts != null ? ` — ${v.servicePorts} ONU(s)` : ""}${v.vlan === sg.vlan ? ` (sugerida: ${esc(sg.vlanMotivo || "")})` : ""}</option>`).join("")}</select></label>
+    <div class="olt-2">
+      <label>Perfil de serviço${sg.servicoPeloModelo ? ` <span class="muted" style="font-weight:400">(pelo modelo)</span>` : ""}<select name="servico" required>
+        ${sg.servico == null ? `<option value="">— escolha —</option>` : ""}${op.servicos.map((p) => `<option value="${p.id}" ${p.id === sg.servico ? "selected" : ""}>${p.id} — ${esc(p.nome)} (${p.uso})</option>`).join("")}</select></label>
+      <label>Perfil de linha<select name="linha" required>${op.linhas.map((p) => `<option value="${p.id}" ${p.id === sg.linha ? "selected" : ""}>${p.id} — ${esc(p.nome)} (${p.uso})</option>`).join("")}</select></label>
+    </div>
+    ${!sg.servicoPeloModelo ? `<p class="reg-aviso">Nenhum perfil de serviço com o nome do modelo ${esc(x.modelo || "")}: confira o perfil.</p>` : ""}
+    <div class="fw-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Ver comandos</button></div>
+  </form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => {
+    const f = dlg.querySelector("form");
+    const body = { acao, olt: o.olt, fsp: x.fsp, sn: x.sn, vlan: Number(f.vlan.value), linha: Number(f.linha.value), servico: f.servico.value === "" ? null : Number(f.servico.value), descricao: f.descricao.value.trim() };
+    const ok = dlg.returnValue === "ok";
+    dlg.remove();
+    if (ok) regPlano(body, depois);
+  });
+  dlg.showModal();
+}
+
+// Mostra os comandos que serão enviados (plano) e, com o OK, executa (o servidor refaz o plano com a OLT lida na hora)
+async function regPlano(body, depois) {
+  let pl;
+  try { pl = await api("/registro/plano", { method: "POST", body, loading: "Montando os comandos…" }); }
+  catch (e) { return toast(e.message, true); }
+  const nome = { autorizar: "Autorizar", mover: "Mover", resync: "Resync" }[pl.acao];
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog"><h2>${nome}: comandos que serão enviados</h2>
+    ${pl.modelo ? `<p class="muted" style="margin:0 0 8px">Configuração copiada da ONU <code>${esc(pl.modelo.fsp)}:${pl.modelo.id}</code>${pl.modelo.desc ? ` (${esc(pl.modelo.desc.slice(0, 60))})` : ""}. <code>{ID}</code> = ID que a OLT der à ONU.</p>` : ""}
+    ${(pl.avisos || []).map((a) => `<p class="reg-aviso">${esc(a)}</p>`).join("")}
+    ${pl.etapas.map((e, i) => `<h3 class="reg-etapa">${pl.etapas.length > 1 ? `${i + 1}. ` : ""}${esc(e.titulo)}</h3><pre class="script">${e.comandos.map(esc).join("\n")}</pre>`).join("")}
+    <p class="muted" style="font-size:12.5px">${pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
+      A configuração apagada fica guardada no servidor (data/onu-backups.json).</p>
+    <div class="fw-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Executar na OLT</button></div></form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", async () => {
+    const ok = dlg.returnValue === "ok";
+    dlg.remove();
+    if (!ok) return;
+    if (!confirm(`${nome} agora na OLT?\n\n${pl.etapas.map((e) => "• " + e.titulo).join("\n")}\n\nOs comandos serão enviados e a configuração gravada (save).`)) return;
+    try {
+      const r = await api("/registro/executar", { method: "POST", body, loading: `${nome}: enviando os comandos à OLT…` });
+      regResultado(nome, r);
+      if (depois) depois();
+    } catch (e) { toast(e.message, true); }
+  });
+  dlg.showModal();
+}
+
+function regResultado(nome, r) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog"><h2>${esc(nome)}</h2>
+    <p>${r.ok ? `<span class="badge good">concluído</span>` : `<span class="badge bad">não concluído</span>`}</p>
+    ${r.etapas.map((e) => `<h3 class="reg-etapa">${esc(e.titulo)} ${e.ok ? `<span class="badge good">ok${e.id != null ? ` · ONT ID ${e.id}` : ""}</span>` : `<span class="badge bad">falhou</span>`}</h3>
+      ${e.motivo ? `<p class="reg-aviso">${esc(e.motivo)}</p>` : ""}
+      <details ${e.ok ? "" : "open"}><summary>Comandos e respostas da OLT (${(e.passos || []).length})</summary>
+      <pre class="script">${(e.passos || []).map((p) => `<b>&gt; ${esc(p.comando)}</b>\n${esc(p.saida || "")}${p.erro ? `\n<span style="color:#ff8a8a">${esc(p.erro)}</span>` : ""}`).join("\n\n")}</pre></details>`).join("")}
+    ${r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar das OLTs agora").</p>` : ""}
+    <div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
 }
 
 // ---------- Página da OLT ----------
@@ -2291,6 +2412,7 @@ const ROUTES = {
   atualizacoes: ["atualizacoes", "Atualizações", pageAtualizacoes],
   olts: ["olts", "OLTs", pageOlts],
   onus: ["onus", "ONUs", pageOnus],
+  registrar: ["registrar", "Registrar ONU", pageRegistrar],
   backups: ["backups", "Backups", pageBackups],
   "": ["dashboard", "Dashboard", pageDashboard],
   devices: ["devices", "Dispositivos", pageDevices],

@@ -1050,6 +1050,9 @@ function onusPorPon(oltId) {
   return { pons: out, coleta: db.coletas[oltId] || null, status: db.status[oltId] || null };
 }
 
+// Todas as ONUs da última coleta ([chave, registro]); usado pelo Registrar ONU (achar a ONU pelo serial/MAC)
+function todasOnus() { load(); return Object.entries(db.onus); }
+
 // Lista de ONUs de todas as OLTs (menu "ONUs"), com filtros e páginas de 100.
 // Sinal: faixas do receptor GPON classe B+ (as mesmas da página do aparelho).
 const nivelSinal = (rx) => rx == null ? "none" : rx > -8 || rx < -27 ? "bad" : rx < -24 ? "warn" : "good";
@@ -1110,4 +1113,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };
+module.exports = { todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };
