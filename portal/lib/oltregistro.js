@@ -572,11 +572,14 @@ async function naoAutorizadas(forcar = false, ids = null) {
   const reg = registradasPorSn();
   const nomes = Object.fromEntries(olts.listar().map((o) => [o.id, o.descricao]));
   const ativas = olts.listar().filter((o) => o.ativo);
-  const todas = ativas.map((o) => ({ olt: o.id, oltNome: o.descricao, tipo: o.tipo, tipoNome: o.tipoNome, suportado: suportada(o) }));
+  // Cianet: sem lista de pendentes (autoriza pelo MAC digitado, ver planoCianet)
+  const sup = (o) => suportada(o) || o.tipo === "cianet_epon";
+  const todas = ativas.map((o) => ({ olt: o.id, oltNome: o.descricao, tipo: o.tipo, tipoNome: o.tipoNome, suportado: sup(o) }));
   const lista = ids ? ativas.filter((o) => ids.includes(o.id)) : ativas;
   const res = await Promise.all(lista.map(async (o) => {
-    const base = { olt: o.id, oltNome: o.descricao, tipoNome: o.tipoNome, suportado: suportada(o) };
+    const base = { olt: o.id, oltNome: o.descricao, tipo: o.tipo, tipoNome: o.tipoNome, suportado: sup(o) };
     if (!base.suportado) return base;
+    if (o.tipo === "cianet_epon") return { ...base, porMac: true, onus: [] };
     try {
       const r = await guardado(`${o.id}:autofind`, 60000, forcar, () => olts.sessaoCli(o.id, async (s) => ({ em: new Date().toISOString(),
         onus: !ehOutra(o) ? lerAutofind(await rodar(s, "display ont autofind all", { ms: 60000 }))

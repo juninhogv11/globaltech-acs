@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-14 — Cianet junto com as outras OLTs no Registrar ONU
+
+- O botão separado "Autorizar pelo MAC (Cianet)" saiu. A OLT Cianet agora aparece em **Escolher OLTs** junto com as
+  demais; o cartão dela tem o campo do **MAC** e o botão **Autorizar** (a Cianet não mostra ONUs esperando).
+
 ## v2026.12.02-13 — Cianet: autorizar e remover ONU pelo MAC
 
 - **Cianet EPON:** a página **Registrar ONU** ganhou o botão **Autorizar pelo MAC (Cianet)**. A Cianet não mostra ONUs

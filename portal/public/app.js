@@ -1810,14 +1810,6 @@ async function pageRegistrar(params) {
   catch (e) { if (aqui()) $("#reg-lista").innerHTML = `<div class="error-box">Erro: ${esc(e.message)}</div>`; return; }
   if (!aqui()) return;
   if (!todas.length) { $("#reg-lista").innerHTML = `<div class="card"><div class="empty">Nenhuma OLT com consulta ligada. <a href="#/olts">Cadastrar OLT</a></div></div>`; return; }
-  const cianets = todas.filter((o) => o.tipo === "cianet_epon");
-  if (cianets.length) {
-    const b = document.createElement("button");
-    b.className = "btn"; b.textContent = "Autorizar pelo MAC (Cianet)";
-    b.title = "A Cianet não mostra ONUs esperando: digite o MAC da etiqueta da ONU";
-    $(".reg-acoes").prepend(b);
-    b.addEventListener("click", () => regMacCianet(cianets));
-  }
   const ok = todas.filter((o) => o.suportado);
   let sel = regSelLer().filter((id) => ok.some((o) => o.olt === id));
   const lidas = new Map(); // olt -> resultado da última leitura (sem a chave = lendo)
@@ -1864,6 +1856,10 @@ async function pageRegistrar(params) {
       <button class="btn sm" data-ler="${esc(id)}" title="Ler de novo só esta OLT"${o.lendo ? " disabled" : ""}>Atualizar</button></div>
     ${o.lendo ? `<div class="empty"><span class="ov-spinner olt-spin"></span> Lendo as ONUs não autorizadas (Telnet)…</div>`
       : o.erro ? `<div class="error-box">Erro ao ler a OLT: ${esc(o.erro)}</div>`
+      : o.porMac ? `<form class="reg-mac" data-mac="${esc(id)}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px">
+          <span class="muted">A Cianet não mostra ONUs esperando autorização: digite o MAC da etiqueta da ONU.</span>
+          <input name="mac" required placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" style="width:190px">
+          <button class="btn sm primary">Autorizar</button></form>`
       : !o.onus.length ? `<p class="reg-vazio">Nenhuma ONU esperando autorização.</p>`
       : `<div class="table-wrap"><table><thead><tr><th>Porta PON</th><th>SN / MAC</th><th>Modelo</th><th>Versão</th><th>Encontrada</th><th>Situação</th><th></th></tr></thead><tbody>
         ${o.onus.map((x, j) => `<tr><td><code>${esc(x.fsp)}</code></td><td><code>${esc(x.sn)}</code></td><td>${esc(x.modelo || "—")}</td>
@@ -1873,7 +1869,7 @@ async function pageRegistrar(params) {
       </tbody></table></div>`}
   </div>`;
     }).join("") + `<p class="muted" style="font-size:12px">A ONU nova recebe a mesma configuração das ONUs já registradas (mesmo perfil na Huawei; a forma mais comum na V-SOL e na ZTE; de preferência na mesma PON),
-    trocando o serial, a descrição e a VLAN escolhida. Antes de enviar, o portal mostra os comandos. <b>Mover</b>: o serial/MAC já está registrado em outra OLT/PON;
+    trocando o serial, a descrição e a VLAN escolhida. Na Cianet a autorização é pelo MAC (lista de MACs da OLT, por SNMP). Antes de enviar, o portal mostra os comandos. <b>Mover</b>: o serial/MAC já está registrado em outra OLT/PON;
     o portal apaga a ONU de lá (só se estiver offline) e autoriza aqui. A configuração apagada fica guardada no servidor.</p>`;
   };
   // Cada OLT numa chamada: a tela mostra cada uma assim que chega
@@ -1890,6 +1886,12 @@ async function pageRegistrar(params) {
     }));
   };
   $("#reg-atualizar").addEventListener("click", () => { mudou = false; pick.open = false; ler(sel, true); });
+  $("#reg-lista").addEventListener("submit", (e) => {
+    const f = e.target.closest("[data-mac]");
+    if (!f) return;
+    e.preventDefault();
+    regPlano({ acao: "autorizar_mac", olt: f.dataset.mac, mac: f.mac.value.trim() }, () => ler([f.dataset.mac], true));
+  });
   $("#reg-lista").addEventListener("click", (e) => {
     const l = e.target.closest("[data-ler]");
     if (l) return ler([l.dataset.ler], true);
@@ -1942,22 +1944,6 @@ async function regDialog(acao, o, x, depois) {
 }
 
 // Mostra os comandos que serão enviados (plano) e, com o OK, executa (o servidor refaz o plano com a OLT lida na hora)
-function regMacCianet(cianets) {
-  const dlg = document.createElement("dialog");
-  dlg.className = "fw-dialog";
-  dlg.innerHTML = `<form method="dialog"><h2>Autorizar ONU pelo MAC (Cianet)</h2>
-    <label>OLT<select name="olt">${cianets.map((o) => `<option value="${esc(o.olt)}">${esc(o.oltNome)}</option>`).join("")}</select></label>
-    <label>MAC da ONU<input name="mac" required placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off"></label>
-    <div class="fw-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Continuar</button></div></form>`;
-  document.body.appendChild(dlg);
-  dlg.addEventListener("close", () => {
-    const f = dlg.querySelector("form"), ok = dlg.returnValue === "ok";
-    const body = { acao: "autorizar_mac", olt: f.olt.value, mac: f.mac.value.trim() };
-    dlg.remove();
-    if (ok) regPlano(body, () => route(true));
-  });
-  dlg.showModal();
-}
 async function regPlano(body, depois) {
   let pl;
   try { pl = await api("/registro/plano", { method: "POST", body, loading: "Montando os comandos…" }); }
