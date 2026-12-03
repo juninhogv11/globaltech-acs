@@ -400,8 +400,65 @@ const funcaoPlaca = (nome) => {
   return null;
 };
 
+// ---------- Placas: ZTE C610 e Nokia ISAM (só leitura; conferido na Joao de Barro e na Tumiritinga em 02/12/2026) ----------
+// ZTE "show card": "1     3    GVGH    GVGH         16   V1.0.0  INSERVICE" (shelf, slot, tipo configurado, placa, portas, hw, status);
+//   placa configurada e ausente vem sem CardName ("1  2  CVCT  0  OFFLINE"). A C610 não tem "show version".
+const FUNCAO_ZTE = (p, portas) => /^GM[A-Z]A$/.test(p) ? "Controladora + uplink" : /^(CVC|SCX|SMX)/.test(p) ? "Controladora" : /^PUM/.test(p) ? "Fonte"
+  : /^FUM/.test(p) ? "Ventilação" : /^G[A-Z]{2}[HO]$/.test(p) || portas >= 8 ? "PON (GPON)" : /^(HU|GU|XU)/.test(p) ? "Uplink" : "";
+function lerZteCard(txt) {
+  const out = [];
+  for (const l of String(txt || "").replace(/\r/g, "").split("\n")) {
+    let m = l.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+)\s+([A-Z][A-Z_-]*)\s*$/);
+    if (m) { out.push({ slot: Number(m[2]), cfg: m[3], placa: m[4], portas: Number(m[5]), hw: m[6], status: m[7] }); continue; }
+    if ((m = l.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+([A-Z][A-Z_-]*)\s*$/))) out.push({ slot: Number(m[2]), cfg: m[3], placa: "", portas: Number(m[4]), hw: "", status: m[5] });
+  }
+  return out;
+}
+// Nokia "show equipment slot": "lt:1/1/1  fglt-d  yes  no-error  available  0" (slot, tipo, ligada, erro, disponibilidade, reinícios);
+//   "show equipment protection-element": "nt-a  providing-service ..." (ativa) / "nt-b  idle ..." (reserva);
+//   "show software-mngt oswp": "1  L6GPAA62.656  enabled  active  committed" (versão ativa). vlt: (placa virtual) fica fora.
+const PORTAS_NOKIA = { "fglt-d": 16, "fglt-b": 8, "fwlt-b": 16, "fwlt-c": 16, "fglt-a": 4 };
+function lerNokiaSlot(slot, prot, oswp) {
+  const papel = {};
+  for (const m of String(prot || "").matchAll(/^\s*(nt-[ab])\s+(\S+)/gm)) papel[m[1]] = m[2] === "providing-service" ? "Principal" : "Reserva";
+  const sw = ((String(oswp || "").match(/^\s*\d+\s+(\S+)\s+\S+\s+active\b/m)) || [])[1] || null;
+  const out = [];
+  for (const m of String(slot || "").matchAll(/^\s*((?:acu|nt|lt|ntio)[:\-]\S*|nt-[ab])\s+(\S+)\s+(yes|no)\s+(\S+)\s+(\S+)\s+(\d+)/gm)) {
+    const vazio = m[2] === "empty" || m[5] === "not-installed";
+    const tipo = m[1].replace(/:.*$/, "").replace(/-[ab]$/, "");
+    out.push({
+      slot: m[1], placa: vazio ? "" : m[2], status: vazio ? "vazio" : m[4] === "no-error" && m[5] === "available" ? "Normal" : `${m[4]} / ${m[5]}`,
+      funcao: tipo === "nt" ? "Controladora + uplink" : tipo === "lt" ? "PON (GPON)" : tipo === "acu" ? "Alarmes" : "",
+      papel: papel[m[1]] || "", portas: vazio ? null : PORTAS_NOKIA[m[2]] ?? null, reinicios: Number(m[6]),
+      sw: /^nt-/.test(m[1]) && !vazio ? sw : null,
+    });
+  }
+  return { slots: out, sw };
+}
+async function slotsZteNokia(o, forcar) {
+  const r = await guardado(`${o.id}:placas-${o.tipo}`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
+    if (o.tipo === "zte") return { zte: lerZteCard(await rodar(s, "show card", { ms: 60000 })) };
+    s.promptRe = new RegExp(s.promptRe.source.replace("{0,40}", "{0,160}"));
+    await rodar(s, "environment inhibit-alarms mode batch", { ms: 30000 });
+    return { nokia: lerNokiaSlot(await rodar(s, "show equipment slot", { ms: 60000 }), await rodar(s, "show equipment protection-element", { ms: 60000 }),
+      await rodar(s, "show software-mngt oswp", { ms: 60000 })) };
+  }));
+  const base = { suportado: true, em: new Date().toISOString(), avisos: [] };
+  if (r.zte) {
+    if (!r.zte.length) base.avisos.push("\"show card\" sem placas reconhecidas.");
+    return { ...base, versao: null, slots: r.zte.map((p) => ({ slot: p.slot, placa: p.placa || (p.cfg ? `${p.cfg} (configurada, ausente)` : ""),
+      status: p.status === "INSERVICE" ? "Normal" : p.status.charAt(0) + p.status.slice(1).toLowerCase(), funcao: FUNCAO_ZTE(p.placa || p.cfg, p.portas),
+      portas: p.portas || null, sw: null, papel: "", pon: FUNCAO_ZTE(p.placa || p.cfg, p.portas).startsWith("PON"), podeReiniciar: false })) };
+  }
+  const n = r.nokia;
+  if (!n.slots.length) base.avisos.push("\"show equipment slot\" sem placas reconhecidas.");
+  return { ...base, versao: n.sw ? { produto: "Nokia ISAM", versao: n.sw } : null,
+    slots: n.slots.map((p) => ({ ...p, status: p.status === "vazio" ? "" : p.status, pon: p.funcao.startsWith("PON"), podeReiniciar: false })) };
+}
+
 async function slots(id, forcar) {
   const o = oltPublica(id);
+  if ((o.tipo === "zte" || o.tipo === "nokia") && o.temSenha) return slotsZteNokia(o, forcar);
   if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `A leitura das placas ainda não foi feita para ${o.tipoNome}.` };
   if (!o.temSenha) return { suportado: false, motivo: "Cadastre usuário e senha Telnet da OLT para ler as placas." };
   const hw = (await huaweiLer(o, ["placas"], forcar)).placas;
@@ -818,4 +875,4 @@ async function reiniciarPlaca(id, slot, usuario) {
 }
 
 module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca, rodar, erroDe, lerVlanAll, lerVsolConfig, vlansDeTexto,
-  _teste: { rodar, huaweiLer, lerVsolConfig, lerVsolInterface, lerZteVlans, lerZteBrief, lerNokiaVlans, lerCianetVlan, vlansDeTexto, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };
+  _teste: { rodar, huaweiLer, lerVsolConfig, lerVsolInterface, lerZteVlans, lerZteBrief, lerNokiaVlans, lerCianetVlan, lerZteCard, lerNokiaSlot, vlansDeTexto, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };

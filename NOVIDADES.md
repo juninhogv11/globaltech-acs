@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-11 — Aba Placas na ZTE e na Nokia
+
+- Na página da OLT, a aba **Placas** agora também lê as **ZTE C610** e a **Nokia ISAM**: cada slot com a placa, a função
+  (controladora, PON, fonte, ventilação, alarmes), o número de portas e o estado. Na Nokia mostra também qual
+  controladora é a principal e qual é a reserva, e a versão de software ativa.
+  Só leitura: reiniciar placa pelo portal continua só na Huawei.
+- Nas ZTE C610 o slot 2 costuma aparecer como **Offline**: a OLT tem uma controladora configurada ali, mas sem a placa
+  instalada (é o que a própria OLT informa).
+
 ## v2026.12.02-10 — Abas VLANs e Uplinks na ZTE, Nokia e Cianet
 
 - Na página da OLT, a aba **VLANs** agora também lê as **ZTE C610**, a **Nokia ISAM** e a **Cianet EPON**: cada VLAN
