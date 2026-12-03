@@ -477,6 +477,7 @@ async function uplinks(id, forcar) {
   const o = oltPublica(id);
   const r = { em: new Date().toISOString(), avisos: [], uplinks: [] };
   if (o.tipo === "vsol") return uplinksVsol(o, r, forcar);
+  if (o.tipo === "zte" || o.tipo === "nokia") return uplinksZteNokia(o, r, forcar);
   let ifs = [];
   if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
   else r.avisos.push("Sem community SNMP: estado, MTU e velocidade das portas não são lidos.");
@@ -543,9 +544,147 @@ async function vlansVsol(o, forcar) {
   };
 }
 
+// ---------- ZTE C610 e Nokia ISAM: VLANs e uplinks (só leitura) ----------
+// ZTE (conferido na Joao de Barro, 02/12/2026): blocos do "show running-config" terminam em "$" e o paginador às vezes
+// recua o cabeçalho ("          vlan 1636"): o cabeçalho é a 1ª linha depois de "$", com ou sem recuo.
+//   "vlan list 1,400-416,1612" / "vlan 401" (com "name"/"description" se houver)
+//   "interface xgei-1/1/1" + "description ..." / "shutdown" e, noutro bloco, "switchport mode trunk" e
+//   "switchport vlan 400-416,1612,1636 tag" (ou "untag"); ONUs: "service-port N ... vlan V" nos blocos "interface vport-...".
+//   "show interface brief": "xgei-1/1/1  optical  Duplex/full  10000  up  up  up  DESCRIÇÃO" (admin, phy, prot).
+const UPLINK_ZTE = /^(?:xgei|gei|xgei_|gei_|smartgroup)[-_]?\S*$/i;
+function lerZteVlans(cfg) {
+  const vlans = new Map(), portas = new Map(), onus = {};
+  const vl = (v) => { if (!vlans.has(v)) vlans.set(v, { vlan: v, descricao: "" }); return vlans.get(v); };
+  const pt = (n) => { if (!portas.has(n)) portas.set(n, { nome: n, descricao: "", desligada: false, modo: null, tag: new Set(), untag: new Set() }); return portas.get(n); };
+  let cab = null;
+  for (const bruta of String(cfg || "").replace(/\r/g, "").split("\n")) {
+    const l = bruta.trim();
+    if (!l) continue;
+    if (l === "$" || l === "!") { cab = null; continue; }
+    let m;
+    if ((m = l.match(/^vlan list (.+)$/))) { for (const v of vlansDeTexto(m[1])) vl(Number(v)); if (!cab) cab = l; continue; }
+    // "interface X" sempre abre bloco (às vezes vem colado no bloco anterior, sem "$")
+    if (!cab || /^interface \S+$/.test(l)) { cab = l; if ((m = l.match(/^vlan (\d+)$/))) vl(Number(m[1])); continue; }
+    if ((m = cab.match(/^vlan (\d+)$/)) && (m = [m[1], l.match(/^(name|description) (.+)$/)]) && m[1]) { if (m[1][2] !== "********") vl(Number(m[0])).descricao = m[1][2]; continue; }
+    const pi = cab.match(/^interface (\S+)$/);
+    if (pi && UPLINK_ZTE.test(pi[1])) {
+      const p = pt(pi[1]);
+      if ((m = l.match(/^description (.+)$/))) p.descricao = m[1];
+      else if (l === "shutdown") p.desligada = true;
+      else if ((m = l.match(/^switchport mode (\S+)/))) p.modo = m[1];
+      else if ((m = l.match(/^switchport vlan (\S+) (tag|untag)\b/))) for (const v of vlansDeTexto(m[1])) p[m[2]].add(Number(v));
+    } else if (pi && /^vport-/i.test(pi[1]) && (m = l.match(/^service-port \d+ .*\bvlan (\d+)\b/))) onus[m[1]] = (onus[m[1]] || 0) + 1;
+  }
+  return { vlans: [...vlans.values()], portas: [...portas.values()], onus };
+}
+function lerZteBrief(txt) {
+  const e = {};
+  for (const l of String(txt || "").split("\n")) {
+    const m = l.match(/^\s*(\S+)\s+\S+\s+\S+\s+(\d+)\s+(up|down)\s+(up|down)\s+(up|down)\b/i);
+    if (m && UPLINK_ZTE.test(m[1])) e[m[1]] = { mbps: Number(m[2]), admin: m[3].toLowerCase(), status: m[4].toLowerCase() };
+  }
+  return e;
+}
+// Nokia ISAM (Tumiritinga, 02/12/2026): "info configure vlan flat" -> "configure vlan id 401 mode residential-bridge name "Dados PON 1" ...";
+//   "info configure service flat" (vem em árvore): "vpls 401 customer 1 v-vpls vlan 401 create" / "description ..." /
+//   "sap nt-a:eth:1:401 create" (uplink) e "sap lt:1/1/1:401 create" (placa PON, não é uplink);
+//   "show port": "nt-a:eth:1  Up  Yes  Up  9212 9212  -  accs dotq xcme" (admin, link, estado, MTU);
+//   ONUs: "configure bridge port 1/1/1/1/2/1/1 vlan-id 401" (uma por porta de ONT).
+function lerNokiaVlans(vlanCfg, svc, port, bridge) {
+  const vlans = new Map(), portas = new Map(), onus = {};
+  for (const m of String(vlanCfg || "").matchAll(/^\s*configure vlan id (\d+)\b(?:.*?\bname "([^"]*)")?/gm)) vlans.set(Number(m[1]), { vlan: Number(m[1]), descricao: m[2] || "" });
+  let cur = null;
+  for (const bruta of String(svc || "").replace(/\r/g, "").split("\n")) {
+    const l = bruta.trim();
+    let m;
+    if ((m = l.match(/^vpls \d+ .*?\bvlan (\d+)\b/))) { cur = Number(m[1]); if (!vlans.has(cur)) vlans.set(cur, { vlan: cur, descricao: "" }); continue; }
+    if (/^(ies|vprn|epipe|customer|mirror) /.test(l)) { cur = null; continue; }
+    if (cur == null) continue;
+    if ((m = l.match(/^description "([^"]*)"/)) && !vlans.get(cur).descricao) vlans.get(cur).descricao = m[1];
+    else if ((m = l.match(/^sap (\S+):(\d+|\*) create$/)) && !/^lt:/.test(m[1])) {
+      if (!portas.has(m[1])) portas.set(m[1], { nome: m[1], descricao: "", desligada: false, modo: null, tag: new Set(), untag: new Set() });
+      portas.get(m[1]).tag.add(cur);
+    }
+  }
+  const estado = {};
+  for (const m of String(port || "").matchAll(/^\s*(nt-[ab]:(?:eth|xfp|sfp)\S*|lag-\d+)\s+(Up|Down)\s+(Yes|No)\s+(Up|Down)\s+(\d+)/gim)) {
+    estado[m[1]] = { admin: m[2].toLowerCase(), status: m[4].toLowerCase(), mtu: Number(m[5]) };
+    if (!portas.has(m[1])) portas.set(m[1], { nome: m[1], descricao: "", desligada: false, modo: null, tag: new Set(), untag: new Set() });
+  }
+  for (const m of String(bridge || "").matchAll(/^\s*[\-\\|/ ]*configure bridge port \S+ vlan-id (\d+)\b/gm)) onus[m[1]] = (onus[m[1]] || 0) + 1;
+  return { vlans: [...vlans.values()], portas: [...portas.values()], onus, estado };
+}
+// Uma sessão; cache de 2 min (a aba Uplinks e a aba VLANs usam o mesmo)
+function zteNokiaLer(o, forcar) {
+  return guardado(`${o.id}:vlans-${o.tipo}`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
+    if (o.tipo === "zte") {
+      const r = lerZteVlans(await rodar(s, "show running-config", { ms: 240000 }));
+      r.estado = lerZteBrief(await rodar(s, "show interface brief", { ms: 60000 }));
+      return r;
+    }
+    s.promptRe = new RegExp(s.promptRe.source.replace("{0,40}", "{0,160}"));
+    await rodar(s, "environment inhibit-alarms mode batch", { ms: 30000 });
+    return lerNokiaVlans(await rodar(s, "info configure vlan flat", { ms: 120000 }), await rodar(s, "info configure service flat", { ms: 120000 }),
+      await rodar(s, "show port", { ms: 60000 }), await rodar(s, "info configure bridge flat", { ms: 120000 }));
+  }));
+}
+async function vlansZteNokia(o, forcar) {
+  const r = await zteNokiaLer(o, forcar);
+  const porVlan = {};
+  for (const p of r.portas) for (const v of new Set([...p.tag, ...p.untag])) (porVlan[v] = porVlan[v] || []).push(p.nome);
+  const fonte = o.tipo === "zte" ? "show running-config e show interface brief" : "info configure vlan/service/bridge e show port";
+  return {
+    suportado: true, podeCriar: false, formulario: o.tipo, em: new Date().toISOString(), fonte,
+    avisos: r.vlans.length ? [] : ["Nenhuma VLAN reconhecida na configuração da OLT."],
+    uplinks: r.portas.map((p) => ({ fsp: p.nome, nome: p.nome, status: (r.estado[p.nome] || {}).status || null, descricao: p.descricao, modo: p.modo })),
+    vlans: r.vlans.sort((a, b) => a.vlan - b.vlan).map((x) => ({ vlan: x.vlan, descricao: x.descricao, tipo: "", atributo: "",
+      servicePorts: r.onus[x.vlan] || 0, uplinks: (porVlan[x.vlan] || []).sort() })),
+  };
+}
+async function uplinksZteNokia(o, r, forcar) {
+  if (!o.temSenha) { r.avisos.push("Cadastre usuário e senha Telnet da OLT para ler as portas."); return r; }
+  let v;
+  try { v = await zteNokiaLer(o, forcar); } catch (e) { r.avisos.push("Telnet: " + e.message); return r; }
+  for (const p of v.portas) {
+    const e = v.estado[p.nome] || {};
+    const tag = [...p.tag].sort((a, b) => a - b), untag = [...p.untag].filter((x) => !p.tag.has(x));
+    r.uplinks.push({ fsp: p.nome, nome: p.nome, descricao: p.descricao, admin: e.admin ? (e.admin === "up" ? "ligada" : "desligada") : (p.desligada ? "desligada" : null),
+      status: e.status || null, mtu: e.mtu ?? null, mbps: e.mbps ?? null, modo: p.modo ? MODO_NOME[p.modo] || p.modo : null,
+      vlans: [...tag.map((x) => ({ vlan: x, modo: "tag" })), ...untag.map((x) => ({ vlan: x, modo: "untag" }))].sort((a, b) => a.vlan - b.vlan), vlansTxt: faixas(tag) });
+  }
+  r.uplinks.sort((a, b) => a.nome.localeCompare(b.nome, "pt", { numeric: true }));
+  return r;
+}
+
+// Cianet EPON (OLT SERTAO da Superi, 02/12/2026): a CLI só tem "show vlan"/"show trunk". "show vlan":
+//   "VLAN-1:" e, embaixo, "    GE-1   untagged" (uma linha por porta); "show trunk" veio vazio.
+function lerCianetVlan(txt) {
+  const vlans = [];
+  let cur = null, m;
+  for (const l of String(txt || "").replace(/\r/g, "").split("\n")) {
+    if ((m = l.match(/^\s*VLAN-(\d+)\s*:/i))) { cur = { vlan: Number(m[1]), portas: [] }; vlans.push(cur); }
+    else if (cur && (m = l.match(/^\s*(GE-\d+|PON-?\d+|\S+-\d+)\s+(tagged|untagged)\b/i))) cur.portas.push({ porta: m[1], modo: m[2].toLowerCase() === "tagged" ? "tag" : "untag" });
+  }
+  return vlans;
+}
+async function vlansCianet(o, forcar) {
+  const v = await guardado(`${o.id}:vlans-cianet`, 120000, forcar, () => olts.sessaoCli(o.id, (s) => rodar(s, "show vlan", { ms: 60000 })));
+  const lista = lerCianetVlan(v);
+  const portas = [...new Set(lista.flatMap((x) => x.portas.map((p) => p.porta)))];
+  return {
+    suportado: true, podeCriar: false, formulario: "cianet", em: new Date().toISOString(), fonte: "show vlan",
+    avisos: lista.length ? [] : ["\"show vlan\" sem VLANs reconhecidas."],
+    uplinks: portas.map((p) => ({ fsp: p, nome: p, status: null, descricao: "", modo: null })),
+    vlans: lista.map((x) => ({ vlan: x.vlan, descricao: "", tipo: "", atributo: x.portas.every((p) => p.modo === "untag") ? "sem tag" : "",
+      servicePorts: null, uplinks: x.portas.map((p) => `${p.porta}${p.modo === "tag" ? " (tag)" : ""}`) })),
+  };
+}
+
 async function vlans(id, forcar) {
   const o = oltPublica(id);
+  if (o.tipo === "cianet_epon" && o.temSenha) return vlansCianet(o, forcar);
   if (o.tipo === "vsol" && o.temSenha) return vlansVsol(o, forcar);
+  if ((o.tipo === "zte" || o.tipo === "nokia") && o.temSenha) return vlansZteNokia(o, forcar);
   if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `As VLANs ainda não são lidas para ${o.tipoNome}.` };
   if (!o.temSenha) return { suportado: false, motivo: "Cadastre usuário e senha Telnet da OLT para ler as VLANs." };
   const hv = (await huaweiLer(o, ["vlans"], forcar)).vlans;
@@ -679,4 +818,4 @@ async function reiniciarPlaca(id, slot, usuario) {
 }
 
 module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca, rodar, erroDe, lerVlanAll, lerVsolConfig, vlansDeTexto,
-  _teste: { rodar, huaweiLer, lerVsolConfig, lerVsolInterface, vlansDeTexto, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };
+  _teste: { rodar, huaweiLer, lerVsolConfig, lerVsolInterface, lerZteVlans, lerZteBrief, lerNokiaVlans, lerCianetVlan, vlansDeTexto, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };

@@ -1707,7 +1707,10 @@ const ONU_ICO = {
 const onuBarras = (nivel) => `<span class="onu-barras ${nivel}">${[1, 2, 3, 4].map((i) => `<i style="height:${i * 25}%"></i>`).join("")}</span>`;
 
 // Marcas com Resync pelo portal (lib/oltregistro.js)
-const RESYNC_TIPOS = /^(huawei_|vsol$|zte$)/;
+const RESYNC_TIPOS = /^(huawei_|vsol$|zte$)/; // Nokia: desligado até entender o teste real de 02/12/2026
+// Índice da ONU: "F/S/P:ID" (Huawei/ZTE), "0/1:ID" (V-SOL) ou "1/1/1/2/5" (Nokia: rack/shelf/slot/PON/ONT)
+const RESYNC_INDEX = /^\d+\/\d+(\/\d+)?:\d+$|^\d+\/\d+\/\d+\/\d+\/\d+$/;
+const indexParaFspId = (i) => (i.includes(":") ? i.split(":") : [i.replace(/\/\d+$/, ""), i.split("/").pop()]);
 async function pageOnus() {
   const qs = new URLSearchParams(Object.entries(onuFiltro).filter(([, v]) => v !== "" && v != null));
   const r = await api("/onus?" + qs);
@@ -1759,7 +1762,7 @@ async function pageOnus() {
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
             <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>
-            <td>${RESYNC_TIPOS.test(x.oltTipo) && /^\d+\/\d+(\/\d+)?:\d+$/.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="Apaga e cadastra de novo a ONU na OLT com a mesma configuração">Resync</button>` : ""}</td></tr>`;
+            <td>${RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="Apaga e cadastra de novo a ONU na OLT com a mesma configuração">Resync</button>` : ""}</td></tr>`;
         }).join("")}</tbody></table></div>
         <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
       : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar das OLTs agora\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
@@ -1778,7 +1781,7 @@ async function pageOnus() {
   $("#onu-coletar").addEventListener("click", () => oltAcao("coletar"));
   view.querySelectorAll("[data-chip]").forEach((b) => b.addEventListener("click", () => aplicar({ [b.dataset.chip]: onuFiltro[b.dataset.chip] === b.dataset.v ? "" : b.dataset.v })));
   view.querySelectorAll("[data-resync]").forEach((b) => b.addEventListener("click", () => {
-    const [olt, index] = b.dataset.resync.split("|"), [fsp, id] = index.split(":");
+    const [olt, index] = b.dataset.resync.split("|"), [fsp, id] = indexParaFspId(index);
     regPlano({ acao: "resync", olt, fsp, id: Number(id) }, () => route(true));
   }));
   view.querySelectorAll("[data-pg]").forEach((b) => b.addEventListener("click", () => { aplicar({ pagina: Number(b.dataset.pg) }); view.scrollIntoView(); }));
@@ -2171,7 +2174,7 @@ function oltAbaVlans(o, r, box) {
         <input type="search" id="vlan-q" placeholder="Filtrar por número ou descrição"></div>
       <div class="table-wrap"><table><thead><tr><th>VLAN</th><th>Descrição</th><th>Tipo</th><th>Atributo</th><th>Uplinks com a VLAN</th><th>ONUs (service-ports)</th></tr></thead>
       <tbody id="vlan-corpo"></tbody></table></div>
-      <p class="muted" style="font-size:12px;margin:10px 0 0">${d.podeCriar ? 'VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.' : "VLANs e portas lidas da configuração da OLT (show running-config)."}</p>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">${d.podeCriar ? 'VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.' : `VLANs e portas lidas da configuração da OLT (${esc(d.fonte || "show running-config")}).${d.formulario === "nokia" ? " ONUs = portas de ONT na VLAN." : ""}`}</p>
       ${oltAvisos(d.avisos)}</div>`;
     const corpo = $("#vlan-corpo");
     const filtrar = (q) => {

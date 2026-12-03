@@ -31,8 +31,9 @@ function oltDe(id) {
   if (!o) throw bad("OLT não encontrada.", 404);
   return o;
 }
-// Autorizar e Mover: Huawei, V-SOL (EPON), ZTE C610 e Nokia ISAM. Resync: Huawei, V-SOL e ZTE.
-const RESYNC_TIPOS = new Set(["vsol", "zte"]);
+// Autorizar e Mover: Huawei, V-SOL (EPON), ZTE C610 e Nokia ISAM. Resync: Huawei, V-SOL, ZTE C610 e Nokia.
+const RESYNC_TIPOS = new Set(["vsol", "zte", "nokia"]);
+const RESYNC_NOKIA_LIGADO = false; // teste real 02/12/2026: a ONT não voltou depois do Resync (ver HISTORICO)
 const OUTRAS = new Set(["vsol", "zte", "nokia"]);
 const ehOutra = (o) => OUTRAS.has(o.tipo); // V-SOL / ZTE / Nokia (comandos próprios, sem perfis de linha/serviço)
 const suportada = (o) => olts.ehHuawei(o.tipo) || ehOutra(o);
@@ -346,6 +347,10 @@ function cmdsAutorizarNokia(p, t, id) {
   return [iface, ...t.ifaceExtra.map(troca), ...t.slots.map(troca), ...portas, ...t.tr069.map(troca), "exit all", "admin save"];
 }
 const cmdsRemoverNokia = (t) => [`configure equipment ont interface ${t.idx} admin-state down`, `configure equipment ont no interface ${t.idx}`, "exit all", "admin save"];
+// Resync: apaga e cadastra de novo com a configuração da própria ONT (mesmo ID, serial, descrição, VLAN e QoS; t.qos lido antes).
+// Conferido na Tumiritinga em 02/12/2026 (ONT 1/1/1/2/1): voltou idêntica, reiniciando em ~3 min.
+const cmdsResyncNokia = (t) => [...cmdsRemoverNokia(t).slice(0, 2),
+  ...cmdsAutorizarNokia({ fsp: t.fsp, vlan: null, sernum: t.sernum, descricao: t.desc, perfil: null }, t, t.id)];
 
 // ---------- V-SOL / ZTE / Nokia: não autorizadas, VLANs, modelo e comandos de Autorizar / Remover ----------
 // V-SOL: "show onu auto-find" no modo da PON; vazio = "no unauthorized onu information!" (o formato com ONU ainda não
@@ -696,7 +701,7 @@ function validarPedido(d) {
 async function plano(d, forcar = false) {
   const p = validarPedido(d);
   const o = oltDe(p.olt);
-  if (p.acao === "resync" && o.tipo === "nokia") throw bad("O Resync ainda não é feito pelo portal na Nokia (só Autorizar e Mover).");
+  if (p.acao === "resync" && o.tipo === "nokia" && !RESYNC_NOKIA_LIGADO) throw bad("O Resync ainda não é feito pelo portal na Nokia (só Autorizar e Mover).");
   const est = await lerEstado(o, forcar);
   const etapas = [], avisos = [];
   if (p.acao === "resync") {
@@ -708,6 +713,16 @@ async function plano(d, forcar = false) {
       if (o.tipo === "zte" && !t.servicePorts.length) avisos.push("Esta ONU não tem service-port: só o cadastro dela será refeito.");
       if (o.tipo === "zte" && t.nomeMascarado) avisos.push("A OLT mostra o nome/descrição desta ONU como \"********\" (oculto): o Resync não consegue mantê-los e a ONU volta sem nome.");
       if (o.tipo === "vsol") avisos.push("V-SOL: depois do \"confirm onu\" o portal espera a ONU registrar de novo (até 2 min) para reenviar a configuração dela.");
+      if (o.tipo === "nokia") {
+        // Sem o bandwidth-profile a OLT recusaria a VLAN DEPOIS de apagar a ONT: não começa
+        await qosNokia(o, t);
+        if (!t.qos.length && t.portas.some((x) => x.linhas.some((l) => /\bvlan-id \d+/.test(l))))
+          throw bad("Não foi possível ler a QoS (bandwidth-profile) desta ONT: o Resync não é feito (a OLT recusaria a VLAN depois de apagar a ONT).");
+        avisos.push("Nokia: depois do Resync a ONT reinicia e volta em 2 a 3 minutos. A senha lógica (log-auth-pwd) aparece oculta na OLT e não é regravada: a ONT continua autenticando pelo serial.");
+        etapas.push({ olt: o.id, oltNome: o.descricao, marca: o.tipo, titulo: `Resync da ONT ${t.idx} (${t.sernum || "sem serial"})`,
+          comandos: cmdsResyncNokia(t), backup: { ...t, config: [...t.config, ...t.qos] } });
+        return { acao: p.acao, etapas, avisos, onu: { fsp: t.fsp, id: t.id, sn: t.sn, desc: t.desc } };
+      }
       etapas.push({ olt: o.id, oltNome: o.descricao, marca: o.tipo, titulo: `Resync da ONU ${p.fsp}:${p.id} (${t.sn || "sem serial"})`,
         comandos: o.tipo === "vsol" ? cmdsResyncVsol(t) : cmdsResyncZte(t), backup: t, esperar: o.tipo === "vsol" ? { fsp: t.fsp, id: t.id, linhas: t.linhas } : null });
       return { acao: p.acao, etapas, avisos, onu: { fsp: t.fsp, id: t.id, sn: t.sn, desc: t.desc } };
@@ -769,8 +784,10 @@ async function plano(d, forcar = false) {
     if (reg.online) avisos.push(`Na última leitura a ONU estava ONLINE na OLT ${oa.descricao}: a remoção só acontece se ela estiver offline na hora.`);
     origem = { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: t.desc };
     if (!p.descricao) p.descricao = t.desc;
+    // Nokia: o "no interface" apaga também a QoS da ONT — entra na cópia guardada (onu-backups.json)
+    const bk = oa.tipo === "nokia" ? { ...t, config: [...t.config, ...(await qosNokia(oa, t))] } : t;
     etapas.push({ olt: oa.id, oltNome: oa.descricao, marca: ehOutra(oa) ? oa.tipo : undefined, titulo: `Remover da OLT ${oa.descricao} (${t.fsp}${oa.tipo === "nokia" ? "/" : ":"}${t.id})`,
-      comandos: ehOutra(oa) ? cmdsRemoverOutra(oa, t) : cmdsRemover(t), backup: t, conferirOffline: { fsp: t.fsp, id: t.id } });
+      comandos: ehOutra(oa) ? cmdsRemoverOutra(oa, t) : cmdsRemover(t), backup: bk, conferirOffline: { fsp: t.fsp, id: t.id } });
   }
   const descricao = limparDesc(p.descricao || (o.tipo === "vsol" ? "" : onu.sn), o);
   const titulo = `Autorizar ${onu.sernum || onu.sn} na OLT ${o.descricao} (${p.fsp}), VLAN ${p.vlan}`;
@@ -942,4 +959,4 @@ async function executar(d, usuario) {
 }
 
 module.exports = { naoAutorizadas, opcoes, plano: async (d) => planoPublico(await plano(d)), executar,
-  _teste: { lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };
+  _teste: { lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsResyncNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

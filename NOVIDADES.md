@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-10 — Abas VLANs e Uplinks na ZTE, Nokia e Cianet
+
+- Na página da OLT, a aba **VLANs** agora também lê as **ZTE C610**, a **Nokia ISAM** e a **Cianet EPON**: cada VLAN
+  com o nome, as uplinks por onde ela passa e quantas ONUs a usam (na Cianet só as portas, ela não informa ONUs).
+  Só leitura: criar VLAN pelo portal continua só na Huawei e na V-SOL.
+- A aba **Uplinks** da ZTE e da Nokia mostra cada porta com descrição, se está ligada, se tem link, velocidade, modo
+  (Trunk/Hybrid) e as VLANs dela.
+- **Mover** na Nokia: a cópia guardada da ONT removida agora inclui também a QoS dela.
+
 ## v2026.12.02-9 — Registrar ONU na Nokia ISAM
 
 - **Registrar ONU** agora funciona também na **Nokia ISAM** (7360/7362): a OLT Nokia pode ser marcada na escolha de
