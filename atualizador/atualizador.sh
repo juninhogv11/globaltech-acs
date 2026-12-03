@@ -57,7 +57,8 @@ aplicar() {
   EST passo "Versão $v (commit $commit) pronta para instalar"
   # O processo de instalação é o da versão nova
   if bash "$rel/atualizador/aplicar.sh" "$rel" "$v" "$de" >>"$VAR/execucao.log" 2>&1; then
-    EST set anterior "\"$de\""
+    # Reinstalar a mesma versão não muda para onde o "voltar" aponta
+    [ "$de" = "$v" ] || EST set anterior "\"$de\""
     EST set instalada "\"$v\""
     EST podar || true
     EST set commit "\"$commit\""
