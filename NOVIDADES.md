@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.03-5 — Nome do cliente na página ONUs
+
+- A página **ONUs** agora mostra o nome do cliente de cada ONU, com o link da ficha dele. O portal procura no SGP ou no Hubsoft, em
+  segundo plano; a primeira busca pode levar cerca de 20 minutos. Nada é gravado nas OLTs.
+- ONU que já tem um nome escrito na OLT continua com ele. Na ZTE C610, na Nokia e na V-SOL EPON, a descrição da OLT também aparece agora.
+- A busca da página encontra a ONU pelo nome, pelo login ou pelo código do cliente.
+- **Importar das OLTs agora** também procura de novo os clientes que não foram achados.
+- **Atualizações:** reinstalar a mesma versão não muda mais a versão para onde o botão de voltar leva.
+- **Atenção (SGP):** precisa de `SGP_APP` e `SGP_TOKEN` no `.env` do portal (os mesmos do Registrar ONU).
+
 ## v2026.12.03-4 — Nome do cliente no Registrar ONU (SGP e Hubsoft)
 
 - Ao abrir **Autorizar** ou **Completar**, o portal procura o cliente da ONU no SGP ou no Hubsoft (pelo login PPPoE, pelo MAC ou

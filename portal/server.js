@@ -18,7 +18,8 @@ const oltcoleta = require("./lib/oltcoleta");
 const oltdetalhe = require("./lib/oltdetalhe");
 const oltperfis = require("./lib/oltperfis");
 const oltregistro = require("./lib/oltregistro");
-if (!env.VERIFICAR) oltcoleta.iniciar(() => devices.all());
+const onunomes = require("./lib/onunomes");
+if (!env.VERIFICAR) { oltcoleta.iniciar(() => devices.all()); onunomes.iniciar(); }
 const assistente = require("./lib/assistente");
 const atualizacao = require("./lib/atualizacao");
 const conferir = require("./lib/conferir");
@@ -130,7 +131,7 @@ api.get("/api/devices/:id/sinal", async (req, res) => {
   res.json(oltcoleta.serieDoAparelho(devices.normalize(doc), new URL(req.url, "http://x").searchParams.get("horas")));
 });
 api.get("/api/devices/:id/eventos", async (req, res) => res.json(await eventosDe(req.params.id, await nbi.device(req.params.id))));
-api.post("/api/olts/coletar", async (req, res) => { await oltcoleta.coletar(true); res.json(oltcoleta.resumo()); });
+api.post("/api/olts/coletar", async (req, res) => { await oltcoleta.coletar(true); onunomes.passar(true); res.json(oltcoleta.resumo()); });
 
 // Quedas das últimas N horas (padrão 24): contagem para o Dashboard e lista sob demanda
 api.get("/api/eventos/recentes", async (req, res) => {
@@ -502,7 +503,7 @@ api.post("/api/registro/executar", async (req, res) => res.json(await oltregistr
 api.get("/api/onus", async (req, res) => {
   const p = new URL(req.url, "http://x").searchParams;
   res.json(oltcoleta.listarOnus({ q: p.get("q"), olt: p.get("olt"), pon: p.get("pon"), estado: p.get("estado"),
-    sinal: p.get("sinal"), ordem: p.get("ordem"), pagina: p.get("pagina") }));
+    sinal: p.get("sinal"), ordem: p.get("ordem"), pagina: p.get("pagina") }, onunomes.clienteDe));
 });
 api.get("/api/olts", async (req, res) =>res.json({ olts: olts.listar(), tipos: olts.TIPOS, coleta: oltcoleta.resumo(),
   intervalos: olts.INTERVALOS, rxTelnetTipos: Object.keys(olts.RX_TELNET) }));

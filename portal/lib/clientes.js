@@ -1,7 +1,7 @@
 "use strict";
 // Procura o cliente de uma ONU no sistema de gestão (SGP ou Hubsoft), só leitura, para sugerir o nome na OLT.
 // SGP: SGP_URL + SGP_APP + SGP_TOKEN no .env (os mesmos do ACS); Hubsoft: HUBSOFT_*.
-// Busca pelo login PPPoE, pelo MAC e pelo serial. A resposta do SGP traz senhas: só saem daqui código, nome e login.
+// Busca pelo contrato, pelo login, pelo MAC e pelo serial. A resposta do SGP traz senhas: só saem daqui código, nome e login.
 const env = require("./env");
 const hubsoft = require("./hubsoft");
 
@@ -24,17 +24,24 @@ async function sgp(filtro) {
   const j = await r.json().catch(() => { throw new Error("SGP devolveu resposta que não é JSON"); });
   return (Array.isArray(j.contratos) ? j.contratos : [])
     .filter((c) => Number(c.contratoStatus) !== 3 && !/cancelad/i.test(String(c.contratoStatusDisplay || "")))
-    .map((c) => ({ id: c.clienteId, nome: String(c.razaoSocial || "").trim(), login: String(c.servico_login || "") }));
+    .map((c) => ({ id: c.clienteId, contrato: String(c.contratoId || ""), nome: String(c.razaoSocial || "").trim(), login: String(c.servico_login || "") }));
 }
-const FILTRO_SGP = { login: (v) => ({ login: v }), MAC: (v) => ({ mac_dhcp: v }), serial: (v) => ({ servico_serial: v }) };
+const BUSCA_SGP = {
+  contrato: async (v) => (await sgp({ contrato: v })).filter((c) => c.contrato === v),
+  login: (v) => sgp({ login: v }),
+  // Serviço IPoE: o login é o MAC do roteador ("0000-0000-0000")
+  MAC: async (v) => { const r = await sgp({ login: v.replace(/:/g, "").toLowerCase().match(/.{4}/g).join("-") }); return r.length ? r : sgp({ mac_dhcp: v }); },
+  serial: (v) => sgp({ servico_serial: v }),
+};
+const procurar = async (por, v) => (!hubsoft.ativo() ? BUSCA_SGP[por](v) : por === "contrato" ? [] : hubsoft.buscarCliente(por, v));
 const macPontos = (m) => String(m).replace(/[^0-9a-f]/gi, "").toUpperCase().match(/../g).join(":");
 
-// { logins, macs, seriais } -> { id, nome, login, por } | null. Clientes diferentes na mesma busca = não dá para saber qual é.
-async function buscar({ logins = [], macs = [], seriais = [] }) {
-  for (const [por, valores] of [["login", logins], ["MAC", macs.map(macPontos)], ["serial", seriais]]) {
+// { contratos, logins, macs, seriais } -> { id, nome, login, por } | null. Clientes diferentes na mesma busca = não dá para saber qual é.
+async function buscar({ contratos = [], logins = [], macs = [], seriais = [] }) {
+  for (const [por, valores] of [["contrato", contratos], ["login", logins], ["MAC", macs.map(macPontos)], ["serial", seriais]]) {
     const achados = new Map();
     for (const v of [...new Set(valores)].slice(0, 4)) {
-      for (const c of hubsoft.ativo() ? await hubsoft.buscarCliente(por, v) : await sgp(FILTRO_SGP[por](v))) if (c.nome) achados.set(String(c.id), c);
+      for (const c of await procurar(por, v)) if (c.nome) achados.set(String(c.id), c);
     }
     if (achados.size > 1) return null;
     if (achados.size) return { ...[...achados.values()][0], por };

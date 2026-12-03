@@ -1752,11 +1752,11 @@ async function pageOnus() {
         <tbody>${r.onus.map((x) => {
           const [cls, nome] = ONU_ESTADO[x.estado];
           const dica = nome + (x.estado !== "online" && (x.motivo || x.estadoOlt) ? ` — OLT: ${x.motivo || x.estadoOlt}` : "");
-          const ap = x.aparelho;
+          const ap = x.aparelho, codCliente = x.cliente ? x.cliente.id : ap && ap.cliente;
           return `<tr ${ap ? `class="click" data-dev="${esc(ap.id)}"` : ""}>
             <td><span class="onu-st ${cls}" title="${esc(dica)}">${ONU_ICO[x.estado]}</span></td>
             <td>${ap ? `<a class="btn sm primary" href="#/device/${enc(ap.id)}" title="Abrir o aparelho no ACS">Ver</a>` : `<span class="muted" title="Nenhum aparelho do ACS ligado a esta ONU">—</span>`}</td>
-            <td>${x.descricao ? `<b>${esc(x.descricao)}</b>` : `<span class="muted">sem descrição</span>`}${x.endereco ? `<div class="onu-end" title="${esc(x.endereco)}">${esc(x.endereco)}</div>` : ""}${ap && ap.cliente ? `<div class="muted" style="font-size:12px">cliente ${sgpClienteLink(ap.cliente)}</div>` : ""}</td>
+            <td>${x.cliente ? `<b>${esc(x.cliente.nome)}</b>${x.descricao ? `<div class="onu-end" title="Descrição na OLT">${esc(x.descricao)}</div>` : ""}` : x.descricao ? `<b>${esc(x.descricao)}</b>` : `<span class="muted">sem descrição</span>`}${x.endereco ? `<div class="onu-end" title="${esc(x.endereco)}">${esc(x.endereco)}</div>` : ""}${codCliente ? `<div class="muted" style="font-size:12px">cliente ${sgpClienteLink(codCliente)}</div>` : ""}</td>
             <td><code>${esc(x.sn || x.mac.replace(/(..)(?!$)/g, "$1:").toUpperCase() || "—")}</code></td>
             <td><div>${esc(x.oltNome)}</div><code class="muted" title="slot/porta:ONU na OLT">${esc(x.index)}</code></td>
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
@@ -1769,7 +1769,7 @@ async function pageOnus() {
       <p class="muted" style="font-size:12px;margin:12px 0 0">As ONUs vêm da leitura automática das OLTs cadastradas (SNMP/Telnet). O sinal é o RX da ONU
         (Huawei, FiberHome, ZTE C220, V-SOL) ou o RX da ONU medido na OLT (ZTE C610, Nokia). Na Huawei, ZTE e FiberHome o sinal é lido em rodízio
         (alguns segundos por leitura, para não sobrecarregar a OLT) e pode ter até 1-2 h: passe o mouse no sinal para ver a hora.
-        Descrição e endereço: lidos da OLT Huawei; nas outras marcas aparece o cliente do aparelho do ACS ligado à ONU.</p>
+        O nome do cliente vem do ${esc(SISTEMA)} (procurado aos poucos, em segundo plano) ou, se já estiver escrito na OLT, da descrição da ONU.</p>
     </div>`;
   const aplicar = (mud) => { Object.assign(onuFiltro, mud, mud.pagina ? {} : { pagina: 1 }); route(true); };
   let t;

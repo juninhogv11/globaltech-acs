@@ -79,13 +79,22 @@ async function historicoZte(o, index, tipo = "zte") {
 // ---------- V-SOL EPON ----------
 const portasVsol = {};
 async function coletarVsol(o, vinc = new Set()) {
-  // Portas EPON: lidas da configuração 1x por dia
+  // Portas EPON e descrições das ONUs: lidas da configuração 1x por dia
   let portas = (portasVsol[o.id] && Date.now() - portasVsol[o.id].em < 86400000) ? portasVsol[o.id].portas : null;
   if (!portas) {
     const r0 = await olts.lerComandos(o.id, ["show running-config"]);
-    portas = [...new Set([...r0.saidas[0].saida.matchAll(/^interface epon (\S+)/gm)].map((m) => m[1]))];
-    portasVsol[o.id] = { portas, em: Date.now() };
+    const desc = {};
+    let pon = null;
+    portas = [];
+    for (const l of r0.saidas[0].saida.split("\n").map((x) => x.trim())) {
+      let m;
+      if ((m = l.match(/^interface epon (\S+)/))) { pon = m[1]; if (!portas.includes(pon)) portas.push(pon); }
+      else if (/^interface /.test(l)) pon = null;
+      else if (pon && (m = l.match(/^onu (\d+) description (.+)$/))) desc[`${pon}:${m[1]}`] = m[2].slice(0, 80);
+    }
+    portasVsol[o.id] = { portas, desc, em: Date.now() };
   }
+  const descVsol = portasVsol[o.id].desc;
   const cmds = ["configure terminal"];
   for (const p of portas) {
     // RX das ONUs pelo Telnet: opção da OLT (ligada por padrão na V-SOL, como sempre foi)
@@ -107,7 +116,7 @@ async function coletarVsol(o, vinc = new Set()) {
       const [hh, mm, ss] = m[9].split(":").map(Number);
       if (m[3] === "online" && reg && offset === null) offset = reg + (hh * 3600 + mm * 60 + ss) * 1000 - Date.now();
       const dist = Number(m[5]);
-      onus.push({ index: `${m[1]}:${m[2]}`, mac: normMac(m[4]), online: m[3] === "online", estadoOlt: m[3],
+      onus.push({ index: `${m[1]}:${m[2]}`, descricao: descVsol[`${m[1]}:${m[2]}`] || "", mac: normMac(m[4]), online: m[3] === "online", estadoOlt: m[3],
         distancia: m[3] === "online" && dist > 0 && dist < 100000 ? dist : null,
         causa: m[3] === "online" ? null : causaDe(m[8]) || "outro", ultimaQuedaOlt: dataOlt(m[7]), motivo: m[8] === "N/A" ? null : m[8] });
     }
@@ -628,16 +637,22 @@ async function sinaisRodizio(o, onus) {
 // Quem cadastrou pelo SmartOLT grava "NOME_zone_Zone_1_descr_ENDEREÇO_authd_20241010" (cortado em ~128 caracteres):
 // separa nome e endereço. Lida no máximo 1x por hora por OLT.
 const HW_DESC = "1.3.6.1.4.1.2011.6.128.1.1.2.43.1.9";
+// ZTE C610 (o Telnet mostra "********") e Nokia (desc2): "contrato - login" quando o cadastro veio do SGP. Conferidas na Globaltech em 03/12/2026
+const DESC_OID = { zte: "1.3.6.1.4.1.3902.1082.500.10.2.3.3.1.3", nokia: "1.3.6.1.4.1.637.61.1.35.10.1.1.25" };
+const descOid = (tipo) => (olts.ehHuawei(tipo) ? HW_DESC : DESC_OID[tipo]);
 const descLida = {};
 function lerDescricao(bruta) {
   const d = String(bruta ?? "").replace(/[\x00-\x1f]/g, "").trim();
   if (!d || /^(ONT_NO_DESCRIPTION|none)$/i.test(d)) return null;
+  const c = d.match(/^(\d+)[_ ]-[_ ](\S+)$/); // o login pode ter "_"
+  if (c) return { descricao: `${c[1]} - ${c[2]}`.slice(0, 80), endereco: "" };
   const m = d.match(/^(.*?)_zone_.*?(?:_descr_(.*?))?(?:_authd_\d*)?$/);
   const limpa = (t) => String(t || "").replace(/_/g, " ").replace(/\s+/g, " ").trim();
   return m ? { descricao: limpa(m[1]).slice(0, 80), endereco: limpa(m[2]).slice(0, 160) } : { descricao: limpa(d).slice(0, 80), endereco: "" };
 }
-async function descricoesHw(o, onus) {
-  if (!olts.ehHuawei(o.tipo)) return 0;
+async function descricoesSnmp(o, onus) {
+  const oid = descOid(o.tipo);
+  if (!oid) return 0;
   const ant = load().onus;
   if (descLida[o.id] && Date.now() - descLida[o.id] < 3600000) {
     for (const x of onus) { const a = ant[`${o.id}|${x.index}`]; if (a) Object.assign(x, { descricao: a.descricao || "", endereco: a.endereco || "" }); }
@@ -645,8 +660,8 @@ async function descricoesHw(o, onus) {
   }
   const porRef = new Map(onus.filter((x) => x.ref != null).map((x) => [String(x.ref), x]));
   let n = 0;
-  for (const vb of (await olts.snmpColunas(o.id, [HW_DESC]))[HW_DESC]) {
-    const x = porRef.get(vb.oid.slice(HW_DESC.length + 1));
+  for (const vb of (await olts.snmpColunas(o.id, [oid]))[oid]) {
+    const x = porRef.get(vb.oid.slice(oid.length + 1));
     if (!x) continue;
     Object.assign(x, lerDescricao(vb.value) || { descricao: "", endereco: "" });
     n++;
@@ -963,7 +978,7 @@ async function coletar(forcar = false) {
         }
         if (extra.via === "snmp") { try { await medirSnmp(o, onus, vinc); } catch (e) { extra.medidaErro = e.message; } }
         if (extra.via === "snmp") {
-          try { extra.descricoes = await descricoesHw(o, onus); } catch (e) { extra.descricaoErro = e.message; }
+          try { extra.descricoes = await descricoesSnmp(o, onus); } catch (e) { extra.descricaoErro = e.message; }
           try { extra.sinais = await sinaisRodizio(o, onus); } catch (e) { extra.sinalErro = e.message; }
         }
         // RX pelo Telnet (opção da OLT): FiberHome, só das ONUs ligadas a aparelhos que ficaram sem RX pelo SNMP
@@ -1146,10 +1161,11 @@ function onusPorPon(oltId) {
 function todasOnus() { load(); return Object.entries(db.onus); }
 
 // Lista de ONUs de todas as OLTs (menu "ONUs"), com filtros e páginas de 100.
+// clienteDe(chave, onu): cliente do SGP/Hubsoft (lib/onunomes.js)
 // Sinal: faixas do receptor GPON classe B+ (as mesmas da página do aparelho).
 const nivelSinal = (rx) => rx == null ? "none" : rx > -8 || rx < -27 ? "bad" : rx < -24 ? "warn" : "good";
 const ordemIdx = (s) => String(s).split(/[^0-9]+/).filter(Boolean).map((n) => n.padStart(6, "0")).join(".");
-function listarOnus(f = {}) {
+function listarOnus(f = {}, clienteDe = () => null) {
   load();
   const cad = olts.listar();
   const nomes = Object.fromEntries(cad.map((o) => [o.id, o.descricao]));
@@ -1161,7 +1177,7 @@ function listarOnus(f = {}) {
     return { key, olt: x.olt, oltNome: nomes[x.olt], oltTipo: x.oltTipo, index: x.index, pon: ponDoIndex(x.index, x.oltTipo),
       sn: x.sn || "", mac: x.mac || "", descricao: x.descricao || "", endereco: x.endereco || "", estado, estadoOlt: x.estadoOlt, motivo: x.motivo,
       sinal: x.sinal ?? null, sinalLado: x.sinalLado || null, sinalEm: x.sinalEm || null, nivel: nivelSinal(x.sinal ?? null), distancia: x.distancia ?? null,
-      visto: x.visto, aparelho: x.aparelho || null };
+      visto: x.visto, aparelho: x.aparelho || null, cliente: clienteDe(key, x) };
   });
   const todas = lista.length;
   if (f.olt) lista = lista.filter((x) => x.olt === f.olt);
@@ -1172,7 +1188,7 @@ function listarOnus(f = {}) {
   if (f.estado === "off") lista = lista.filter((x) => x.estado !== "online");
   else if (f.estado) lista = lista.filter((x) => x.estado === f.estado);
   if (f.sinal) lista = lista.filter((x) => x.nivel === f.sinal);
-  if (q) lista = lista.filter((x) => `${x.descricao} ${x.endereco || ""} ${x.sn} ${x.mac} ${x.index} ${x.oltNome} ${(x.aparelho || {}).cliente || ""}`.toLowerCase().includes(q));
+  if (q) lista = lista.filter((x) => `${x.descricao} ${x.endereco || ""} ${x.sn} ${x.mac} ${x.index} ${x.oltNome} ${(x.aparelho || {}).cliente || ""} ${x.cliente ? `${x.cliente.nome} ${x.cliente.login} ${x.cliente.id}` : ""}`.toLowerCase().includes(q));
   const cmp = { sinal: (a, b) => (a.sinal ?? 99) - (b.sinal ?? 99) };
   lista.sort(cmp[f.ordem] || ((a, b) => a.oltNome.localeCompare(b.oltNome) || ordemIdx(a.index).localeCompare(ordemIdx(b.index))));
   const porPagina = 100, paginas = Math.max(1, Math.ceil(lista.length / porPagina));
