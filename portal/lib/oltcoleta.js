@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { USERS_FILE } = require("./env");
 const olts = require("./olts");
+const telnet = require("./telnet");
 
 const FILE = path.join(path.dirname(USERS_FILE), "olt-onus.json");
 const DIAS = 45;
@@ -135,6 +136,96 @@ async function coletarVsol(o, vinc = new Set()) {
   // Corrige as datas da OLT com o relógio real
   for (const x of onus) x.ultimaQueda = x.ultimaQuedaOlt ? new Date(x.ultimaQuedaOlt - (offset || 0)).toISOString() : null;
   return { onus, offsetMin: offset === null ? null : Math.round(offset / 60000) };
+}
+
+// ---------- V-SOL GPON (V1600G1B) ----------
+// Conferido na V1600G1B da Neoconnect em 03/12/2026. No modo "interface gpon 0/P" (colunas alinhadas com ESC[nC):
+//   show onu state       1/1/1:30 enable disable DyingGasp 1(GPON)      (working | DyingGasp | LOS | OffLine)
+//   show onu info        GPON0/1:30 D401 default sn MONU00000000
+//   show onu time-stamp  1/30 2026:09:06 12:34:37 2026:11:13 9:18:21 67 20:43:42   (registrou, caiu, tempo no estado)
+//   show pon onu all rx-power   GPON0/1:30 -20.080(dbm)   (~3,5 s por PON: rodízio de 2 PONs por coleta + as ligadas ao ACS)
+const cfgVsolG = {};
+async function coletarVsolGpon(o, vinc = new Set()) {
+  const onus = new Map();
+  let offset = 0;
+  // Data da OLT "2026:11:13 9:18:21" (sem zeros à esquerda)
+  const data = (d, h) => {
+    const a = String(d).split(":").map(Number), b = String(h).split(":").map(Number);
+    return [...a, ...b].every(Number.isFinite) ? Date.UTC(a[0], a[1] - 1, a[2], b[0] + 3, b[1], b[2]) - offset : null;
+  };
+  await olts.sessaoCli(o.id, async (s) => {
+    const rodar = async (c) => (await telnet.executar(s, [c], 120000))[0].saida.replace(/\x08/g, "").split("\n").map((l) => l.trim());
+    // PONs e descrições das ONUs: da configuração, 1x por hora
+    let c = cfgVsolG[o.id];
+    if (!c || Date.now() - c.em > 3600000) {
+      c = { em: Date.now(), pons: [], desc: {}, giro: c ? c.giro : 0 };
+      let pon = null;
+      for (const l of await rodar("show running-config")) {
+        let m;
+        if ((m = l.match(/^interface gpon (\d+\/\d+)$/))) { pon = m[1]; if (!c.pons.includes(pon)) c.pons.push(pon); }
+        else if (/^interface /.test(l)) pon = null;
+        else if (pon && (m = l.match(/^onu (\d+) desc (.+)$/))) c.desc[pon + ":" + m[1]] = m[2].replace(/_/g, " ").trim().slice(0, 80);
+      }
+      if (!c.pons.length) throw new Error("nenhuma PON GPON na configuração (show running-config)");
+      cfgVsolG[o.id] = c;
+    }
+    await rodar("configure terminal");
+    const hora = (await rodar("show time")).join(" ").match(/is\s*:\s*\w+ (\w+ +\d+ [\d:]+ \d{4})/);
+    if (hora) offset = Date.parse(hora[1] + " GMT-0300") - Date.now();
+    const doGiro = new Set(c.pons.map((_, i) => i).filter((i) => Math.floor(i / 2) === c.giro % Math.ceil(c.pons.length / 2)));
+    c.giro++;
+    for (const [i, pon] of c.pons.entries()) {
+      await rodar("interface gpon " + pon);
+      // Alarmes da OLT podem cair no meio da tabela: se faltar ONU em relação ao total ("ONU Number: 62/63"), lê de novo
+      for (let t = 0; t < 2; t++) {
+        const L = await rodar("show onu state");
+        let n = 0;
+        for (const l of L) {
+          const m = l.match(/^\d+\/\d+\/\d+:(\d+)\s+(\S+)\s+(\S+)\s+([A-Za-z]\w*)/);
+          if (!m) continue;
+          n++;
+          const online = /^working$/i.test(m[4]);
+          const index = pon + ":" + m[1];
+          onus.set(index, { index, sn: "", online, estadoOlt: online ? "online" : m[4], causa: online ? null : causaDe(m[4].replace(/^dyinggasp$/i, "dying gasp")) || "outro",
+            motivo: online ? null : m[4], ...(c.desc[index] ? { descricao: c.desc[index] } : {}) });
+        }
+        if (n >= Number((L.join(" ").match(/ONU Number:\s*\d+\/(\d+)/) || [])[1] || 0)) break;
+      }
+      for (const l of await rodar("show onu info")) {
+        const m = l.match(/^GPON\d+\/\d+:(\d+)\s.*\bsn\s+([A-Za-z0-9]{12,16})$/);
+        const x = m && onus.get(pon + ":" + m[1]);
+        if (x) x.sn = normSn(m[2]);
+      }
+      for (const l of await rodar("show onu time-stamp")) {
+        const m = l.match(/^\d+\/(\d+)\s+(?:N\/A|\S+ \S+)\s+(\d{4}:\d+:\d+) (\d+:\d+:\d+)\s/);
+        const x = m && onus.get(pon + ":" + m[1]), q = x && data(m[2], m[3]);
+        // ONU online: só a queda recente (entre uma coleta e outra); as antigas já voltaram há muito tempo
+        if (q && (!x.online || Date.now() - q < 1800000)) x.ultimaQueda = new Date(q).toISOString();
+      }
+      const ids = [...onus.values()].filter((x) => x.index.startsWith(pon + ":") && x.online && vinc.has(o.id + "|" + x.index)).map((x) => x.index.split(":")[1]);
+      const lerRx = async (qual) => {
+        for (const l of await rodar("show pon onu " + qual + " rx-power")) {
+          const m = l.match(/^GPON\d+\/\d+:(\d+)\s+(-?[\d.]+)\s*\(dbm\)/i);
+          const x = m && onus.get(pon + ":" + m[1]);
+          if (x) x.medida = { ...(x.medida || {}), rx: Number(m[2]), lado: "onu" };
+        }
+      };
+      if (o.rxTelnet !== false) { if (doGiro.has(i)) await lerRx("all"); else for (const id of ids) await lerRx(id); }
+      // Tráfego das ONUs ligadas ao ACS: entrada na OLT = upload, saída = download
+      for (const id of ids) {
+        const t = (await rodar("show onu " + id + " statistics")).join("\n");
+        const up = t.match(/^Input bytes:\s*(\d+)/m), down = t.match(/^Output bytes:\s*(\d+)/m), x = onus.get(pon + ":" + id);
+        if (up && down) x.medida = { ...(x.medida || {}), up: Number(up[1]), down: Number(down[1]) };
+      }
+      await rodar("exit");
+    }
+  });
+  // Sem serial: linha cortada por um alarme (vale o da leitura anterior) ou resto de ONU já apagada da configuração (sai)
+  for (const [k, x] of onus) {
+    if (!x.sn) x.sn = (db.onus[o.id + "|" + k] || {}).sn || "";
+    if (!x.sn && !x.online) onus.delete(k);
+  }
+  return { onus: [...onus.values()], offsetMin: Math.round(offset / 60000) };
 }
 
 // ---------- Nokia ISAM ----------
@@ -758,7 +849,7 @@ async function lerStatus(o, c) {
     let s;
     if (o.tipo === "zte") s = await statusZte(o, c.ligadoSeg == null);
     else if (o.tipo === "nokia" && o.temCommunity) s = await statusNokia(o);
-    else if (o.tipo === "vsol") s = await statusVsol(o);
+    else if (o.tipo === "vsol" || o.tipo === "vsol_gpon") s = await statusVsol(o);
     else if (o.tipo === "zte_c220") s = await statusZteC220(o);
     else if ((o.tipo === "fh_an5516" || o.tipo === "fh_an6000") && o.temCommunity) s = await statusFh(o);
     else if (olts.ehHuawei(o.tipo) && o.temCommunity) s = await statusHuawei(o);
@@ -776,7 +867,7 @@ async function lerStatus(o, c) {
 const COLETA_SNMP = { zte: coletarZteSnmp, nokia: coletarNokiaSnmp, zte_c220: coletarZteC220Snmp, fh_an5516: coletarFhSnmp, fh_an6000: coletarFhSnmp, cianet_epon: coletarCianetSnmp };
 for (const t of Object.keys(olts.TIPOS)) if (olts.ehHuawei(t)) COLETA_SNMP[t] = coletarHuaweiSnmp;
 // Quem informa tráfego por ONU (gráfico da página do dispositivo)
-const COM_TRAFEGO = new Set(["zte", "vsol"]);
+const COM_TRAFEGO = new Set(["zte", "vsol", "vsol_gpon"]);
 
 // Quem fornece a lista de aparelhos do ACS (definido em iniciar); usado para saber quais ONUs medir
 let aparelhosFn = null;
@@ -861,6 +952,7 @@ async function coletar(forcar = false) {
         if (!onus) {
           if (o.tipo === "zte") onus = await coletarZte(o);
           else if (o.tipo === "vsol") ({ onus, ...extra } = await coletarVsol(o, vinc));
+          else if (o.tipo === "vsol_gpon") ({ onus, ...extra } = await coletarVsolGpon(o, vinc));
           else if (o.tipo === "nokia") onus = await coletarNokia(o);
           else if (o.tipo === "zte_c220") onus = await coletarZteC220(o);
           else if (o.tipo === "fh_an5516" || o.tipo === "fh_an6000") throw new Error(o.temCommunity ? `SNMP falhou (${extra.snmpErro}); a FiberHome é lida só por SNMP` : "a FiberHome é lida só por SNMP: cadastre a community");

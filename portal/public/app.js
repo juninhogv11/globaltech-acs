@@ -1015,7 +1015,7 @@ async function loadEventos(id) {
   // Quadro de sinal: RX da ONU medido na OLT e distância (quando a OLT informa)
   const go = $("#gauge-olt");
   if (go) {
-    const semLeitura = !onu ? "sem OLT" : onu.rxOlt == null ? (["vsol", "fh_an5516", "fh_an6000", "zte_c220", "cianet_epon"].includes(onu.oltTipo) ? "a OLT não informa" : "aguardando leitura") : "";
+    const semLeitura = !onu ? "sem OLT" : onu.rxOlt == null ? (["vsol", "vsol_gpon", "fh_an5516", "fh_an6000", "zte_c220", "cianet_epon"].includes(onu.oltTipo) ? "a OLT não informa" : "aguardando leitura") : "";
     go.innerHTML = gauge("OLT Rx 1310nm", onu ? onu.rxOlt : null, OLT_GAUGE, semLeitura);
   }
   const dist = $("#onu-dist");
@@ -2212,6 +2212,7 @@ const PERFIL_CAT = [
   ["servico", "Perfis de serviço", "portas e VLAN da ONU (Huawei: ont-srvprofile; V-SOL: profile srv)"],
   ["dba", "Perfis DBA (banda)", "banda de subida de cada T-CONT"],
   ["tcont", "Perfis T-CONT (banda)", "ZTE: profile tcont"],
+  ["onu", "Perfis de ONU", "V-SOL GPON: capacidade da ONU e configuração privada (WAN, usuários)"],
   ["tipo-onu", "Tipos de ONU", "ZTE: onu-type e portas"],
   ["vlan", "Perfis de VLAN", "ZTE: onu profile vlan"],
   ["banda", "Banda de subida (bandwidth)", "Nokia: qos profiles bandwidth, usado na fila de subida da ONT"],
@@ -2375,6 +2376,7 @@ function oltForm(o, tipos, extra = {}) {
   document.body.appendChild(dlg);
   // "RX pelo Telnet" só aparece nos tipos em que o portal sabe ler o RX pela CLI
   const RX_DICA = { vsol: "(show onu opm-diag em cada PON; é a única fonte de RX da V-SOL)",
+    vsol_gpon: "(show pon onu rx-power; 2 PONs por leitura, em rodízio)",
     fh_an5516: "(show optic_module, só das ONUs ligadas a aparelhos e só quando o SNMP não trouxer o RX)" };
   const selTipo = dlg.querySelector('[name="tipo"]'), boxRx = dlg.querySelector("#olt-rxtelnet");
   const ajustaRx = (mudouTipo) => {
@@ -2382,7 +2384,7 @@ function oltForm(o, tipos, extra = {}) {
     boxRx.hidden = !tem;
     dlg.querySelector("#olt-rxtelnet-dica").textContent = RX_DICA[t] || "";
     // Cadastro novo ou troca de tipo: V-SOL vem com o RX ligado (como sempre foi), FiberHome desligado
-    if (mudouTipo || !o) boxRx.querySelector("input").checked = t === "vsol";
+    if (mudouTipo || !o) boxRx.querySelector("input").checked = t.startsWith("vsol");
   };
   selTipo.addEventListener("change", () => ajustaRx(true));
   ajustaRx(false);

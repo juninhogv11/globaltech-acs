@@ -13,6 +13,7 @@ const FILE = path.join(DATA, "olts.json");
 const KEY_FILE = path.join(DATA, ".olt-key");
 const TIPOS = {
   vsol: "V-SOL 1600D",
+  vsol_gpon: "V-SOL V1600G1B (GPON)",
   zte: "ZTE C610",
   nokia: "Nokia 7362 ISAM DF-16GW",
   zte_c220: "ZTE C220",
@@ -27,7 +28,7 @@ const TIPOS = {
 // Huawei MA5600T/MA5800: todos os modelos usam a mesma MIB (HUAWEI-XPON-MIB) e a mesma CLI
 const ehHuawei = (tipo) => String(tipo || "").startsWith("huawei_");
 // Tipos que entram com prompt de usuário (">") e pedem "enable" com a senha admin (a Huawei entra sem senha)
-const COM_ENABLE = new Set(["vsol", "fh_an5516", "fh_an6000", "cianet_epon", ...Object.keys(TIPOS).filter(ehHuawei)]);
+const COM_ENABLE = new Set(["vsol", "vsol_gpon", "fh_an5516", "fh_an6000", "cianet_epon", ...Object.keys(TIPOS).filter(ehHuawei)]);
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
 function chave() {
@@ -60,7 +61,7 @@ function save(list) {
 const INTERVALOS = [5, 10, 20];
 // Quem tem leitura do RX da ONU pelo Telnet: V-SOL (show onu opm-diag; sempre foi assim) e FiberHome AN5516
 // (show optic_module, só das ONUs ligadas a aparelhos do ACS e só quando o SNMP não trouxe o RX)
-const RX_TELNET = { vsol: true, fh_an5516: false };
+const RX_TELNET = { vsol: true, vsol_gpon: true, fh_an5516: false };
 const opcoes = (o) => ({
   ativo: o.ativo !== false,
   intervaloMin: INTERVALOS.includes(Number(o.intervaloMin)) ? Number(o.intervaloMin) : 10,

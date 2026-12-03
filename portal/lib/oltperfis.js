@@ -27,10 +27,10 @@ function oltDe(id) {
   if (!o) throw bad("OLT não encontrada.", 404);
   return o;
 }
-const suportada = (o) => olts.ehHuawei(o.tipo) || o.tipo === "vsol" || o.tipo === "zte" || o.tipo === "nokia";
+const suportada = (o) => olts.ehHuawei(o.tipo) || ["vsol", "vsol_gpon", "zte", "nokia"].includes(o.tipo);
 
 // Tudo o que vem depois de usuário/senha/chave vai embora (a senha pode ter espaços e ser o último campo)
-const SEGREDO = /\b(username|user-name|password|passwd|pwd|cipher|secret|community|key|shared-key)\b\s+.*$/i;
+const SEGREDO = /\b(username|user-name|password|passwd|pwd|cipher|secret|community|key|shared-key|pppoe|loid|psk)\b\s+.*$/i;
 const mascarar = (l) => String(l).replace(SEGREDO, "$1 ******");
 const limparTexto = (t) => String(t || "").replace(/\x08/g, "").replace(/\r/g, "").split("\n").map((l) => mascarar(l.replace(/\s+$/, ""))).join("\n").trim();
 
@@ -131,6 +131,41 @@ function lerPerfisVsol(txt) {
   }).sort((a, b) => a.id - b.id);
 }
 
+// ---------- V-SOL GPON (V1600G1B) ----------
+// "profile dba|srv|line|onu|pri id N name X" + linhas até "exit"; a ONU usa "onu N profile line|srv name X" e
+// "onu add N profile X sn ...". O perfil "pri" pode ter usuário/senha de PPPoE e da ONU: mascarados.
+const VSOLG_CAT = { dba: "dba", srv: "servico", line: "linha" };
+function lerPerfisVsolGpon(txt) {
+  const out = [], uso = {};
+  let cur = null;
+  const usa = (k) => { uso[k] = (uso[k] || 0) + 1; };
+  for (const bruta of String(txt || "").replace(/\x08/g, "").replace(/\r/g, "").split("\n")) {
+    const l = bruta.trim();
+    let m;
+    if ((m = l.match(/^onu \d+ profile (\w+) name (.+)$/))) { usa(m[1] + ":" + m[2]); continue; }
+    if ((m = l.match(/^onu add \d+ profile (\S+) /))) { usa("onu:" + m[1]); continue; }
+    if ((m = l.match(/^profile (\w+) id (\d+)(?: name (.+))?$/))) { cur = { tipo: m[1], id: Number(m[2]), nome: m[3] || m[1] + " " + m[2], linhas: [l] }; out.push(cur); continue; }
+    if (!cur) continue;
+    if (l === "exit" || l === "!" || /^interface /.test(l)) { cur = null; continue; }
+    if (l && l !== "commit") cur.linhas.push(mascarar(l));
+  }
+  // DBA não é ligado à ONU: conta as ONUs dos perfis de linha que o usam
+  for (const p of out.filter((x) => x.tipo === "line"))
+    for (const d of new Set([...p.linhas.join("\n").matchAll(/^tcont \d+.*? dba (\S+)/gm)].map((m) => m[1]))) uso["dba:" + d] = (uso["dba:" + d] || 0) + (uso["line:" + p.nome] || 0);
+  return out.map((p) => {
+    const t = p.linhas.join("\n");
+    let resumo = {};
+    if (p.tipo === "dba") resumo = { tipo: num((t.match(/^type (\d+)/m) || [])[1]), fixaKbps: num((t.match(/fixed (\d+)/) || [])[1]), garantidaKbps: num((t.match(/assured (\d+)/) || [])[1]), maximaKbps: num((t.match(/maximum (\d+)/) || [])[1]) };
+    else if (p.tipo === "line") resumo = {
+      tconts: [...t.matchAll(/^tcont (\d+).*? dba (\S+)/gm)].map((m) => ({ tcont: Number(m[1]), dba: m[2] })),
+      gems: [...t.matchAll(/^service \S+ gemport (\d+) vlan (\d+)/gm)].map((m) => ({ gem: Number(m[1]), mapas: [{ vlan: Number(m[2]), prioridade: null }] })) };
+    else if (p.tipo === "srv") resumo = { modoVlan: (t.match(/^portvlan eth \d+ mode (\w+)/m) || [])[1] || null,
+      vlans: [...t.matchAll(/^portvlan eth (\d+) mode \w+ vlan (\d+)/gm)].map((m) => ({ porta: Number(m[1]), vlan: Number(m[2]) })) };
+    else resumo = { temSenha: /\*{6}/.test(t) };
+    return { categoria: VSOLG_CAT[p.tipo] || "onu", id: p.id, nome: p.nome, uso: uso[p.tipo + ":" + p.nome] || 0, resumo, texto: t };
+  });
+}
+
 // ---------- ZTE C610 ----------
 // Linhas quebram em 80 colunas (continuação sem recuo) e o "--More--" deixa 10 espaços
 function linhasZte(txt) {
@@ -227,7 +262,7 @@ async function importar(oltId, usuario) {
     }
     const cfg = await rodar(s, "show running-config", { ms: 240000 });
     if (erroDe(cfg) && cfg.length < 500) throw bad(`A OLT não aceitou "show running-config": ${erroDe(cfg)}`);
-    return o.tipo === "vsol" ? lerPerfisVsol(cfg) : lerPerfisZte(cfg);
+    return o.tipo === "vsol" ? lerPerfisVsol(cfg) : o.tipo === "vsol_gpon" ? lerPerfisVsolGpon(cfg) : lerPerfisZte(cfg);
   });
   const db = load();
   const reg = { olt: o.id, oltNome: o.descricao, tipo: o.tipo, importadoEm: new Date().toISOString(), importadoPor: usuario, segundos: Math.round((Date.now() - t0) / 100) / 10, perfis };
@@ -264,4 +299,4 @@ function limparOrfaos() {
 }
 
 module.exports = { importar, listar, apagar, guardados, limparOrfaos,
-  _teste: { lerPerfisNokia, lerListaHw, lerDbaHw, lerLinhaHw, lerServicoHw, lerPerfisVsol, lerPerfisZte, mascarar } };
+  _teste: { lerPerfisVsolGpon, lerPerfisNokia, lerListaHw, lerDbaHw, lerLinhaHw, lerServicoHw, lerPerfisVsol, lerPerfisZte, mascarar } };

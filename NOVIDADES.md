@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.03 — OLT V-SOL V1600G1B (GPON)
+
+- Novo tipo no cadastro de OLTs: **V-SOL V1600G1B (GPON)**. O portal lê pelo Telnet as ONUs (situação, causa da queda,
+  nome, serial e sinal), as portas PON, as uplinks, as VLANs e os perfis. Registrar ONU e Criar VLAN ainda não são feitos
+  neste modelo.
+- **Atenção:** se a OLT já estava cadastrada como V-SOL 1600D, edite o cadastro e troque o tipo.
+
 ## v2026.12.02-14 — Cianet junto com as outras OLTs no Registrar ONU
 
 - O botão separado "Autorizar pelo MAC (Cianet)" saiu. A OLT Cianet agora aparece em **Escolher OLTs** junto com as

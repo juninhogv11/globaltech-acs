@@ -56,7 +56,8 @@ const nomeCurto = (x) => {
 
 // V-SOL: o agente SNMP dela perde pedidos e já travou com leituras grandes (Córrego Preto, 20/11/2026: só voltou com
 // "no snmp-server" + "snmp-server start" na OLT). As abas não varrem o IF-MIB dela; a coleta da V-SOL já é só pelo Telnet.
-const SEM_SNMP_IF = new Set(["vsol"]);
+const SEM_SNMP_IF = new Set(["vsol", "vsol_gpon"]);
+const ehVsol = (o) => o.tipo === "vsol" || o.tipo === "vsol_gpon";
 async function ifTabela(o, forcar) {
   if (SEM_SNMP_IF.has(o.tipo)) throw bad(`a ${o.tipoNome} não é consultada por SNMP (o agente SNMP dela trava com leituras grandes); portas pelo Telnet ainda não feitas para este modelo`);
   return guardado(`${o.id}:if`, 60000, forcar, async () => {
@@ -317,13 +318,13 @@ function lerVsolConfig(txt) {
   for (const bruta of String(txt).split("\n")) {
     const l = bruta.replace(//g, "").trim();
     let m;
-    if (!l || l === "!") { cur = null; continue; }
+    if (!l || l === "!" || l === "exit") { cur = null; continue; }
     if ((m = l.match(/^interface (gigabitethernet|xgigabitethernet|tengigabitethernet|ethernet|ge|xge) (\d+\/\d+)$/i))) {
       cur = portas[m[2]] = portas[m[2]] || { porta: m[2], nome: `GE${m[2]}`, tagged: [], untagged: [] };
       if (/^(x|ten)/i.test(m[1])) cur.nome = `XGE${m[2]}`;
       continue;
     }
-    if ((m = l.match(/^interface epon (\d+\/\d+)$/i))) { cur = pons[m[1]] = pons[m[1]] || { porta: m[1] }; continue; }
+    if ((m = l.match(/^interface (?:epon|gpon) (\d+\/\d+)$/i))) { cur = pons[m[1]] = pons[m[1]] || { porta: m[1] }; continue; }
     if (/^interface /i.test(l)) { cur = null; continue; }
     if ((m = l.match(/^vlan ([\d\s,-]+)$/i))) {
       const lista = vlansDeTexto(m[1]);
@@ -383,6 +384,23 @@ async function vsolLer(o, forcar, comPortas) {
   cache.set(k, { em: Date.now(), v: r });
   if (comPortas) cache.set(`${o.id}:vsol:cfg`, { em: Date.now(), v: r });
   return r;
+}
+
+// V-SOL GPON: estado, TX e temperatura do módulo de cada PON ("show interface" / "show pon optical transceiver")
+async function vsolGponPons(o, pons, forcar) {
+  return guardado(o.id + ":vsol:gpon", 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
+    const out = {};
+    await rodar(s, "configure terminal");
+    for (const p of pons) {
+      await rodar(s, "interface gpon " + p);
+      const i = await rodar(s, "show interface"), t = await rodar(s, "show pon optical transceiver");
+      out[p] = { estadoOlt: (i.match(/current state\s*:\s*(\w+)/i) || [])[1] || null,
+        tx: num((t.match(/TxPower:\s*(-?[\d.]+)/i) || [])[1]), temp: num((t.match(/Temperature:\s*(-?[\d.]+)/i) || [])[1]) };
+      await rodar(s, "exit");
+    }
+    await rodar(s, "exit");
+    return out;
+  }));
 }
 
 // ---------- Abas ----------
@@ -512,7 +530,7 @@ async function pons(id, forcar) {
         Object.assign(alvo, { tx: p.tx, estadoOlt: p.estado, laser: p.laser, temp: p.temp, modulo: p.modulo, distanciaMax: p.distanciaMax });
       }
     } catch (e) { r.avisos.push("Telnet (estado/TX das PONs): " + e.message); }
-  } else if (o.tipo === "vsol" && o.temSenha) {
+  } else if (ehVsol(o) && o.temSenha) {
     // V-SOL: nome "EPON0/1", descrição e "shutdown" pela configuração; a CLI dela não informa estado nem TX da PON
     try {
       const v = await vsolLer(o, forcar, false);
@@ -521,8 +539,12 @@ async function pons(id, forcar) {
       for (const x of r.pons) {
         const p = v.cfg.pons[normFsp(x.fsp)];
         if (x.semPon) continue;
-        x.nome = `EPON${normFsp(x.fsp)}`;
+        x.nome = `${o.tipo === "vsol" ? "EPON" : "GPON"}${normFsp(x.fsp)}`;
         if (p) Object.assign(x, { descricao: p.descricao || x.descricao, admin: p.desligada ? "desligada" : "ligada" });
+      }
+      if (o.tipo === "vsol_gpon") {
+        const g = await vsolGponPons(o, Object.keys(v.cfg.pons), forcar);
+        for (const x of r.pons) Object.assign(x, g[normFsp(x.fsp)] || {});
       }
     } catch (e) { r.avisos.push("Telnet (configuração das PONs): " + e.message); }
   } else if (!olts.ehHuawei(o.tipo)) r.avisos.push(`TX das PONs: ainda não lido para ${o.tipoNome}.`);
@@ -533,7 +555,7 @@ async function pons(id, forcar) {
 async function uplinks(id, forcar) {
   const o = oltPublica(id);
   const r = { em: new Date().toISOString(), avisos: [], uplinks: [] };
-  if (o.tipo === "vsol") return uplinksVsol(o, r, forcar);
+  if (ehVsol(o)) return uplinksVsol(o, r, forcar);
   if (o.tipo === "zte" || o.tipo === "nokia") return uplinksZteNokia(o, r, forcar);
   let ifs = [];
   if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
@@ -594,7 +616,7 @@ async function vlansVsol(o, forcar) {
   const porVlan = {};
   for (const p of Object.values(v.cfg.portas)) for (const x of new Set([...p.tagged, ...p.untagged])) (porVlan[x] = porVlan[x] || []).push(p.porta);
   return {
-    suportado: true, podeCriar: true, formulario: "vsol", em: new Date().toISOString(), avisos: v.avisos,
+    suportado: true, podeCriar: o.tipo === "vsol", formulario: "vsol", em: new Date().toISOString(), avisos: v.avisos,
     uplinks: Object.values(v.cfg.portas).map((p) => ({ fsp: p.porta, nome: p.nome, status: null, descricao: p.descricao || "", modo: p.modo || null })),
     vlans: Object.values(v.cfg.vlans).sort((a, b) => a.vlan - b.vlan).map((x) => ({ vlan: x.vlan, descricao: x.descricao || "", tipo: "", atributo: "",
       servicePorts: null, uplinks: (porVlan[x.vlan] || []).sort(cmpFsp) })),
@@ -740,7 +762,7 @@ async function vlansCianet(o, forcar) {
 async function vlans(id, forcar) {
   const o = oltPublica(id);
   if (o.tipo === "cianet_epon" && o.temSenha) return vlansCianet(o, forcar);
-  if (o.tipo === "vsol" && o.temSenha) return vlansVsol(o, forcar);
+  if (ehVsol(o) && o.temSenha) return vlansVsol(o, forcar);
   if ((o.tipo === "zte" || o.tipo === "nokia") && o.temSenha) return vlansZteNokia(o, forcar);
   if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `As VLANs ainda não são lidas para ${o.tipoNome}.` };
   if (!o.temSenha) return { suportado: false, motivo: "Cadastre usuário e senha Telnet da OLT para ler as VLANs." };
