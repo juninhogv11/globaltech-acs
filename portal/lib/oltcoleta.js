@@ -1113,4 +1113,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };
+module.exports = { macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };

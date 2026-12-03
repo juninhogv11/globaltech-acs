@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-13 — Cianet: autorizar e remover ONU pelo MAC
+
+- **Cianet EPON:** a página **Registrar ONU** ganhou o botão **Autorizar pelo MAC (Cianet)**. A Cianet não mostra ONUs
+  esperando autorização, então o MAC é digitado (está na etiqueta da ONU). O portal mostra o que vai fazer, grava na lista
+  de autorização da OLT por SNMP e confere se o MAC entrou.
+- Na lista de ONUs, as da Cianet **fora do ar** ganharam o botão **Remover** (tira o MAC da lista de autorização; uma
+  cópia fica guardada no servidor).
+- **Atenção:** para usar, preencha em Configuração → OLTs o campo novo **SNMP community de gravação** da OLT Cianet.
+  Sem ele o portal não grava nada.
+
 ## v2026.12.02-12 — Nokia: "Reenviar configuração"
 
 - Na lista de ONUs, as ONTs da **Nokia ISAM** ganharam o botão **Reenviar**. O portal compara a ONT com outra parecida da

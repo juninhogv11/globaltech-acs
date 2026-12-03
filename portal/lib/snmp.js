@@ -1,5 +1,5 @@
 "use strict";
-// Cliente SNMP v2c mínimo (GET e WALK por GETNEXT) sobre UDP, sem dependências.
+// Cliente SNMP v2c mínimo (GET, SET e WALK por GETNEXT) sobre UDP, sem dependências.
 const dgram = require("dgram");
 
 // ---------- BER ----------
@@ -74,7 +74,9 @@ let reqId = Math.floor(Math.random() * 1e6);
 function request(pduTag, host, port, community, oids, timeout = 3000, tentativas = 2, versao = 1, maxRep = 0) {
   return new Promise((resolve, reject) => {
     const id = ++reqId % 2147483647;
-    const vbs = Buffer.concat(oids.map((o) => tlv(0x30, Buffer.concat([encOid(o), Buffer.from([0x05, 0x00])]))));
+    // SET: { oid, int } ou { oid, bytes: Buffer } (OctetString); GET/WALK: só o OID (valor NULL)
+    const valor = (o) => typeof o === "string" ? Buffer.from([0x05, 0x00]) : o.bytes ? tlv(0x04, o.bytes) : encInt(o.int);
+    const vbs = Buffer.concat(oids.map((o) => tlv(0x30, Buffer.concat([encOid(typeof o === "string" ? o : o.oid), valor(o)]))));
     const pdu = tlv(pduTag, Buffer.concat([encInt(id), encInt(0), encInt(maxRep), tlv(0x30, vbs)]));
     const msg = tlv(0x30, Buffer.concat([encInt(versao), tlv(0x04, Buffer.from(community)), pdu]));
     const sock = dgram.createSocket(host.includes(":") ? "udp6" : "udp4");
@@ -92,7 +94,7 @@ function request(pduTag, host, port, community, oids, timeout = 3000, tentativas
         const [idN, errN, , vbN] = children(buf, pduN);
         if (decValue(buf, idN) !== id) return;
         const errStatus = decValue(buf, errN);
-        if (errStatus) return fim(new Error(`SNMP erro ${errStatus}`));
+        if (errStatus) return fim(new Error(`SNMP erro ${errStatus}${pduTag === 0xa3 ? ` (item ${decValue(buf, children(buf, pduN)[2])})` : ""}`));
         fim(null, children(buf, vbN).map((vb) => { const [o, v] = children(buf, vb); return { oid: decValue(buf, o), value: decValue(buf, v) }; }));
       } catch (e) { fim(new Error("resposta SNMP inválida: " + e.message)); }
     });
@@ -102,6 +104,8 @@ function request(pduTag, host, port, community, oids, timeout = 3000, tentativas
 }
 
 const get = (h, p, c, oids, t, versao = 1) => request(0xa0, h, p, c, oids, t, 2, versao);
+// SET numa tentativa só (repetir poderia aplicar duas vezes um createAndGo)
+const set = (h, p, c, vbs, t = 5000, versao = 1) => request(0xa3, h, p, c, vbs, t, 1, versao);
 
 // WALK por GETNEXT até sair da árvore (limite de linhas para não travar)
 async function walk(h, p, c, base, max = 5000, versao = 1) {
@@ -134,4 +138,4 @@ async function bulkWalk(h, p, c, base, max = 50000, versao = 1, rep = 30) {
   return out;
 }
 
-module.exports = { get, walk, bulkWalk };
+module.exports = { get, set, walk, bulkWalk };

@@ -67,8 +67,8 @@ const opcoes = (o) => ({
   rxTelnet: o.tipo in RX_TELNET ? (typeof o.rxTelnet === "boolean" ? o.rxTelnet : RX_TELNET[o.tipo]) : false,
 });
 const publica = (o) => {
-  const { senha, community, senhaAdmin, ...resto } = o;
-  return { protocolo: "telnet", snmpVersao: "2c", ...resto, ...opcoes(o), temSenha: !!senha, temCommunity: !!community, temSenhaAdmin: !!senhaAdmin, tipoNome: TIPOS[o.tipo] || o.tipo };
+  const { senha, community, communityEscrita, senhaAdmin, ...resto } = o;
+  return { protocolo: "telnet", snmpVersao: "2c", ...resto, ...opcoes(o), temSenha: !!senha, temCommunity: !!community, temCommunityEscrita: !!communityEscrita, temSenhaAdmin: !!senhaAdmin, tipoNome: TIPOS[o.tipo] || o.tipo };
 };
 const versaoSnmp = (o) => (o.snmpVersao === "1" ? 0 : 1);
 
@@ -106,6 +106,7 @@ function salvar(dados, usuarioPortal) {
   // Campo vazio = mantém o que já estava gravado
   if (dados.senha) o.senha = cifrar(dados.senha);
   if (dados.community) o.community = cifrar(dados.community);
+  if (dados.communityEscrita) o.communityEscrita = cifrar(dados.communityEscrita);
   if (dados.senhaAdmin) o.senhaAdmin = cifrar(dados.senhaAdmin);
   save(list);
   return publica(o);
@@ -230,6 +231,12 @@ async function snmpColunas(id, oids, max = 20000) {
     return out;
   });
 }
+// SET por SNMP (Cianet: autorizar/remover MAC) com a community de gravação; na mesma fila da OLT
+async function snmpSet(id, vbs) {
+  const o = buscar(id);
+  if (!o.communityEscrita) throw bad("Community de gravação (SNMP) não cadastrada nesta OLT: preencha em Configuração → OLTs.");
+  return naFila(o.id, () => snmp.set(o.ip, o.snmpPorta, decifrar(o.communityEscrita), vbs, 5000, versaoSnmp(o)));
+}
 // GET em lotes de 20 OIDs por pacote
 async function snmpGetLote(id, oids) {
   const o = buscar(id);
@@ -241,4 +248,4 @@ async function snmpGetLote(id, oids) {
   });
 }
 
-module.exports = { TIPOS, INTERVALOS, RX_TELNET, ehHuawei, ativar, listar, salvar, remover, testar, lerComandos, sessaoCli, snmpWalk, snmpColunas, snmpGetLote };
+module.exports = { TIPOS, INTERVALOS, RX_TELNET, ehHuawei, ativar, listar, salvar, remover, testar, lerComandos, sessaoCli, snmpWalk, snmpColunas, snmpGetLote, snmpSet };

@@ -1762,7 +1762,7 @@ async function pageOnus() {
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
             <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>
-            <td>${RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}</td></tr>`;
+            <td>${x.oltTipo === "cianet_epon" && x.estado !== "online" && x.mac ? `<button class="btn sm" data-rmmac="${esc(x.olt)}|${esc(x.mac)}" title="Tira o MAC da lista de autorização da OLT (só ONU offline)">Remover</button>` : RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}</td></tr>`;
         }).join("")}</tbody></table></div>
         <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
       : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar das OLTs agora\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
@@ -1780,6 +1780,11 @@ async function pageOnus() {
   $("#onu-limpar").addEventListener("click", () => { onuFiltro = { q: "", olt: "", pon: "", estado: "", sinal: "", ordem: "", pagina: 1 }; route(true); });
   $("#onu-coletar").addEventListener("click", () => oltAcao("coletar"));
   view.querySelectorAll("[data-chip]").forEach((b) => b.addEventListener("click", () => aplicar({ [b.dataset.chip]: onuFiltro[b.dataset.chip] === b.dataset.v ? "" : b.dataset.v })));
+  view.querySelectorAll("[data-rmmac]").forEach((b) => b.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const [olt, mac] = b.dataset.rmmac.split("|");
+    regPlano({ acao: "remover_mac", olt, mac }, () => route(true));
+  }));
   view.querySelectorAll("[data-resync]").forEach((b) => b.addEventListener("click", () => {
     const [olt, index] = b.dataset.resync.split("|"), [fsp, id] = indexParaFspId(index);
     regPlano({ acao: "resync", olt, fsp, id: Number(id) }, () => route(true));
@@ -1805,6 +1810,14 @@ async function pageRegistrar(params) {
   catch (e) { if (aqui()) $("#reg-lista").innerHTML = `<div class="error-box">Erro: ${esc(e.message)}</div>`; return; }
   if (!aqui()) return;
   if (!todas.length) { $("#reg-lista").innerHTML = `<div class="card"><div class="empty">Nenhuma OLT com consulta ligada. <a href="#/olts">Cadastrar OLT</a></div></div>`; return; }
+  const cianets = todas.filter((o) => o.tipo === "cianet_epon");
+  if (cianets.length) {
+    const b = document.createElement("button");
+    b.className = "btn"; b.textContent = "Autorizar pelo MAC (Cianet)";
+    b.title = "A Cianet não mostra ONUs esperando: digite o MAC da etiqueta da ONU";
+    $(".reg-acoes").prepend(b);
+    b.addEventListener("click", () => regMacCianet(cianets));
+  }
   const ok = todas.filter((o) => o.suportado);
   let sel = regSelLer().filter((id) => ok.some((o) => o.olt === id));
   const lidas = new Map(); // olt -> resultado da última leitura (sem a chave = lendo)
@@ -1929,18 +1942,34 @@ async function regDialog(acao, o, x, depois) {
 }
 
 // Mostra os comandos que serão enviados (plano) e, com o OK, executa (o servidor refaz o plano com a OLT lida na hora)
+function regMacCianet(cianets) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog"><h2>Autorizar ONU pelo MAC (Cianet)</h2>
+    <label>OLT<select name="olt">${cianets.map((o) => `<option value="${esc(o.olt)}">${esc(o.oltNome)}</option>`).join("")}</select></label>
+    <label>MAC da ONU<input name="mac" required placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off"></label>
+    <div class="fw-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Continuar</button></div></form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => {
+    const f = dlg.querySelector("form"), ok = dlg.returnValue === "ok";
+    const body = { acao: "autorizar_mac", olt: f.olt.value, mac: f.mac.value.trim() };
+    dlg.remove();
+    if (ok) regPlano(body, () => route(true));
+  });
+  dlg.showModal();
+}
 async function regPlano(body, depois) {
   let pl;
   try { pl = await api("/registro/plano", { method: "POST", body, loading: "Montando os comandos…" }); }
   catch (e) { return toast(e.message, true); }
-  const nome = pl.reenviar ? "Reenviar configuração" : { autorizar: "Autorizar", mover: "Mover", resync: "Resync" }[pl.acao];
+  const nome = pl.reenviar ? "Reenviar configuração" : { autorizar: "Autorizar", mover: "Mover", resync: "Resync", autorizar_mac: "Autorizar", remover_mac: "Remover" }[pl.acao];
   const dlg = document.createElement("dialog");
   dlg.className = "fw-dialog";
   dlg.innerHTML = `<form method="dialog"><h2>${nome}: comandos que serão enviados</h2>
     ${pl.modelo ? `<p class="muted" style="margin:0 0 8px">${pl.reenviar ? "Comparada com a ONT" : "Configuração copiada da ONU"} <code>${esc(pl.modelo.fsp)}${pl.reenviar ? "/" : ":"}${pl.modelo.id}</code>${pl.modelo.desc ? ` (${esc(pl.modelo.desc.slice(0, 60))})` : ""}. ${pl.reenviar ? "" : "<code>{ID}</code> = ID que a OLT der à ONU."}</p>` : ""}
     ${(pl.avisos || []).map((a) => `<p class="reg-aviso">${esc(a)}</p>`).join("")}
     ${pl.etapas.map((e, i) => `<h3 class="reg-etapa">${pl.etapas.length > 1 ? `${i + 1}. ` : ""}${esc(e.titulo)}</h3><pre class="script">${e.comandos.map(esc).join("\n")}</pre>`).join("")}
-    <p class="muted" style="font-size:12.5px">${pl.reenviar ? "Só as linhas acima são enviadas; a ONT não é apagada nem reiniciada." : pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
+    <p class="muted" style="font-size:12.5px">${pl.acao === "autorizar_mac" ? "O MAC entra na lista de autorização da OLT (por SNMP)." : pl.acao === "remover_mac" ? "O MAC sai da lista de autorização da OLT (por SNMP); a ONU só é removida offline." : pl.reenviar ? "Só as linhas acima são enviadas; a ONT não é apagada nem reiniciada." : pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
       A configuração apagada fica guardada no servidor (data/onu-backups.json).</p>
     <div class="fw-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Executar na OLT</button></div></form>`;
   document.body.appendChild(dlg);
@@ -2345,6 +2374,7 @@ function oltForm(o, tipos, extra = {}) {
       <label>SNMP porta<input name="snmpPorta" type="number" min="1" max="65535" value="${v("snmpPorta", 161)}"></label>
     </div>
     <label>SNMP community<input name="community" type="password" autocomplete="new-password" placeholder="${o && o.temCommunity ? "•••••• (vazio = manter)" : ""}"></label>
+    <label>SNMP community de gravação <span class="muted">(só Cianet: autorizar/remover ONU)</span><input name="communityEscrita" type="password" autocomplete="new-password" placeholder="${o && o.temCommunityEscrita ? "•••••• (vazio = manter)" : ""}"></label>
     <div class="olt-consulta">
       <b>Consulta</b>
       <label class="olt-chk"><input type="checkbox" name="ativo" ${!o || o.ativo !== false ? "checked" : ""}> Consulta ativa <span class="muted">(desligada, o portal não lê esta OLT)</span></label>
