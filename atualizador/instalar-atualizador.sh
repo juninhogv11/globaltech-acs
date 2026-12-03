@@ -4,7 +4,7 @@
 #   CANAL=teste bash atualizador/instalar-atualizador.sh           servidor de teste: oferece também o branch main
 #   VERSAO_ATUAL=v2026.11.25 bash atualizador/instalar-atualizador.sh   informa a versão que já está instalada
 #   bash atualizador/instalar-atualizador.sh --so-arquivos         só troca scripts e serviços (usado depois de cada atualização)
-# Não mexe no portal, no ACS nem nas configurações deles; só cria /opt/globaltech-atualizador,
+# Não altera o portal, o ACS nem as configurações deles (só reinicia o portal, se preciso); cria /opt/globaltech-atualizador,
 # /var/lib/globaltech-atualizador, /etc/globaltech-acs/atualizador.conf e os serviços globaltech-atualizador*.
 set -euo pipefail
 
@@ -104,6 +104,15 @@ if [ ! -f "$VAR/estado.json" ]; then
   [ "${PORTAL:-0}" = 1 ] && [ ! -f "$PORTAL_APP/VERSAO" ] && echo "$V" > "$PORTAL_APP/VERSAO"
 fi
 chgrp "$GRUPO" "$VAR"/*.json 2>/dev/null || true
+
+# O systemd só libera pedidos/ para o portal (ReadWritePaths) se a pasta já existir quando ele inicia. Portal ligado antes
+# dela: reinicia, senão a página Atualizações dá "EROFS: read-only file system".
+if [ "${PORTAL:-0}" = 1 ]; then
+  PID=$(systemctl show -p MainPID --value globaltech-portal 2>/dev/null || true)
+  if [ "${PID:-0}" != 0 ] && ! grep -qF " $VAR/pedidos " "/proc/$PID/mountinfo" 2>/dev/null; then
+    systemctl restart globaltech-portal && echo "Portal reiniciado (para poder deixar pedidos ao atualizador)." || echo "AVISO: reinicie o portal: systemctl restart globaltech-portal"
+  fi
+fi
 
 systemctl enable --now globaltech-atualizador-verificar.timer >/dev/null
 [ "${PORTAL:-0}" = 1 ] && systemctl enable --now globaltech-atualizador.path >/dev/null

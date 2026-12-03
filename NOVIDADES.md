@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.03-2 — Instalação nova: erro na página Atualizações
+
+- Em instalações novas, os botões da página **Atualizações** davam o erro "read-only file system". O instalador agora
+  reinicia o portal no final e o erro não aparece mais.
+- **Atenção:** se o seu portal mostra esse erro, rode uma vez no servidor do portal: `systemctl restart globaltech-portal`.
+
 ## v2026.12.03 — OLT V-SOL V1600G1B (GPON)
 
 - Novo tipo no cadastro de OLTs: **V-SOL V1600G1B (GPON)**. O portal lê pelo Telnet as ONUs (situação, causa da queda,
