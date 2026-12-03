@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.03-4 — Nome do cliente no Registrar ONU (SGP e Hubsoft)
+
+- Ao abrir **Autorizar** ou **Completar**, o portal procura o cliente da ONU no SGP ou no Hubsoft (pelo login PPPoE, pelo MAC ou
+  pelo serial) e já preenche a descrição. Confira o nome antes de continuar; se não achar, é só digitar.
+- **Atenção (SGP):** para ligar, acrescente `SGP_APP` e `SGP_TOKEN` no `.env` do portal (os mesmos do `/opt/genieacs/sgp.env` do
+  ACS) e reinicie com `systemctl restart globaltech-portal`. No Hubsoft, usa os dados que o portal já tem.
+
 ## v2026.12.03-3 — Registrar ONU na V-SOL V1600G1B (GPON)
 
 - **Registrar ONU** e **Resync** agora funcionam na V-SOL GPON. A VLAN vem dos perfis de linha e de serviço.

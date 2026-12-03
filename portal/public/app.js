@@ -1916,6 +1916,7 @@ async function regDialog(acao, o, x, depois) {
     <p class="muted" style="margin:0">OLT <b>${esc(o.oltNome)}</b> · porta <code>${esc(x.fsp)}</code>${x.modelo ? ` · modelo <b>${esc(x.modelo)}</b>` : ""}</p>
     ${acao === "mover" ? `<p class="reg-aviso">Registrada em <b>${esc(x.registrada.oltNome)}</b> <code>${esc(x.registrada.index)}</code>. Ela será apagada de lá (só se estiver offline na hora) e autorizada aqui.</p>` : ""}
     <label>Descrição <span class="muted" style="font-weight:400">(nome do cliente; ${op.descEspacos ? "sem acentos" : `espaços viram _${op.perfis === false ? "; sem acentos e símbolos" : ""}`})</span><input name="descricao" maxlength="120" value="${esc(desc)}"></label>
+    <p class="muted" data-cliente style="font-size:12.5px;margin:0" hidden></p>
     ${op.semVlan ? "" : `<label>VLAN<select name="vlan" required>${op.vlans.map((v) => `<option value="${v.vlan}" ${v.vlan === sg.vlan ? "selected" : ""}>${v.vlan}${v.servicePorts != null ? ` — ${v.servicePorts} ONU(s)` : ""}${v.vlan === sg.vlan ? ` (sugerida: ${esc(sg.vlanMotivo || "")})` : ""}</option>`).join("")}</select></label>`}
     ${op.soDescricao ? `<p class="muted" style="font-size:12.5px;margin:0">Esta ONU tem a configuração gravada nela mesma: só a descrição é mudada.</p>` : op.perfis === false ? (op.modelo ? `<p class="muted" style="font-size:12.5px;margin:0">Configuração copiada da ONU <code>${esc(op.modelo.fsp)}${op.descEspacos ? "/" : ":"}${op.modelo.id}</code>${op.modelo.desc ? ` (${esc(op.modelo.desc.slice(0, 40))})` : ""}; a VLAN é trocada pela escolhida.</p>` : "")
       + ((op.perfisGuardados || []).length
@@ -1942,6 +1943,20 @@ async function regDialog(acao, o, x, depois) {
     if (ok) regPlano(body, depois);
   });
   dlg.showModal();
+  if (!desc) sugerirCliente(dlg, o.olt, x);
+}
+
+// Preenche a descrição com o nome do cliente no SGP/Hubsoft, se a pessoa ainda não digitou nada
+async function sugerirCliente(dlg, olt, x) {
+  const p = dlg.querySelector("[data-cliente]"), campo = dlg.querySelector("[name=descricao]");
+  p.hidden = false; p.textContent = "Procurando o cliente desta ONU…";
+  try {
+    const r = await api(`/registro/${enc(olt)}/cliente?fsp=${enc(x.fsp)}&sn=${enc(x.sn)}`);
+    if (!r.ativo) { p.hidden = true; return; }
+    if (!r.cliente) { p.textContent = `Cliente não achado no ${r.sistema}: digite o nome.`; return; }
+    if (!campo.value.trim()) campo.value = r.cliente.descricao;
+    p.textContent = `${r.sistema}: ${r.cliente.nome} (achado pelo ${r.cliente.por}). Confira antes de continuar.`;
+  } catch (e) { p.textContent = `Não consegui procurar o cliente: ${e.message}`; }
 }
 
 // Mostra os comandos que serão enviados (plano) e, com o OK, executa (o servidor refaz o plano com a OLT lida na hora)

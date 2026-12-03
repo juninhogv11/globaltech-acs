@@ -22,6 +22,7 @@ const oltcoleta = require("./oltcoleta");
 const vg = require("./vsolgpon");
 const { rodar, erroDe, lerVlanAll, lerVsolConfig: lerVsolGeral, vlansDeTexto } = require("./oltdetalhe");
 const oltperfis = require("./oltperfis");
+const clientes = require("./clientes");
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -738,6 +739,27 @@ async function opcoes(oltId, fsp, sn, forcar) {
   };
 }
 
+// Nome do cliente no SGP/Hubsoft para a descrição da ONU (só leitura; null = não achado)
+async function clienteDaOnu(oltId, fsp, sn) {
+  if (!clientes.ativo()) return { ativo: false };
+  const o = oltDe(oltId), est = await lerEstado(o, false);
+  const onu = est.autofind.find((x) => x.fsp === fsp && normId(x.sn) === normId(sn));
+  if (!onu) throw bad(`A ONU ${sn} não está mais entre as pendentes da porta ${fsp}.`);
+  const id = normId(onu.sn), busca = { logins: [], macs: [], seriais: [] };
+  if (/^[0-9a-f]{12}$/.test(id)) busca.macs.push(id);
+  else busca.seriais.push(id);
+  // V-SOL GPON já autorizada: login PPPoE da própria ONU e MACs atrás dela (a resposta do wan_conn tem senha: só o login é lido)
+  if (ehVsolG(o) && onu.completar) await olts.sessaoCli(o.id, async (s) => {
+    await rodar(s, "configure terminal");
+    busca.macs.push(...vg.lerMacs(await rodar(s, `show mac address-table pon ${fsp.split("/")[1]} ${onu.completar}`, { ms: 30000 }), fsp, onu.completar));
+    await rodar(s, `interface gpon ${fsp}`);
+    busca.logins.push(...vg.lerLogins(await rodar(s, `show onu ${onu.completar} pri wan_conn`, { ms: 40000 })));
+    await rodar(s, "exit"); await rodar(s, "exit");
+  });
+  const c = await clientes.buscar(busca);
+  return { ativo: true, sistema: clientes.sistema(), cliente: c && { ...c, descricao: ehVsolG(o) ? clientes.nomeCurto(c.nome) : c.nome } };
+}
+
 // ---------- Plano (comandos que serão enviados) ----------
 function validarPedido(d) {
   const semVlan = olts.listar().some((o) => o.id === d.olt && ehVsolG(o));
@@ -1212,5 +1234,5 @@ async function executar(d, usuario) {
   return resultado;
 }
 
-module.exports = { naoAutorizadas, opcoes, plano: async (d) => planoPublico(await plano(d)), executar,
+module.exports = { naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => planoPublico(await plano(d)), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

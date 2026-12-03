@@ -68,6 +68,12 @@ function lerEstadoOnu(txt, id) {
   return "";
 }
 
+// "show mac address-table pon 4 21": "00ab.cdef.0123 302 Dynamic GPON0/4:21 1 158" -> MACs da ONU
+const lerMacs = (txt, fsp, id) => linhasDe(txt).map((l) => l.match(/^([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\s.*\bGPON(\d+\/\d+):(\d+)\b/i))
+  .filter((m) => m && m[2] === fsp && Number(m[3]) === id).map((m) => m[1].replace(/\./g, "").toLowerCase());
+// "show onu N pri wan_conn": só o login PPPoE (a mesma resposta traz a senha)
+const lerLogins = (txt) => String(txt || "").replace(/[^\x20-\x7e\n]/g, "").split("\n").map((l) => (l.match(/pppoeUserName\s*:\s*(\S+)/) || [])[1]).filter(Boolean);
+
 const modo = (fsp, linhas) => ["configure terminal", `interface gpon ${fsp}`, ...linhas, "exit", "exit"];
 // Linhas que a ONU deve ter no fim; "propria" = só a descrição
 const linhasOnu = (id, p) => [...(p.descricao ? [`onu ${id} desc ${p.descricao}`] : []),
@@ -83,4 +89,4 @@ function trocarId(cmds, de, para, jaCadastrada) {
     .map((c) => c.replace(new RegExp(`^(onu (?:add )?)${de} `), `$1${para} `));
 }
 
-module.exports = { CONFERIR, lerConfig, lerAutofind, lerInfo, lerEstadoOnu, linhasOnu, cmdsNova, cmdsCompletar, cmdsRemover, cmdsResync, trocarId };
+module.exports = { CONFERIR, lerConfig, lerAutofind, lerInfo, lerEstadoOnu, lerMacs, lerLogins, linhasOnu, cmdsNova, cmdsCompletar, cmdsRemover, cmdsResync, trocarId };

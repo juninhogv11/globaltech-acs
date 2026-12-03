@@ -97,4 +97,28 @@ async function gravarWifi(idServico, wifi) {
   return feito;
 }
 
-module.exports = { ativo, gravarWifi };
+// Clientes com serviço não cancelado pelo login, MAC ou serial (mesmos critérios de acs/ext/hubsoft). Sem senhas na resposta.
+async function buscarCliente(por, valor) {
+  const q = encodeURIComponent, hex = (m) => String(m || "").replace(/[^0-9a-f]/gi, "").toLowerCase(), igual = (a, b) => String(a || "").toLowerCase() === String(b).toLowerCase();
+  const get = (c) => api("GET", API + c).catch((e) => { if (/HTTP 404/.test(e.message)) return {}; throw e; });
+  const clientes = async (busca, termo, filtro) => ((await get(`/cliente?busca=${busca}&termo_busca=${q(termo)}&cancelado=nao&limit=5`)).clientes || [])
+    .flatMap((c) => (c.servicos || []).filter((s) => filtro(s) && !/^cancelad/i.test(String(s.status_prefixo || s.status || "")))
+      .map((s) => ({ id: c.id_cliente, nome: String(c.nome_razaosocial || "").trim(), login: String(s.login || "") })));
+  if (por === "login") return clientes("login_radius", valor, (s) => igual(s.login, valor));
+  if (por === "MAC") {
+    const h = hex(valor), login = h.match(/.{4}/g).join("-"); // serviço IPoE: o login é o MAC ("0cef-1507-d70b")
+    const r = await clientes("login_radius", login, (s) => igual(s.login, login));
+    return r.length ? r : clientes("mac", valor, (s) => hex(s.mac_addr) === h || hex(s.phy_addr) === h);
+  }
+  const cpes = (await get(`/rede/cpe/todos?pagina=0&itens_por_pagina=20&busca=phy_addr&termo_busca=${q(valor)}&somente_assinante_associado=nao`)).cpes || [];
+  const ids = cpes.filter((x) => igual(x.phy_addr, valor)).flatMap((x) => (x.servicos || []).map((s) => s.id_cliente_servico));
+  if (!ids.length) {
+    const pat = (await get(`/estoque/produto_item/consultar?busca=numero_serie&termo_busca=${q(valor)}`)).produto || [];
+    for (const p of pat) if (igual(p.numero_serie, valor) && p.cliente_servico) ids.push(p.cliente_servico.id_cliente_servico);
+  }
+  const out = [];
+  for (const id of ids.slice(0, 5)) out.push(...await clientes("id_cliente_servico", id, (s) => igual(s.id_cliente_servico, id)));
+  return out;
+}
+
+module.exports = { ativo, gravarWifi, buscarCliente };

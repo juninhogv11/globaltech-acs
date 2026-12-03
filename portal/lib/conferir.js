@@ -12,6 +12,7 @@ const backup = require("./backup");
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const atualizacao = require("./atualizacao");
+const clientes = require("./clientes");
 
 const DATA = path.dirname(env.USERS_FILE);
 const sh = (cmd, args) => new Promise((resolve) => {
@@ -144,6 +145,8 @@ async function integracoes(out) {
   } else out.push({ grupo: g, nome: "Backup do ACS", nivel: "info", detalhe: "não configurado no portal", dica: "" });
   if (!process.env.WIFI_BACKUP_ALLOW) out.push({ grupo: g, nome: "IP do ACS liberado (WIFI_BACKUP_ALLOW)", nivel: "warn", detalhe: "não definido no .env",
     dica: "Sem ele, o ACS não busca a cópia do Wi-Fi nem avisa as atualizações: WIFI_BACKUP_ALLOW=<IP do ACS> no .env do portal." });
+  out.push({ grupo: g, nome: "Nome do cliente no Registrar ONU", nivel: clientes.ativo() ? "ok" : "info", detalhe: clientes.ativo() ? `busca no ${clientes.sistema()}` : "não configurado",
+    dica: clientes.ativo() ? "" : "Opcional: com SGP_APP e SGP_TOKEN (ou os HUBSOFT_*) no .env, o portal sugere o nome do cliente para a ONU." });
   const lista = olts.listar().filter((o) => o.ativo); // consulta desligada não conta
   if (lista.length) {
     const r = oltcoleta.resumo();

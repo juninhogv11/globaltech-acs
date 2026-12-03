@@ -493,6 +493,10 @@ api.get("/api/registro/:olt/opcoes", async (req, res) => {
   const p = new URL(req.url, "http://x").searchParams;
   res.json(await oltregistro.opcoes(req.params.olt, p.get("fsp"), p.get("sn"), p.get("atualizar") === "1"));
 });
+api.get("/api/registro/:olt/cliente", async (req, res) => {
+  const p = new URL(req.url, "http://x").searchParams;
+  res.json(await oltregistro.clienteDaOnu(req.params.olt, p.get("fsp"), p.get("sn")));
+});
 api.post("/api/registro/plano", async (req, res) => res.json(await oltregistro.plano(req.body || {})));
 api.post("/api/registro/executar", async (req, res) => res.json(await oltregistro.executar(req.body || {}, req.user.user)));
 api.get("/api/onus", async (req, res) => {
