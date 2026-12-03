@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.02-12 — Nokia: "Reenviar configuração"
+
+- Na lista de ONUs, as ONTs da **Nokia ISAM** ganharam o botão **Reenviar**. O portal compara a ONT com outra parecida da
+  mesma OLT (mesmo tipo e mesmas placas) e manda **só o que falta** nela: placa, QoS, porta/VLAN ou TR-069.
+  A ONT **não é apagada** e o que ela já tem não é mudado: o cliente não cai. Se não faltar nada, o portal avisa
+  "Nada a reenviar" e não manda comando nenhum.
+- Os comandos aparecem antes para conferir, como no Autorizar. Se a ONT estiver sem VLAN, o portal sugere a mais usada
+  na PON e avisa para conferir.
+- O Resync que apaga e cadastra de novo continua fora do portal na Nokia (algumas ONTs só voltam reiniciando na tomada).
+
 ## v2026.12.02-11 — Aba Placas na ZTE e na Nokia
 
 - Na página da OLT, a aba **Placas** agora também lê as **ZTE C610** e a **Nokia ISAM**: cada slot com a placa, a função

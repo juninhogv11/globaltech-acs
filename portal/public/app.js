@@ -1707,7 +1707,7 @@ const ONU_ICO = {
 const onuBarras = (nivel) => `<span class="onu-barras ${nivel}">${[1, 2, 3, 4].map((i) => `<i style="height:${i * 25}%"></i>`).join("")}</span>`;
 
 // Marcas com Resync pelo portal (lib/oltregistro.js)
-const RESYNC_TIPOS = /^(huawei_|vsol$|zte$)/; // Nokia: desligado até entender o teste real de 02/12/2026
+const RESYNC_TIPOS = /^(huawei_|vsol$|zte$|nokia$)/; // Nokia: "Reenviar configuração" (não apaga a ONT)
 // Índice da ONU: "F/S/P:ID" (Huawei/ZTE), "0/1:ID" (V-SOL) ou "1/1/1/2/5" (Nokia: rack/shelf/slot/PON/ONT)
 const RESYNC_INDEX = /^\d+\/\d+(\/\d+)?:\d+$|^\d+\/\d+\/\d+\/\d+\/\d+$/;
 const indexParaFspId = (i) => (i.includes(":") ? i.split(":") : [i.replace(/\/\d+$/, ""), i.split("/").pop()]);
@@ -1762,7 +1762,7 @@ async function pageOnus() {
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
             <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>
-            <td>${RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="Apaga e cadastra de novo a ONU na OLT com a mesma configuração">Resync</button>` : ""}</td></tr>`;
+            <td>${RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}</td></tr>`;
         }).join("")}</tbody></table></div>
         <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
       : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar das OLTs agora\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
@@ -1933,14 +1933,14 @@ async function regPlano(body, depois) {
   let pl;
   try { pl = await api("/registro/plano", { method: "POST", body, loading: "Montando os comandos…" }); }
   catch (e) { return toast(e.message, true); }
-  const nome = { autorizar: "Autorizar", mover: "Mover", resync: "Resync" }[pl.acao];
+  const nome = pl.reenviar ? "Reenviar configuração" : { autorizar: "Autorizar", mover: "Mover", resync: "Resync" }[pl.acao];
   const dlg = document.createElement("dialog");
   dlg.className = "fw-dialog";
   dlg.innerHTML = `<form method="dialog"><h2>${nome}: comandos que serão enviados</h2>
-    ${pl.modelo ? `<p class="muted" style="margin:0 0 8px">Configuração copiada da ONU <code>${esc(pl.modelo.fsp)}:${pl.modelo.id}</code>${pl.modelo.desc ? ` (${esc(pl.modelo.desc.slice(0, 60))})` : ""}. <code>{ID}</code> = ID que a OLT der à ONU.</p>` : ""}
+    ${pl.modelo ? `<p class="muted" style="margin:0 0 8px">${pl.reenviar ? "Comparada com a ONT" : "Configuração copiada da ONU"} <code>${esc(pl.modelo.fsp)}${pl.reenviar ? "/" : ":"}${pl.modelo.id}</code>${pl.modelo.desc ? ` (${esc(pl.modelo.desc.slice(0, 60))})` : ""}. ${pl.reenviar ? "" : "<code>{ID}</code> = ID que a OLT der à ONU."}</p>` : ""}
     ${(pl.avisos || []).map((a) => `<p class="reg-aviso">${esc(a)}</p>`).join("")}
     ${pl.etapas.map((e, i) => `<h3 class="reg-etapa">${pl.etapas.length > 1 ? `${i + 1}. ` : ""}${esc(e.titulo)}</h3><pre class="script">${e.comandos.map(esc).join("\n")}</pre>`).join("")}
-    <p class="muted" style="font-size:12.5px">${pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
+    <p class="muted" style="font-size:12.5px">${pl.reenviar ? "Só as linhas acima são enviadas; a ONT não é apagada nem reiniciada." : pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
       A configuração apagada fica guardada no servidor (data/onu-backups.json).</p>
     <div class="fw-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Executar na OLT</button></div></form>`;
   document.body.appendChild(dlg);
