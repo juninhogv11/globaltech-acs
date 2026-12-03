@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.03-3 — Registrar ONU na V-SOL V1600G1B (GPON)
+
+- **Registrar ONU** e **Resync** agora funcionam na V-SOL GPON. A VLAN vem dos perfis de linha e de serviço.
+  - **Completar:** a OLT pode autorizar a ONU nova sozinha; as que ficaram sem nome aparecem na lista para receber o nome.
+  - **Autorizar** e **Mover:** iguais às outras OLTs. O Mover só apaga o cadastro antigo com a ONU offline.
+  - **Resync:** não apaga a ONU; reaplica os perfis dela e reinicia (o cliente fica sem conexão por cerca de 1 minuto).
+- Antes de enviar, o portal mostra os comandos e confere na OLT se o número ainda é daquela ONU.
+- Completar e Resync foram testados numa OLT real; no primeiro Autorizar ou Mover, acompanhe o resultado na tela.
+
 ## v2026.12.03-2 — Instalação nova: erro na página Atualizações
 
 - Em instalações novas, os botões da página **Atualizações** davam o erro "read-only file system". O instalador agora
