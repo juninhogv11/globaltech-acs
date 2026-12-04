@@ -40,6 +40,19 @@ function compara(a, b) {
   return 0;
 }
 
+// Versões instaladas em ordem, da mais antiga para a mais nova: só a próxima fica liberada. As que já foram tentadas aqui
+// (falharam, ou foram instaladas e desfeitas com "voltar") não seguram a fila: a seguinte, que pode ser a correção, é liberada.
+// Versão instalada desconhecida (dev/main): só a mais nova, para não instalar código mais velho que o atual.
+function sequencia(e) {
+  const inst = e.instalada || "dev";
+  const l = (e.disponiveis || []).map((d) => d.versao).filter((v) => chave(v) && compara(v, inst) > 0).sort(compara);
+  if (!chave(inst)) return { proxima: l[l.length - 1] || null, liberadas: l.slice(-1) };
+  const tentada = (v) => (e.historico || []).some((h) => h.acao === "aplicar" && h.para === v && !/não consegui baixar/.test(h.mensagem || ""));
+  const proxima = l.find((v) => !tentada(v)) || null;
+  return { proxima, liberadas: l.filter((v) => v === proxima || tentada(v)) };
+}
+const salvar = (e) => gravar(EST, Object.assign(e, sequencia(e)));
+
 // NOVIDADES.md da versão: seções "## vAAAA.MM.DD ..." mais novas que a instalada
 function notasEntre(texto, instalada, alvo) {
   const out = [];
@@ -60,7 +73,7 @@ async function disponiveis() {
   const e = ler(EST, {});
   const instalada = e.instalada || "dev";
   const tags = fs.readFileSync(0, "utf8").split(/\s+/).map((s) => s.trim()).filter((t) => VERSAO_RE.test(t));
-  const novas = tags.filter((t) => compara(t, instalada) > 0).sort(compara).reverse().slice(0, 10);
+  const novas = tags.filter((t) => compara(t, instalada) > 0).sort(compara).reverse();
   const lista = novas.map((v) => ({ versao: v }));
   // Notas da versão mais nova (cobre as intermediárias também)
   const m = String(process.env.REPO || "").match(/github\.com[/:]([^/]+)\/([^/.]+)/);
@@ -78,7 +91,7 @@ async function disponiveis() {
   e.verificadoEm = agora();
   e.erroVerificacao = null;
   e.canal = process.env.CANAL || "versoes";
-  gravar(EST, e);
+  salvar(e);
   console.log(novas.length ? `Versões novas: ${novas.join(", ")}` : `Nenhuma versão mais nova que ${instalada}.`);
 }
 
@@ -94,7 +107,7 @@ function logar(texto) {
   } else if (cmd === "set") {
     const e = ler(EST, {});
     e[a] = JSON.parse(b);
-    gravar(EST, e);
+    salvar(e);
   } else if (cmd === "inicio") {
     fs.writeFileSync(LOG, "", { mode: 0o640 });
     gravar(EXE, { estado: "rodando", acao: a, versao: b, de: ler(EST, {}).instalada || "dev", usuario: c || "", inicio: agora(), passos: [] });
@@ -111,21 +124,21 @@ function logar(texto) {
     logar(`Fim: ${a}${b ? " — " + b : ""}`);
     const e = ler(EST, {});
     e.historico = [...(e.historico || []), { em: x.fim, acao: x.acao, de: x.de, para: x.versao, usuario: x.usuario, resultado: a, mensagem: b || "" }].slice(-50);
-    gravar(EST, e);
+    salvar(e);
   } else if (cmd === "disponiveis") {
     await disponiveis();
   } else if (cmd === "erro-verificacao") {
     const e = ler(EST, {});
     e.erroVerificacao = a;
     e.verificadoEm = agora();
-    gravar(EST, e);
+    salvar(e);
   } else if (cmd === "compara") {
     console.log(compara(a, b));
   } else if (cmd === "podar") {
     // Logo depois de instalar: tira da lista as versões que não são mais novas que a instalada (o portal não oferece de novo)
     const e = ler(EST, {});
     e.disponiveis = (e.disponiveis || []).filter((d) => d.versao === "main" || compara(d.versao, e.instalada || "dev") > 0);
-    gravar(EST, e);
+    salvar(e);
   } else if (cmd === "versao-portal") {
     // Versão em que o portal (outro servidor) está: GET <url>/api/saude
     try {

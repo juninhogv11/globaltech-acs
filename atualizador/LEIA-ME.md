@@ -7,6 +7,7 @@ O `main` é desenvolvimento: só o servidor de teste (`CANAL=teste`) enxerga o `
 
 1. Todo dia (e 10 min depois de ligar) o servidor consulta as versões no GitHub. **Não instala nada sozinho.**
 2. No portal, **Configuração → Atualizações** mostra a versão instalada, as novas e o que mudou (`NOVIDADES.md`).
+   As versões são instaladas **em ordem**: só a próxima fica liberada. Uma versão que falhou aqui não segura as seguintes.
 3. Quem está em `ATUALIZAR_USUARIOS` (no `.env` do portal; padrão `admin`) clica em **Atualizar**.
    O portal só deixa um pedido em `/var/lib/globaltech-atualizador/pedidos/`; quem instala é o serviço
    `globaltech-atualizador` (root), disparado pelo systemd.

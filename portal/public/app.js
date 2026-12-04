@@ -2575,7 +2575,8 @@ async function pageAtualizacoes() {
     const rodando = !!(x && x.estado === "rodando") || r.pedidoPendente;
     const pode = r.podeAtualizar && r.instalado && !rodando;
     // Logo depois de instalar, a lista pode ainda trazer a versão que acabou de entrar: nunca oferece a que está rodando
-    const disp = (r.disponiveis || []).filter((d) => d.versao === "main" || (d.versao !== r.versaoPortal && d.versao !== r.versao));
+    const disp = (r.disponiveis || []).filter((d) => d.versao === "main" || (d.versao !== r.versaoPortal && d.versao !== r.versao)).reverse();
+    const liberada = (v) => v === "main" || !r.liberadas || r.liberadas.includes(v);
     // ACS em outro servidor: ele segue a versão do portal (confere a cada 2 min) e manda o estado para cá
     const a = r.acsSeparado;
     const ax = a && a.execucao;
@@ -2629,7 +2630,7 @@ async function pageAtualizacoes() {
       ${r.partes.portal ? `<div class="card" style="margin-bottom:16px">
         <div class="card-head"><h2>Atualização automática</h2>
           <span class="badge ${r.automatico && r.automatico.ativo ? "good" : ""}">${r.automatico && r.automatico.ativo ? `ligada · ${String(r.automatico.hora).padStart(2, "0")}h` : "desligada"}</span></div>
-        <p class="muted" style="margin:0 0 10px">Ligada, o servidor procura uma versão nova todo dia no horário escolhido (horário de Brasília) e instala sozinho,
+        <p class="muted" style="margin:0 0 10px">Ligada, o servidor procura versões novas todo dia no horário escolhido (horário de Brasília) e instala sozinho, em ordem,
           com as mesmas conferências e a volta automática se algo falhar. Uma versão que falhar não é tentada de novo sozinha.
           ${r.autoFalhou ? `<br><span style="color:var(--bad)">A instalação automática de ${esc(r.autoFalhou)} falhou; atualize pelo botão depois de ver o registro.</span>` : ""}</p>
         ${r.podeAtualizar ? `<div class="atu-auto">
@@ -2639,9 +2640,11 @@ async function pageAtualizacoes() {
       </div>` : ""}
       <div class="card" style="margin-bottom:16px">
         <div class="card-head"><h2>Versões novas</h2></div>
+        ${disp.length > 1 ? `<p class="muted" style="margin:0 0 10px">Instale em ordem, da mais antiga para a mais nova. A próxima é liberada quando a anterior terminar.</p>` : ""}
         ${disp.length ? disp.map((d) => `<div class="atu-versao">
           <div class="atu-vhead"><b>${esc(d.versao)}</b> ${d.notas && d.notas.titulo ? `<span>— ${esc(d.notas.titulo)}</span>` : ""}
-            ${pode ? `<button class="btn sm primary" data-atu-aplicar="${esc(d.versao)}" style="margin-left:auto">Atualizar para ${esc(d.versao)}</button>` : ""}</div>
+            ${!pode ? "" : liberada(d.versao) ? `<button class="btn sm primary" data-atu-aplicar="${esc(d.versao)}" style="margin-left:auto">Atualizar para ${esc(d.versao)}</button>`
+              : `<button class="btn sm" disabled style="margin-left:auto">Instale antes a ${esc(r.proxima)}</button>`}</div>
           ${d.notas && d.notas.texto ? `<div class="atu-notas">${notasHtml(d.notas.texto)}</div>` : `<div class="muted">Sem notas para esta versão.</div>`}
         </div>`).join("") : `<div class="empty">Nenhuma versão mais nova que a instalada.</div>`}
       </div>

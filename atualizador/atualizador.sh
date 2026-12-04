@@ -104,7 +104,8 @@ seguir() {
 }
 
 # Atualização automática (ligada na página Atualizações): o timer roda a cada hora; na hora escolhida, consulta o GitHub
-# e instala a versão marcada mais nova (nunca o "main"). Uma versão que falhou não é tentada de novo sozinha.
+# e instala as versões marcadas em ordem, da mais antiga para a mais nova (nunca o "main"; até 5 por noite, pelo limite de
+# tempo do serviço). Para na que falhar, e ela não é tentada de novo sozinha.
 auto() {
   [ "$PORTAL" = 1 ] || return 0
   local cfg ativo hora
@@ -114,12 +115,12 @@ auto() {
   # Hora no horário de Brasília (servidores podem estar em UTC); outro fuso: FUSO= no atualizador.conf
   [ "$ativo" = sim ] && [ "$((10#$(TZ="${FUSO:-America/Sao_Paulo}" date +%H)))" = "$hora" ] || return 0
   verificar >/dev/null 2>&1 || return 0
-  local alvo inst
-  alvo=$(node -e 'const e=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=(e.disponiveis||[]).map(d=>d.versao).filter(x=>/^v\d{4}\.\d{2}\.\d{2}(-\d{1,3})?$/.test(x));console.log(v[0]||"")' "$VAR/estado.json")
-  inst=$(EST get instalada); inst=${inst:-dev}
-  [ -n "$alvo" ] && [ "$(EST compara "$alvo" "$inst")" = 1 ] || return 0
-  [ "$(EST get autoFalhou)" = "$alvo" ] && { echo "$alvo já falhou antes: não tento de novo sozinho."; return 0; }
-  if aplicar "$alvo" "automático"; then EST set autoFalhou null; else EST set autoFalhou "\"$alvo\""; fi
+  local alvo
+  for _ in 1 2 3 4 5; do
+    alvo=$(EST get proxima)
+    [ -n "$alvo" ] || return 0
+    if aplicar "$alvo" "automático"; then EST set autoFalhou null; else EST set autoFalhou "\"$alvo\""; return 0; fi
+  done
 }
 
 case "${1:-}" in

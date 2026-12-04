@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.04-5 — Atualizações em ordem
+- **Atualizações:** as versões agora são instaladas em ordem, da mais antiga para a mais nova. Só a próxima fica liberada.
+- Se uma versão falhar ao instalar, a seguinte é liberada, para o servidor não ficar preso.
+- A atualização automática também segue a ordem (até 5 versões por noite).
+
 ## v2026.12.04-4 — Mover ONU entre OLTs GPON e EPON
 - **Mover** agora funciona entre OLT GPON (ZTE, Nokia, Huawei, V-SOL GPON) e V-SOL EPON: o portal reconhece a ONU pelo final do serial, igual ao do MAC. Antes aparecia só Autorizar e o cadastro antigo ficava na outra OLT.
 - A tela mostra os dois números para conferir o cliente. O cadastro antigo só é apagado se a ONU estiver offline nele.

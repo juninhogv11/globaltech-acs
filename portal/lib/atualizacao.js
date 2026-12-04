@@ -62,6 +62,9 @@ function estado(usuario) {
     verificadoEm: (e && e.verificadoEm) || null,
     erroVerificacao: (e && e.erroVerificacao) || null,
     disponiveis: (e && e.disponiveis) || [],
+    // Versões que já podem ser instaladas (em ordem; calculado pelo atualizador/estado.js)
+    proxima: (e && e.proxima) || null,
+    liberadas: (e && e.liberadas) || null,
     historico: ((e && e.historico) || []).slice(-15).reverse(),
     execucao: x,
     log: x ? lerLog() : "",
@@ -87,6 +90,7 @@ function pedir(p, usuario) {
     if (v !== "main" && (v === env.VERSAO || v === e.instalada)) throw bad(`A versão ${v} já está instalada. Recarregue a página.`, 409);
     const ok = (VERSAO_RE.test(v) || (v === "main" && e.canal === "teste")) && (e.disponiveis || []).some((d) => d.versao === v);
     if (!ok) throw bad("Versão inválida ou não disponível. Clique em \"Verificar agora\".");
+    if (v !== "main" && e.liberadas && !e.liberadas.includes(v)) throw bad(`As versões são instaladas em ordem: instale antes a ${e.proxima}.`, 409);
     pedido.versao = v;
   } else if (p.acao === "voltar") {
     if (!e.anterior) throw bad("Não há versão anterior registrada para voltar.");
