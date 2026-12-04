@@ -14,7 +14,7 @@ const onunomes = require("./onunomes");
 const vg = require("./vsolgpon");
 const { rodar, erroDe } = require("./oltdetalhe");
 const reg = require("./oltregistro");
-const { oltDe, suportada, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, mascarar, espera, PRIVADO } = reg.base;
+const { oltDe, suportada, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO } = reg.base;
 
 const DIR = path.join(path.dirname(USERS_FILE), "onu-config");
 const DIA = 86400000;
@@ -136,6 +136,10 @@ async function copiarTodas(ids = null) {
     }
   } finally { copiando = false; }
 }
+
+// ONUs copiadas das outras OLTs do mesmo tipo (modelo para uma OLT ainda vazia)
+const onusDoTipo = (tipo, menos) => olts.listar().filter((o) => o.tipo === tipo && o.id !== menos)
+  .flatMap((o) => onusDa(lerCopia(o.id)).filter((x) => !x.privado).map((x) => ({ ...x, deFora: true, desc: `${x.desc ? x.desc + ", " : ""}OLT ${o.descricao}` })));
 
 // ---------- Comandos de uma ONU ----------
 const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -287,17 +291,23 @@ async function rodarLote(o, lote, incompletas) {
     for (const y of lote) await enviar(y, y.blocos.antes);
     if (o.tipo === "vsol") {
       // A configuração "onu N ctc ..." só fica gravada depois que a ONU registra (ver oltregistro.js): espera o lote junto
-      const faltam = new Set(lote.filter((y) => !y.erro)), ate = Date.now() + 120000;
+      const faltam = new Set(lote.filter((y) => !y.erro)), soltas = new Map([...faltam].map((y) => [y, { desde: Date.now(), n: 0 }]));
+      let ate = Date.now() + ESPERA_VSOL;
       while (faltam.size && Date.now() < ate) {
         await espera(5000);
         for (const fsp of new Set([...faltam].map((y) => y.fsp))) {
           await cmd(`interface epon ${fsp}`);
-          const { t } = await cmd("show onu auth-info");
-          await cmd(sai);
+          const { t } = await cmd("show onu auth-info"), af = (await cmd("show onu auto-find")).t;
           for (const y of faltam) if (y.fsp === fsp) {
             const l = (t.match(new RegExp(`^\\s*EPON${re(fsp)}:${y.id}\\s.*$`, "im")) || [""])[0];
-            if (/\bonline\b/i.test(l) && /\bFinish\b/i.test(l)) faltam.delete(y);
+            if (/\bonline\b/i.test(l) && /\bFinish\b/i.test(l)) { faltam.delete(y); continue; }
+            const p = soltas.get(y);
+            if (p.n < MAX_SOLTAR && !/\bonline\b/i.test(l) && presaVsol(af, y.x.sn, p.desde)) {
+              await cmd(`no onu auth onuid ${y.id}`); await cmd(y.blocos.antes[0].linhas[0]);
+              p.n++; p.desde = Date.now(); ate = p.desde + ESPERA_VSOL;
+            }
           }
+          await cmd(sai);
         }
       }
       await espera(3000);
@@ -422,5 +432,5 @@ function iniciar() {
   setInterval(passar, 300000).unref();
 }
 
-module.exports = { iniciar, copiarTodas, situacao, avisos, analise, perda, copiaPon, restaurar: iniciarTrabalho, parar,
+module.exports = { iniciar, copiarTodas, onusDoTipo, situacao, avisos, analise, perda, copiaPon, restaurar: iniciarTrabalho, parar,
   _teste: { juntar, limpa, blocos, onusDa, chave, copiar, vigiar, lerCopia, trabalhos, MIN_PERDA } };

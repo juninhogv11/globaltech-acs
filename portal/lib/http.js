@@ -117,4 +117,21 @@ function serveStatic(root, pathname, res) {
   sendFile(res, file);
 }
 
-module.exports = { createRouter, decorate, readJson, sendFile, serveStatic };
+// Resposta que pode passar dos 60 s do nginx (OLT lenta): manda um espaço a cada 20 s até o JSON ficar pronto.
+// Depois do primeiro espaço o status já foi enviado: o erro vai no campo erroTardio (tratado em public/app.js).
+async function demorado(res, promessa, ms = 20000) {
+  const t = setInterval(() => {
+    if (!res.headersSent) res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.write(" ");
+  }, ms);
+  try {
+    const r = await promessa;
+    if (res.headersSent) res.end(JSON.stringify(r)); else res.json(r);
+  } catch (e) {
+    if (!res.headersSent) throw e;
+    console.error(new Date().toISOString(), e.message);
+    res.end(JSON.stringify({ erroTardio: e.message }));
+  } finally { clearInterval(t); }
+}
+
+module.exports = { demorado, createRouter, decorate, readJson, sendFile, serveStatic };

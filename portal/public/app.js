@@ -24,7 +24,7 @@ async function api(path, opts = {}) {
       throw new Error("Sessão expirada");
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || res.statusText);
+    if (!res.ok || data.erroTardio) throw new Error(data.erroTardio || data.error || res.statusText);
     return data;
   } finally {
     if (busy) hideLoading();

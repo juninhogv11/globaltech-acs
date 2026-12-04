@@ -27,7 +27,7 @@ const conferir = require("./lib/conferir");
 
 // IPs que podem ler a cópia do Wi-Fi (o servidor GenieACS, na restauração após reset)
 const WIFI_BACKUP_ALLOW = (process.env.WIFI_BACKUP_ALLOW || "192.168.10.2").split(",").map((s) => s.trim());
-const { createRouter, decorate, readJson, sendFile, serveStatic } = require("./lib/http");
+const { createRouter, decorate, demorado, readJson, sendFile, serveStatic } = require("./lib/http");
 
 const PUBLIC = path.join(__dirname, "public");
 const CHART_JS = path.join(__dirname, "vendor", "chart.umd.js");
@@ -489,20 +489,21 @@ api.get("/api/registro", async (req, res) => {
   // ?olts=id1,id2 lê só as escolhidas na tela ("olts=" vazio = nenhuma, só a lista de OLTs); sem o parâmetro = todas
   const p = new URL(req.url, "http://x").searchParams;
   const ids = p.has("olts") ? p.get("olts").split(",").map((x) => x.trim()).filter(Boolean) : null;
-  const r = await oltregistro.naoAutorizadas(p.get("atualizar") === "1", ids);
-  for (const o of r.olts) if (o.onus && o.onus.length) o.perda = onurestaurar.perda(o.olt, o.onus);
-  res.json(r);
+  await demorado(res, oltregistro.naoAutorizadas(p.get("atualizar") === "1", ids).then((r) => {
+    for (const o of r.olts) if (o.onus && o.onus.length) o.perda = onurestaurar.perda(o.olt, o.onus);
+    return r;
+  }));
 });
 api.get("/api/registro/:olt/opcoes", async (req, res) => {
   const p = new URL(req.url, "http://x").searchParams;
-  res.json(await oltregistro.opcoes(req.params.olt, p.get("fsp"), p.get("sn"), p.get("atualizar") === "1"));
+  await demorado(res, oltregistro.opcoes(req.params.olt, p.get("fsp"), p.get("sn"), p.get("atualizar") === "1"));
 });
 api.get("/api/registro/:olt/cliente", async (req, res) => {
   const p = new URL(req.url, "http://x").searchParams;
   res.json(await oltregistro.clienteDaOnu(req.params.olt, p.get("fsp"), p.get("sn")));
 });
-api.post("/api/registro/plano", async (req, res) => res.json(await oltregistro.plano(req.body || {})));
-api.post("/api/registro/executar", async (req, res) => res.json(await oltregistro.executar(req.body || {}, req.user.user)));
+api.post("/api/registro/plano", async (req, res) => demorado(res, oltregistro.plano(req.body || {})));
+api.post("/api/registro/executar", async (req, res) => demorado(res, oltregistro.executar(req.body || {}, req.user.user)));
 // Restaurar ONUs em massa: cópia diária por OLT/PON, o que dá para restaurar e o recadastro em lotes
 api.get("/api/restaurar", (req, res) => res.json(onurestaurar.situacao()));
 api.get("/api/restaurar/avisos", (req, res) => res.json(onurestaurar.avisos()));
@@ -511,7 +512,7 @@ api.post("/api/restaurar/copiar", (req, res) => {
   onurestaurar.copiarTodas(id ? [String(id)] : olts.listar().map((o) => o.id));
   res.json({ ok: true });
 });
-api.get("/api/restaurar/:olt", async (req, res) => res.json(await onurestaurar.analise(req.params.olt)));
+api.get("/api/restaurar/:olt", async (req, res) => demorado(res, onurestaurar.analise(req.params.olt)));
 api.get("/api/restaurar/:olt/copia", (req, res) => res.json(onurestaurar.copiaPon(req.params.olt, new URL(req.url, "http://x").searchParams.get("pon"))));
 api.post("/api/restaurar/:olt", async (req, res) => res.json(await onurestaurar.restaurar(req.params.olt, req.body || {}, req.user.user)));
 api.post("/api/restaurar/:olt/parar", (req, res) => res.json(onurestaurar.parar(req.params.olt)));

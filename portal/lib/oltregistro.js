@@ -403,6 +403,25 @@ function lerUncfgZte(txt) {
   }
   return out;
 }
+// V-SOL: a ONU recusada tenta de novo a cada ~65 s e só fica 60 s no auto-find (OLT de teste, 04/12/2026): some por alguns
+// segundos em cada volta. As vistas há pouco continuam na lista, se ainda não foram cadastradas.
+const vistasVsol = new Map(); // "olt|pon|mac" -> { em, x }
+function lembrarVsol(o, lista, cfg) {
+  const agora = Date.now(), out = [...lista];
+  for (const x of lista) vistasVsol.set(`${o.id}|${x.fsp}|${x.mac}`, { em: agora, x });
+  for (const [k, v] of vistasVsol) {
+    if (agora - v.em > 90000) vistasVsol.delete(k);
+    else if (k.startsWith(`${o.id}|`) && !out.some((y) => y.sn === v.x.sn) && !String(cfg).toLowerCase().includes(`confirm onu mac ${v.x.mac}`)) out.push(v.x);
+  }
+  return out;
+}
+// "confirm onu" com a ONU ausente pode deixá-la presa ("offline N:N:Unauth MPCP REG") e recusada em toda tentativa. O auto-find
+// mostra há quantos segundos foi a última: recusada DEPOIS do confirm = presa. Remédio: "no onu auth" + "confirm" com ela presente.
+function presaVsol(txt, mac, desdeConfirm) {
+  const m = String(txt).match(new RegExp(`${mac}[ \t]+([0-9]+)`, "i"));
+  return !!m && Number(m[1]) + 3 < (Date.now() - desdeConfirm) / 1000;
+}
+const ESPERA_VSOL = 120000, MAX_SOLTAR = 3;
 // Lê as não autorizadas numa sessão já aberta (modo enable). V-SOL: as portas EPON vêm do running-config.
 async function pendentesOutra(o, s, cfg) {
   if (o.tipo === "zte") return lerUncfgZte(await rodar(s, "show pon onu uncfg", { ms: 60000 }));
@@ -417,7 +436,7 @@ async function pendentesOutra(o, s, cfg) {
     await rodar(s, "exit");
   }
   await rodar(s, "exit"); // V-SOL não tem "end"
-  return out;
+  return lembrarVsol(o, out, cfg);
 }
 // V-SOL GPON: as do auto-find e as que a OLT já autorizou sozinha e estão sem nome ("completar" = número delas).
 // "antiga" = outro cadastro do mesmo serial nesta OLT (a ONU mudou de PON).
@@ -478,12 +497,21 @@ function escolherModeloOutra(o, est, fsp, idExcluir) {
   for (const x of ok) { const k = formaOutra(o, x); freq[k] = (freq[k] || 0) + 1; }
   return [...ok].sort((a, b) => freq[formaOutra(o, b)] - freq[formaOutra(o, a)] || (b.fsp === fsp) - (a.fsp === fsp) || a.id - b.id)[0] || null;
 }
+// V-SOL EPON ainda sem ONUs: modelo = a forma mais comum nas outras V-SOL (cópia diária do Restaurar ONUs)
+function modeloPara(o, est, fsp, sn) {
+  const m = escolherModeloOutra(o, est, fsp, sn);
+  if (m || o.tipo !== "vsol") return m;
+  const onts = require("./onurestaurar").onusDoTipo("vsol", o.id).filter((x) => /^confirm onu mac /.test(x.confirm) && !x.linhas.some((l) => /\bprofile \w+ id\b/.test(l)));
+  return escolherModeloOutra(o, { onts }, fsp, sn);
+}
 function vlanSugeridaOutra(o, est, fsp, modelo) {
   const cont = {};
   for (const x of est.onts) if (x.fsp === fsp) { const v = vlanDe(o, x); if (v != null) cont[v] = (cont[v] || 0) + 1; }
   const top = Object.entries(cont).sort((a, b) => b[1] - a[1])[0];
   if (top) return { vlan: Number(top[0]), motivo: "a mais usada nesta PON" };
-  return modelo ? { vlan: vlanDe(o, modelo), motivo: `a da ONU modelo ${modelo.fsp}:${modelo.id}; PON sem ONUs` } : { vlan: null, motivo: "" };
+  const v = modelo && vlanDe(o, modelo);
+  if (modelo && modelo.deFora) return est.vlans.some((x) => x.vlan === v) ? { vlan: v, motivo: "a mais usada nas outras V-SOL" } : { vlan: null, motivo: "" };
+  return modelo ? { vlan: v, motivo: `a da ONU modelo ${modelo.fsp}:${modelo.id}; PON sem ONUs` } : { vlan: null, motivo: "" };
 }
 // Menor ID livre na PON (o portal escolhe; V-SOL e ZTE não devolvem o ID como a Huawei)
 function idLivre(est, fsp, max = 128) {
@@ -554,8 +582,8 @@ async function guardado(chave, ms, forcar, fn) {
 const esquecer = (id) => { for (const k of cache.keys()) if (k.startsWith(id + ":")) cache.delete(k); };
 
 // Estado da OLT para autorizar: autofind, configuração das ONTs, perfis e VLANs (uma sessão Telnet, ~6 s)
-// vazia: aceita a OLT sem nenhuma ONU cadastrada (Restaurar ONUs), desde que a configuração tenha sido mesmo lida
-async function lerEstado(o, forcar, vazia = false) {
+// vazia: aceita a OLT sem nenhuma ONU cadastrada (Restaurar ONUs e V-SOL EPON nova), desde que a configuração tenha sido mesmo lida
+async function lerEstado(o, forcar, vazia = o.tipo === "vsol") {
   exigirSuportada(o);
   // Nokia: ONTs (~9 s), bridge (~10 s), TR-069, VLANs e pendentes; a QoS só da ONT modelo, depois (qosNokia)
   if (o.tipo === "nokia") return guardado(`${o.id}:estado`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
@@ -709,7 +737,7 @@ async function opcoes(oltId, fsp, sn, forcar) {
   }
   if (ehOutra(o)) {
     // V-SOL / ZTE: sem perfis de linha/serviço; a configuração vem da ONU modelo
-    const modelo = escolherModeloOutra(o, est, fsp, onu.sn);
+    const modelo = modeloPara(o, est, fsp, onu.sn);
     if (o.tipo === "nokia" && modelo) await qosNokia(o, modelo);
     const sg = vlanSugeridaOutra(o, est, fsp, modelo);
     const guard = oltperfis.guardados(o.id, PERFIL_CAT[o.tipo]);
@@ -909,7 +937,11 @@ async function plano(d, forcar = false) {
   if (d && ACOES_MAC.has(d.acao)) { const { _o, _mac, _tab, ...r } = await planoCianet(d); return r; }
   const p = validarPedido(d);
   const o = oltDe(p.olt);
-  const est = await lerEstado(o, forcar);
+  let est = await lerEstado(o, forcar);
+  if (o.tipo === "vsol" && p.acao !== "resync") for (let i = 0; i < 2 && !est.autofind.some((x) => x.fsp === p.fsp && normId(x.sn) === normId(p.sn)); i++) {
+    await espera(7000);
+    est = await lerEstado(o, true);
+  }
   if (ehVsolG(o)) return planoVsolG(p, o, est, forcar);
   const etapas = [], avisos = [];
   if (p.acao === "resync") {
@@ -956,7 +988,7 @@ async function plano(d, forcar = false) {
   if (!est.vlans.some((x) => x.vlan === p.vlan)) throw bad(`A VLAN ${p.vlan} não existe na OLT ${o.descricao}.`);
   let modelo;
   if (ehOutra(o)) {
-    modelo = escolherModeloOutra(o, est, p.fsp, onu.sn);
+    modelo = modeloPara(o, est, p.fsp, onu.sn);
     if (!modelo) throw bad("Nenhuma ONU registrada nesta OLT para servir de modelo (é preciso ao menos uma com VLAN e sem usuário/senha na configuração).");
     if (o.tipo === "nokia") {
       await qosNokia(o, modelo);
@@ -1138,7 +1170,11 @@ async function rodarEtapa(e, usuario) {
       let lista;
       if (e.marca === "vsol") {
         await cmd("configure terminal"); await cmd(`interface epon ${fsp}`);
-        lista = lerAutofindVsol((await cmd("show onu auto-find")).t, fsp);
+        for (let i = 0; i < 4; i++) {
+          if (i) await espera(5000);
+          lista = lerAutofindVsol((await cmd("show onu auto-find")).t, fsp);
+          if (lista.some((x) => normId(x.sn) === normId(sn))) break;
+        }
         await sair();
       } else if (e.marca === "zte") lista = lerUncfgZte((await cmd("show pon onu uncfg")).t);
       else if (e.marca === "nokia") lista = lerUnprovNokia((await cmd("show pon unprovision-onu")).t);
@@ -1163,12 +1199,16 @@ async function rodarEtapa(e, usuario) {
       if (c === ESPERAR_ONLINE) {
         // V-SOL: "show onu auth-info" no modo da PON -> "EPON0/1:19  8  online  c0:7e:..  752  N/A  1GE  N:N:Auth  Finish  MAC"
         const re = new RegExp(`^\\s*EPON${e.esperar.fsp.replace("/", "\\/")}:${e.esperar.id}\\s.*$`, "im");
-        const ate = Date.now() + 120000, t0 = Date.now();
-        let linha = "";
+        const t0 = Date.now(), confirm = comandos.find((x) => /^confirm onu mac /.test(x)), mac = (confirm || "").split(" ")[3];
+        let ate = t0 + ESPERA_VSOL, desde = t0, soltou = 0, linha = "";
         while (Date.now() < ate) {
           await espera(5000);
           linha = ((await rodar(s, "show onu auth-info", { ms: 30000 })).match(re) || [])[0] || "";
           if (/\bonline\b/i.test(linha) && /\bFinish\b/i.test(linha)) break;
+          if (mac && soltou < MAX_SOLTAR && !/\bonline\b/i.test(linha) && presaVsol(await rodar(s, "show onu auto-find", { ms: 30000 }), mac, desde)) {
+            await cmd(`no onu auth onuid ${e.esperar.id}`); await cmd(confirm);
+            soltou++; desde = Date.now(); ate = desde + ESPERA_VSOL;
+          }
         }
         await espera(5000);
         const st = /\bonline\b/i.test(linha) ? (/\bFinish\b/i.test(linha) ? "online" : "online (troca OAM não concluída)") : "não voltou";
@@ -1236,6 +1276,6 @@ async function executar(d, usuario) {
 
 module.exports = {
   // Peças usadas pelo Restaurar ONUs (onurestaurar.js)
-  base: { oltDe, suportada, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, mascarar, espera, PRIVADO },
+  base: { oltDe, suportada, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
   naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => planoPublico(await plano(d)), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };
