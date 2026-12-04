@@ -554,7 +554,8 @@ async function guardado(chave, ms, forcar, fn) {
 const esquecer = (id) => { for (const k of cache.keys()) if (k.startsWith(id + ":")) cache.delete(k); };
 
 // Estado da OLT para autorizar: autofind, configuração das ONTs, perfis e VLANs (uma sessão Telnet, ~6 s)
-async function lerEstado(o, forcar) {
+// vazia: aceita a OLT sem nenhuma ONU cadastrada (Restaurar ONUs), desde que a configuração tenha sido mesmo lida
+async function lerEstado(o, forcar, vazia = false) {
   exigirSuportada(o);
   // Nokia: ONTs (~9 s), bridge (~10 s), TR-069, VLANs e pendentes; a QoS só da ONT modelo, depois (qosNokia)
   if (o.tipo === "nokia") return guardado(`${o.id}:estado`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
@@ -563,7 +564,7 @@ async function lerEstado(o, forcar) {
     const tr = await rodar(s, "info configure tr069serv flat", { ms: 60000 });
     const vl = await rodar(s, "info configure vlan flat", { ms: 60000 });
     const onts = lerConfigNokia(eq, br, tr);
-    if (!onts.length) throw bad(`Nenhuma ONT reconhecida em "info configure equipment ont flat" da OLT ${o.descricao}${erroDe(eq) ? ": " + erroDe(eq) : ""}.`);
+    if (!onts.length && !(vazia && !erroDe(eq) && /configure vlan id/.test(vl))) throw bad(`Nenhuma ONT reconhecida em "info configure equipment ont flat" da OLT ${o.descricao}${erroDe(eq) ? ": " + erroDe(eq) : ""}.`);
     const autofind = await pendentesOutra(o, s, "");
     return { em: new Date().toISOString(), onts, autofind, linhas: [], servicos: [], vlans: vlansOutra(o, vl, onts) };
   }));
@@ -571,11 +572,11 @@ async function lerEstado(o, forcar) {
     const t = await rodar(s, "show running-config", { ms: 240000 });
     if (ehVsolG(o)) {
       const c = vg.lerConfig(t);
-      if (!c.onts.length) throw bad(`Nenhuma ONU reconhecida no "show running-config" da OLT ${o.descricao}${erroDe(t) ? ": " + erroDe(t) : ""}.`);
+      if (!c.onts.length && !(vazia && Object.keys(c.pons).length)) throw bad(`Nenhuma ONU reconhecida no "show running-config" da OLT ${o.descricao}${erroDe(t) ? ": " + erroDe(t) : ""}.`);
       return { em: new Date().toISOString(), onts: c.onts, pons: c.pons, autofind: await pendentesVsolG(s, c), linhas: c.perfis.line, servicos: c.perfis.srv, vlans: [] };
     }
     const onts = o.tipo === "vsol" ? lerConfigVsol(t) : lerConfigZte(t);
-    if (!onts.length) throw bad(`Nenhuma ONU reconhecida no "show running-config" da OLT ${o.descricao}${erroDe(t) ? ": " + erroDe(t) : ""}.`);
+    if (!onts.length && !(vazia && /^\s*interface (epon|gpon_olt)/m.test(t))) throw bad(`Nenhuma ONU reconhecida no "show running-config" da OLT ${o.descricao}${erroDe(t) ? ": " + erroDe(t) : ""}.`);
     const autofind = await pendentesOutra(o, s, t);
     return { em: new Date().toISOString(), onts, autofind, linhas: [], servicos: [], vlans: vlansOutra(o, t, onts) };
   }));
@@ -588,19 +589,18 @@ async function lerEstado(o, forcar) {
     const va = await rodar(s, "display vlan all", { ms: 90000 });
     const onts = lerConfig(gp + "\n" + bb);
     if (!onts.length && erroDe(gp)) throw bad(`A OLT não aceitou "display current-configuration section gpon": ${erroDe(gp)}`);
+    if (vazia && !/interface gpon/.test(gp)) throw bad(`A configuração das PONs da OLT ${o.descricao} não foi lida por completo.`);
     return { em: new Date().toISOString(), autofind: lerAutofind(af), onts, linhas: lerPerfis(lp), servicos: lerPerfis(sp), vlans: lerVlanAll(va) };
   }));
 }
 
 // ---------- Lista de não autorizadas (todas as OLTs ativas) ----------
 // Chave = serial (Huawei/ZTE) ou MAC (V-SOL EPON), normalizados por normId
+// A coleta guarda o serial da Nokia sem ":" — devolvido para não ser lido como MAC quando é todo hexadecimal
+const chaveColeta = (x) => normId(x.sn && x.oltTipo === "nokia" && /^[A-Z0-9]{12}$/i.test(x.sn) ? `${x.sn.slice(0, 4)}:${x.sn.slice(4)}` : x.sn || x.mac);
 function registradasPorSn() {
   const m = new Map();
-  for (const [key, x] of oltcoleta.todasOnus()) {
-    // A coleta guarda o serial da Nokia sem ":" — devolvido para não ser lido como MAC quando é todo hexadecimal
-    const k = x.sn && x.oltTipo === "nokia" && /^[A-Z0-9]{12}$/i.test(x.sn) ? `${x.sn.slice(0, 4)}:${x.sn.slice(4)}` : x.sn || x.mac;
-    if (k) m.set(normId(k), { key, ...x });
-  }
+  for (const [key, x] of oltcoleta.todasOnus()) { const k = chaveColeta(x); if (k) m.set(k, { key, ...x }); }
   return m;
 }
 // ids: só estas OLTs são lidas (a tela escolhe; null = todas as ativas). "todas" vai sempre, para a tela montar a escolha.
@@ -1234,5 +1234,8 @@ async function executar(d, usuario) {
   return resultado;
 }
 
-module.exports = { naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => planoPublico(await plano(d)), executar,
+module.exports = {
+  // Peças usadas pelo Restaurar ONUs (onurestaurar.js)
+  base: { oltDe, suportada, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, mascarar, espera, PRIVADO },
+  naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => planoPublico(await plano(d)), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

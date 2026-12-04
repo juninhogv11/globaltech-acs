@@ -628,3 +628,18 @@ tr.olt-vazio td { opacity: .55; }
 .reg-pick-item.off { opacity: .5; cursor: not-allowed; }
 .reg-pick-todas { border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; margin-bottom: 4px; }
 .reg-olt .card-head { gap: 10px; }
+
+/* Restaurar ONUs em massa */
+.aviso-perda { background: rgba(224, 58, 58, .08); border-color: rgba(224, 58, 58, .4); }
+.rst-card { margin-bottom: 16px; }
+.rst-card .card-head h2 { display: flex; align-items: center; gap: 8px; }
+.rst-card .card-head h2 svg { width: 20px; height: 20px; color: var(--brand); }
+.rst-pons summary, .rst-nao summary { cursor: pointer; }
+.rst-pons .btn { margin: 6px 2px 0 0; }
+.rst-pons-sel { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0; font-size: 14px; }
+.rst-rolar { max-height: 420px; overflow: auto; }
+.rst-acao { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.rst-erro { color: var(--bad); font-size: 12px; }
+.rst-nao { margin-top: 12px; font-size: 14px; }
+.rst-barra { height: 10px; border-radius: 6px; background: var(--border); overflow: hidden; margin: 8px 0 12px; }
+.rst-barra i { display: block; height: 100%; background: var(--good); transition: width .4s; }

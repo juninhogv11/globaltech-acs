@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.04 — Restaurar ONUs em massa
+
+- **Novo menu Restaurar ONUs:** todo dia, às 01:30, o portal copia a configuração das ONUs de cada OLT, separada por PON. A cópia só lê a OLT.
+- Se a OLT perder os cadastros e 5 ou mais ONUs já conhecidas pedirem autorização de novo, o portal avisa no Dashboard e em Registrar ONU.
+- A restauração é feita de 10 em 10 ou de 20 em 20, com pausa entre os lotes e botão Parar. Nada é enviado à OLT sem a sua confirmação.
+- Funciona na Huawei, V-SOL (EPON e GPON), ZTE C610 e Nokia.
+- **Atenção:** usuário e senha gravados na OLT (PPPoE, ACS) não ficam na cópia. Essas ONUs voltam cadastradas, mas esse dado precisa ser refeito.
+
 ## v2026.12.03-5 — Nome do cliente na página ONUs
 
 - A página **ONUs** agora mostra o nome do cliente de cada ONU, com o link da ficha dele. O portal procura no SGP ou no Hubsoft, em

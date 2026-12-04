@@ -13,6 +13,7 @@ const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const atualizacao = require("./atualizacao");
 const clientes = require("./clientes");
+const onurestaurar = require("./onurestaurar");
 
 const DATA = path.dirname(env.USERS_FILE);
 const sh = (cmd, args) => new Promise((resolve) => {
@@ -154,6 +155,10 @@ async function integracoes(out) {
     out.push({ grupo: g, nome: "Coleta das OLTs", nivel: ruins.length ? "warn" : "ok",
       detalhe: ruins.length ? `${ruins.length} de ${lista.length} sem leitura recente: ${ruins.map((o) => o.descricao).join(", ")}` : `${lista.length} OLT(s) lidas, ${r.onus} ONUs`,
       dica: ruins.length ? "Veja o erro de cada uma na página OLTs (botão Testar)." : "" });
+    const cop = onurestaurar.situacao().olts.filter((o) => o.suportado), velhas = cop.filter((o) => idade(o.em) > 36 * 60);
+    if (cop.length) out.push({ grupo: g, nome: "Cópia das ONUs", nivel: velhas.length ? "warn" : "ok",
+      detalhe: velhas.length ? `sem cópia recente: ${velhas.map((o) => o.oltNome).join(", ")}` : `${cop.length} OLT(s) copiadas`,
+      dica: velhas.length ? "Veja o erro na página Restaurar ONUs. Logo depois de atualizar o portal, a primeira cópia leva alguns minutos." : "" });
   }
 }
 

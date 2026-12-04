@@ -133,6 +133,7 @@ async function pageDashboard() {
   });
   view.innerHTML = `
     <div class="page-head"><h1>Monitoramento da rede</h1></div>
+    <div id="aviso-perda"></div>
     <div id="aviso-versao"></div>
     <div class="stats">
       <a class="stat blue" href="#/devices"><div><small>Total de dispositivos</small><b>${s.total}</b></div>${ICONS.devices}</a>
@@ -170,6 +171,11 @@ async function pageDashboard() {
       </div>
     </div>`;
 
+  api("/restaurar/avisos").then((l) => {
+    const el = $("#aviso-perda");
+    if (el) el.innerHTML = l.map((a) => `<div class="aviso-versao aviso-perda"><span><b>${esc(a.oltNome)}</b>: ${a.onus} ONUs que já eram cadastradas estão pedindo autorização. A OLT pode ter perdido os cadastros.</span>
+      <a class="btn sm" href="#/restaurar?olt=${enc(a.olt)}">Restaurar</a></div>`).join("");
+  }).catch(() => {});
   loadOltTotais();
   loadRegionais();
   loadOltsPainel();
@@ -1861,7 +1867,7 @@ async function pageRegistrar(params) {
           <input name="mac" required placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" style="width:190px">
           <button class="btn sm primary">Autorizar</button></form>`
       : !o.onus.length ? `<p class="reg-vazio">Nenhuma ONU esperando autorização.</p>`
-      : `<div class="table-wrap"><table><thead><tr><th>Porta PON</th><th>SN / MAC</th><th>Modelo</th><th>Versão</th><th>Encontrada</th><th>Situação</th><th></th></tr></thead><tbody>
+      : `${o.perda && o.perda.massa ? `<div class="aviso-versao aviso-perda"><span><b>${o.perda.onus} ONUs desta lista já eram cadastradas nesta OLT.</b> Ela pode ter perdido os cadastros.</span><a class="btn sm" href="#/restaurar?olt=${enc(id)}">Restaurar em massa</a></div>` : ""}<div class="table-wrap"><table><thead><tr><th>Porta PON</th><th>SN / MAC</th><th>Modelo</th><th>Versão</th><th>Encontrada</th><th>Situação</th><th></th></tr></thead><tbody>
         ${o.onus.map((x, j) => `<tr><td><code>${esc(x.fsp)}</code></td><td><code>${esc(x.sn)}</code></td><td>${esc(x.modelo || "—")}</td>
           <td class="muted">${esc(x.versao || "")}</td><td class="muted" style="font-size:12px">${esc(x.quando || "")}</td>
           <td>${x.registrada ? `<span class="badge warn" title="Mesmo serial/MAC já registrado">já registrada</span><div class="muted" style="font-size:12px">${esc(x.registrada.oltNome)} <code>${esc(x.registrada.index)}</code> · ${x.registrada.online == null ? "estado ainda não lido" : x.registrada.online ? "online" : "offline"}${x.registrada.descricao ? ` · ${esc(x.registrada.descricao)}` : ""}</div>` : x.completar ? `<span class="badge warn" title="A OLT autorizou sozinha (auto-learn)">sem nome</span><div class="muted" style="font-size:12px">já autorizada pela OLT, número ${x.completar}</div>`: `<span class="badge">nova</span>`}</td>
@@ -2003,6 +2009,116 @@ function regResultado(nome, r) {
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => dlg.remove());
   dlg.showModal();
+}
+
+// ---------- Restaurar ONUs em massa ----------
+const onusTxt = (n) => `${n} ${n === 1 ? "ONU" : "ONUs"}`;
+async function pageRestaurar(params) {
+  const hash = location.hash, aqui = () => location.hash === hash;
+  const aberta = params.get("olt");
+  view.innerHTML = `<div class="page-head"><h1>Restaurar ONUs</h1><span class="muted" id="rst-sub"></span>
+      <div class="reg-acoes"><button class="btn" id="rst-copiar">Copiar agora</button></div></div>
+    <div id="rst-analise"></div><div id="rst-lista"></div>`;
+  let tinha = null;
+  const desenhar = async () => {
+    const r = await api("/restaurar");
+    if (!aqui()) return;
+    $("#rst-sub").textContent = `Cópia diária das ONUs de cada OLT, às ${r.hora}`;
+    const btn = $("#rst-copiar"); btn.disabled = r.copiando; btn.textContent = r.copiando ? "Copiando…" : "Copiar agora";
+    $("#rst-lista").innerHTML = `<div class="card"><div class="table-wrap"><table><thead><tr><th>OLT</th><th>Última cópia</th><th>ONUs na cópia</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${r.olts.map((o) => `<tr><td><b>${esc(o.oltNome)}</b><div class="muted" style="font-size:12px">${esc(o.tipoNome || "")}</div></td>
+        <td title="${esc(fmtDate(o.em))}">${!o.suportado ? "—" : o.em ? timeAgo(o.em) : "ainda não feita"}${o.erro ? `<div class="rst-erro">${esc(o.erro)}</div>` : ""}</td>
+        <td>${o.onus ? `<details class="rst-pons"><summary>${o.onus} em ${o.pons.length} PONs</summary>${o.pons.map((p) => `<button class="btn sm" data-pon="${esc(p.pon)}" data-o="${esc(o.olt)}">${esc(p.pon)} · ${p.onus}</button>`).join(" ")}</details>` : "—"}</td>
+        <td>${!o.suportado ? `<span class="muted">sem suporte para esta marca</span>` : o.trabalho && !o.trabalho.fim ? `<span class="badge warn">restaurando</span>`
+          : o.alerta ? `<span class="badge bad">${onusTxt(o.alerta.onus)} para restaurar</span>` : o.perdidas ? `<span class="badge warn">${onusTxt(o.perdidas)} sem cadastro na última cópia</span>` : o.onus ? `<span class="badge good">normal</span>` : ""}</td>
+        <td style="text-align:right">${o.suportado && o.onus ? `<a class="btn sm" href="#/restaurar?olt=${enc(o.olt)}">Verificar</a>` : ""}</td></tr>`).join("")}
+    </tbody></table></div></div>`;
+    const o = r.olts.find((x) => x.olt === aberta), t = o && o.trabalho;
+    if (t && (!t.fim || tinha)) { tinha = t; rstProgresso(t, desenhar); if (t.fim) tinha = null; }
+    clearTimeout(pageTimer);
+    if ((t && !t.fim) || r.copiando) pageTimer = setTimeout(() => desenhar().catch(() => {}), 3000);
+    return t && !t.fim;
+  };
+  $("#rst-copiar").addEventListener("click", async () => {
+    try { await api("/restaurar/copiar", { method: "POST", body: {}, loading: false }); await desenhar(); } catch (e) { toast(e.message, true); }
+  });
+  $("#rst-lista").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-pon]");
+    if (!b) return;
+    try { rstCopiaPon(b.dataset.pon, await api(`/restaurar/${enc(b.dataset.o)}/copia?pon=${enc(b.dataset.pon)}`)); } catch (err) { toast(err.message, true); }
+  });
+  const andando = await desenhar();
+  if (aberta && !andando && aqui()) rstAnalisar(aberta, aqui, () => { tinha = true; return desenhar(); });
+}
+
+function rstCopiaPon(pon, onus) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog"><h2>Cópia da PON ${esc(pon)}</h2>
+    <div class="table-wrap"><table><thead><tr><th>Número</th><th>SN / MAC</th><th>Cliente</th><th></th></tr></thead><tbody>
+    ${onus.map((x) => `<tr><td>${x.id}</td><td><code>${esc(x.sn)}</code></td><td>${esc(x.nome || "—")}</td><td>${x.perdida ? `<span class="badge warn">sumiu da OLT ${timeAgo(x.perdida)}</span>` : ""}</td></tr>`).join("")}
+    </tbody></table></div><div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+}
+
+async function rstAnalisar(olt, aqui, comecou) {
+  const box = $("#rst-analise");
+  box.innerHTML = `<div class="card"><div class="empty"><span class="ov-spinner olt-spin"></span> Lendo a OLT e comparando com a cópia…</div></div>`;
+  let a;
+  try { a = await api(`/restaurar/${enc(olt)}`); }
+  catch (e) { if (aqui()) box.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  if (!aqui()) return;
+  const ok = a.onus.filter((x) => !x.motivo), nao = a.onus.filter((x) => x.motivo);
+  const pons = [...new Set(ok.map((x) => x.fsp))];
+  box.innerHTML = `<div class="card rst-card"><div class="card-head"><h2>${OLT_ICON} ${esc(a.oltNome)}</h2><span class="muted" style="margin-left:auto">cópia de ${esc(fmtDate(a.copiaEm))}</span></div>
+    ${!ok.length ? `<p class="reg-vazio">Nenhuma ONU da cópia está esperando autorização nesta OLT.</p>`
+      : `<p class="${ok.length >= a.minPerda ? "reg-aviso" : "muted"}">${ok.length >= a.minPerda ? `<b>Parece que a OLT perdeu cadastros.</b> ` : ""}${ok.length === 1 ? "1 ONU que já era cadastrada está pedindo" : `${ok.length} ONUs que já eram cadastradas estão pedindo`} autorização de novo.</p>
+      <div class="rst-pons-sel">${pons.map((p) => `<label><input type="checkbox" data-p="${esc(p)}" checked> PON ${esc(p)} <span class="muted">(${ok.filter((x) => x.fsp === p).length})</span></label>`).join("")}</div>
+      <div class="table-wrap rst-rolar"><table><thead><tr><th></th><th>PON</th><th>Número</th><th>SN / MAC</th><th>Cliente</th><th>VLAN</th><th>Comandos</th></tr></thead><tbody>
+      ${ok.map((x) => `<tr><td><input type="checkbox" data-sn="${esc(x.sn)}" data-f="${esc(x.fsp)}" checked aria-label="Restaurar ${esc(x.sn)}"></td><td><code>${esc(x.fsp)}</code></td><td>${x.id}${x.id !== x.idAntigo ? ` <span class="muted">(era ${x.idAntigo})</span>` : ""}</td>
+        <td><code>${esc(x.sn)}</code></td><td>${esc(x.nome || "—")}${x.privado ? `<div class="rst-erro">tinha usuário/senha na OLT: refazer depois</div>` : ""}</td><td>${x.vlan ?? "—"}</td>
+        <td><details><summary>ver</summary><pre class="script">${x.comandos.map(esc).join("\n")}</pre></details></td></tr>`).join("")}</tbody></table></div>
+      <div class="rst-acao"><label>Lote <select id="rst-lote">${a.lotes.map((n) => `<option value="${n}">${n} em ${n}</option>`).join("")}</select></label>
+        <button class="btn primary" id="rst-ir"></button>
+        <span class="muted">O portal faz uma pausa e lê a OLT de novo entre os lotes.</span></div>`}
+    ${nao.length ? `<details class="rst-nao"><summary>${nao.length} na cópia, mas o portal não restaura sozinho</summary><ul>${nao.map((x) => `<li><code>${esc(x.sn)}</code> ${esc(x.nome || "")}: ${esc(x.motivo)}.</li>`).join("")}</ul></details>` : ""}
+    ${a.semCopia ? `<p class="muted">${a.semCopia === 1 ? "Outra ONU pendente não está na cópia" : `Outras ${a.semCopia} ONUs pendentes não estão na cópia`}: use <a href="#/registrar">Registrar ONU</a>.</p>` : ""}</div>`;
+  if (!ok.length) return;
+  const cx = [...box.querySelectorAll("[data-sn]")], ir = $("#rst-ir");
+  const contar = () => {
+    const n = cx.filter((c) => c.checked).length;
+    ir.textContent = `Restaurar ${onusTxt(n)}`; ir.disabled = !n;
+    box.querySelectorAll("[data-p]").forEach((p) => { const l = cx.filter((c) => c.dataset.f === p.dataset.p), m = l.filter((c) => c.checked).length; p.checked = m === l.length; p.indeterminate = m > 0 && m < l.length; });
+  };
+  box.addEventListener("change", (e) => {
+    if (e.target.dataset.p) cx.forEach((c) => { if (c.dataset.f === e.target.dataset.p) c.checked = e.target.checked; });
+    contar();
+  });
+  contar();
+  ir.addEventListener("click", async () => {
+    const sns = cx.filter((c) => c.checked).map((c) => c.dataset.sn), lote = Number($("#rst-lote").value);
+    if (!confirm(`Restaurar ${onusTxt(sns.length)} na OLT ${a.oltNome}?\n\nO portal envia os comandos de ${lote} em ${lote} e grava a configuração a cada lote.`)) return;
+    try { await api(`/restaurar/${enc(olt)}`, { method: "POST", body: { sns, lote }, loading: "Começando a restauração…" }); await comecou(); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+
+function rstProgresso(t, atualizar) {
+  const box = $("#rst-analise"), bom = t.onus.filter((x) => x.ok).length, ruins = t.onus.filter((x) => !x.ok || x.motivo);
+  const pct = t.total ? Math.round((bom / t.total) * 100) : 0;
+  box.innerHTML = `<div class="card rst-card"><div class="card-head"><h2>${OLT_ICON} ${esc(t.oltNome)}</h2>
+      ${t.fim ? `<span class="badge ${bom === t.total ? "good" : "warn"}" style="margin-left:auto">terminou</span>` : `<button class="btn sm" id="rst-parar" style="margin-left:auto"${t.parar ? " disabled" : ""}>${t.parar ? "Parando…" : "Parar"}</button>`}</div>
+    <p><b>${bom} de ${t.total}</b> ONUs restauradas${t.fim ? "" : ` · lote ${t.numLote || 1} · ${esc(t.fase)}`}</p>
+    <div class="rst-barra"><i style="width:${pct}%"></i></div>
+    ${t.motivo ? `<p class="reg-aviso">${esc(t.motivo)}</p>` : ""}
+    ${ruins.length ? `<details open class="rst-nao"><summary>${onusTxt(ruins.length)} para conferir</summary><ul>${ruins.map((x) => `<li><code>${esc(x.fsp)}</code> <code>${esc(x.sn)}</code> ${esc(x.nome || "")}: ${esc(x.motivo)}</li>`).join("")}</ul></details>` : ""}
+    ${t.fim && t.restantes.length ? `<p class="muted">${onusTxt(t.restantes.length)} não ${t.restantes.length === 1 ? "foi tentada" : "foram tentadas"}: a restauração parou antes ou a ONU deixou de pedir autorização. <a href="#/restaurar?olt=${enc(t.olt)}" onclick="setTimeout(route)">Verificar de novo</a></p>` : ""}</div>`;
+  const p = $("#rst-parar");
+  if (p) p.addEventListener("click", async () => {
+    try { await api(`/restaurar/${enc(t.olt)}/parar`, { method: "POST", body: {}, loading: false }); await atualizar(); } catch (e) { toast(e.message, true); }
+  });
 }
 
 // ---------- Página da OLT ----------
@@ -2609,6 +2725,7 @@ const ROUTES = {
   olts: ["olts", "OLTs", pageOlts],
   onus: ["onus", "ONUs", pageOnus],
   registrar: ["registrar", "Registrar ONU", pageRegistrar],
+  restaurar: ["restaurar", "Restaurar ONUs", pageRestaurar],
   backups: ["backups", "Backups", pageBackups],
   "": ["dashboard", "Dashboard", pageDashboard],
   devices: ["devices", "Dispositivos", pageDevices],
