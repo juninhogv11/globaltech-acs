@@ -4,6 +4,10 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.04-2 — Registrar e Restaurar ONUs no menu ONUs
+
+- **Registrar ONU** e **Restaurar ONUs** agora são abas dentro do menu **ONUs**.
+
 ## v2026.12.04 — Restaurar ONUs em massa
 
 - **Novo menu Restaurar ONUs:** todo dia, às 01:30, o portal copia a configuração das ONUs de cada OLT, separada por PON. A cópia só lê a OLT.

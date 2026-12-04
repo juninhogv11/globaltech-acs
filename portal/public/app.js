@@ -1717,6 +1717,9 @@ const RESYNC_TIPOS = /^(huawei_|vsol$|vsol_gpon$|zte$|nokia$)/; // V-SOL GPON: r
 // Índice da ONU: "F/S/P:ID" (Huawei/ZTE), "0/1:ID" (V-SOL) ou "1/1/1/2/5" (Nokia: rack/shelf/slot/PON/ONT)
 const RESYNC_INDEX = /^\d+\/\d+(\/\d+)?:\d+$|^\d+\/\d+\/\d+\/\d+\/\d+$/;
 const indexParaFspId = (i) => (i.includes(":") ? i.split(":") : [i.replace(/\/\d+$/, ""), i.split("/").pop()]);
+// Abas do menu ONUs (cada uma é uma página com endereço próprio)
+const ONU_ABAS = [["onus", "ONUs"], ["registrar", "Registrar ONU"], ["restaurar", "Restaurar ONUs"]];
+const onuAbas = (aba) => `<nav class="olt-abas">${ONU_ABAS.map(([k, n]) => `<a href="#/${k}" class="${k === aba ? "on" : ""}">${n}</a>`).join("")}</nav>`;
 async function pageOnus() {
   const qs = new URLSearchParams(Object.entries(onuFiltro).filter(([, v]) => v !== "" && v != null));
   const r = await api("/onus?" + qs);
@@ -1731,7 +1734,7 @@ async function pageOnus() {
     return `<div class="onu-pag">${p > 1 ? `<button class="btn sm" data-pg="${p - 1}">‹</button>` : ""}${ns.map((n, i) => `${i && n - ns[i - 1] > 1 ? "<span>…</span>" : ""}<button class="btn sm ${n === p ? "primary" : ""}" data-pg="${n}">${n}</button>`).join("")}${p < r.paginas ? `<button class="btn sm" data-pg="${p + 1}">›</button>` : ""}</div>`;
   };
   const ini = r.filtradas ? (r.pagina - 1) * r.porPagina + 1 : 0, fim = Math.min(r.pagina * r.porPagina, r.filtradas);
-  view.innerHTML = `
+  view.innerHTML = `${onuAbas("onus")}
     <div class="page-head"><h1>ONUs</h1><span class="muted">${r.todas} registrada(s) em ${r.olts.filter((o) => o.ativo).length} OLT(s) com consulta ligada${ultima ? ` · lidas ${timeAgo(ultima)}` : ""}</span>
       <button class="btn" id="onu-coletar" style="margin-left:auto" title="Lê agora as ONUs de todas as OLTs com consulta ligada">Importar das OLTs agora</button></div>
     <div class="card olt-filtros">
@@ -1806,7 +1809,7 @@ const REG_SEL = "registrar-olts";
 const regSelLer = () => { try { return JSON.parse(localStorage.getItem(REG_SEL)) || []; } catch { return []; } };
 const regSelGravar = (ids) => localStorage.setItem(REG_SEL, JSON.stringify(ids));
 async function pageRegistrar(params) {
-  view.innerHTML = `<div class="page-head"><h1>Registrar ONU</h1><span class="muted">ONUs que pediram autorização nas OLTs (autofind)</span>
+  view.innerHTML = `${onuAbas("registrar")}<div class="page-head"><h1>Registrar ONU</h1><span class="muted">ONUs que pediram autorização nas OLTs (autofind)</span>
       <div class="reg-acoes"><details class="reg-pick" id="reg-pick"><summary class="btn">OLTs…</summary><div class="reg-pick-painel"></div></details>
       <button class="btn primary" id="reg-atualizar">Atualizar</button></div></div>
     <div id="reg-lista"><div class="card"><div class="empty"><span class="ov-spinner olt-spin"></span> Carregando as OLTs…</div></div></div>`;
@@ -2016,7 +2019,7 @@ const onusTxt = (n) => `${n} ${n === 1 ? "ONU" : "ONUs"}`;
 async function pageRestaurar(params) {
   const hash = location.hash, aqui = () => location.hash === hash;
   const aberta = params.get("olt");
-  view.innerHTML = `<div class="page-head"><h1>Restaurar ONUs</h1><span class="muted" id="rst-sub"></span>
+  view.innerHTML = `${onuAbas("restaurar")}<div class="page-head"><h1>Restaurar ONUs</h1><span class="muted" id="rst-sub"></span>
       <div class="reg-acoes"><button class="btn" id="rst-copiar">Copiar agora</button></div></div>
     <div id="rst-analise"></div><div id="rst-lista"></div>`;
   let tinha = null;
@@ -2724,8 +2727,8 @@ const ROUTES = {
   atualizacoes: ["atualizacoes", "Atualizações", pageAtualizacoes],
   olts: ["olts", "OLTs", pageOlts],
   onus: ["onus", "ONUs", pageOnus],
-  registrar: ["registrar", "Registrar ONU", pageRegistrar],
-  restaurar: ["restaurar", "Restaurar ONUs", pageRestaurar],
+  registrar: ["onus", "Registrar ONU", pageRegistrar],
+  restaurar: ["onus", "Restaurar ONUs", pageRestaurar],
   backups: ["backups", "Backups", pageBackups],
   "": ["dashboard", "Dashboard", pageDashboard],
   devices: ["devices", "Dispositivos", pageDevices],
