@@ -626,6 +626,19 @@ async function lerEstado(o, forcar, vazia = o.tipo === "vsol") {
 // Chave = serial (Huawei/ZTE) ou MAC (V-SOL EPON), normalizados por normId
 // A coleta guarda o serial da Nokia sem ":" — devolvido para não ser lido como MAC quando é todo hexadecimal
 const chaveColeta = (x) => normId(x.sn && x.oltTipo === "nokia" && /^[A-Z0-9]{12}$/i.test(x.sn) ? `${x.sn.slice(0, 4)}:${x.sn.slice(4)}` : x.sn || x.mac);
+// ONU XPON que trocou de tecnologia: a OLT GPON mostra o serial e a EPON o MAC, com os mesmos 8 dígitos finais (Global Tech,
+// 04/12/2026: 8 ONUs assim e nenhuma coincidência em 900 x 787). Com mais de uma candidata, não escolhe nenhuma.
+const EPON = new Set(["vsol", "cianet_epon"]);
+const final8 = (sn) => (normId(sn).toUpperCase().match(/[0-9A-F]{8}$/) || [""])[0];
+function registradaPorFinal(o, sn) {
+  const f = final8(sn);
+  if (!f) return null;
+  const aptas = new Set(olts.listar().filter((a) => a.ativo && suportada(a) && EPON.has(a.tipo) !== EPON.has(o.tipo)).map((a) => a.id));
+  const l = [...oltcoleta.todasOnus()].filter(([, x]) => aptas.has(x.olt) && final8(chaveColeta(x)) === f);
+  return l.length === 1 ? { key: l[0][0], ...l[0][1], porFinal: true } : null;
+}
+const mesmaOnu = (reg, sn) => (x) => normId(x.sn) === normId(sn) || (!!reg.porFinal && final8(x.sn) === final8(sn));
+const avisoFinal = (oa, t, sn) => `Esta ONU aparece como ${snDeHex(t.sn) || t.sn} na OLT ${oa.descricao} e como ${sn} aqui (GPON usa o serial, EPON usa o MAC). O portal a reconheceu pelos 8 dígitos finais iguais: confira se é o mesmo cliente${t.desc ? ` (${t.desc})` : ""}.`;
 function registradasPorSn() {
   const m = new Map();
   for (const [key, x] of oltcoleta.todasOnus()) { const k = chaveColeta(x); if (k) m.set(k, { key, ...x }); }
@@ -649,8 +662,8 @@ async function naoAutorizadas(forcar = false, ids = null) {
         onus: !ehOutra(o) ? lerAutofind(await rodar(s, "display ont autofind all", { ms: 60000 }))
           : await pendentesOutra(o, s, o.tipo === "vsol" || ehVsolG(o) ? await rodar(s, "show running-config", { ms: 120000 }) : "") })));
       return { ...base, em: r.em, onus: r.onus.map((x) => {
-        const j = !ehVsolG(o) ? reg.get(normId(x.sn)) : x.antiga
-          ? { olt: o.id, oltNome: o.descricao, index: `${x.antiga.fsp}:${x.antiga.id}`, online: onlineNaColeta(o.id, `${x.antiga.fsp}:${x.antiga.id}`), descricao: x.antiga.desc, oltTipo: o.tipo } : registradaFora(x.sn, o.id);
+        const j = !ehVsolG(o) ? reg.get(normId(x.sn)) || registradaPorFinal(o, x.sn) : x.antiga
+          ? { olt: o.id, oltNome: o.descricao, index: `${x.antiga.fsp}:${x.antiga.id}`, online: onlineNaColeta(o.id, `${x.antiga.fsp}:${x.antiga.id}`), descricao: x.antiga.desc, oltTipo: o.tipo } : registradaFora(x.sn, o.id) || registradaPorFinal(o, x.sn);
         // Mesmo serial já registrado (noutra OLT ou noutra PON): a ação é "Mover"
         return { ...x, registrada: j ? { olt: j.olt, oltNome: nomes[j.olt] || j.oltNome, index: j.index, online: j.online, descricao: j.descricao || "", tipo: j.oltTipo } : null };
       }) };
@@ -896,15 +909,16 @@ async function planoVsolG(p, o, est, forcar) {
   if (!onu) throw bad(`A ONU ${p.sn} não está mais entre as pendentes da porta ${p.fsp} da OLT ${o.descricao}.`);
   const atual = onu.completar ? est.onts.find((x) => x.fsp === onu.fsp && x.id === onu.completar) : null;
   // Cadastro antigo: noutra PON desta OLT ou noutra OLT
-  const fora = onu.antiga ? null : registradaFora(onu.sn, o.id), oa = onu.antiga ? o : fora ? oltDe(fora.olt) : null;
+  const fora = onu.antiga ? null : registradaFora(onu.sn, o.id) || registradaPorFinal(o, onu.sn), oa = onu.antiga ? o : fora ? oltDe(fora.olt) : null;
   let t = null;
   if (onu.antiga) t = est.onts.find((x) => x.fsp === onu.antiga.fsp && x.id === onu.antiga.id);
-  else if (fora) { exigirSuportada(oa); t = (await lerEstado(oa, forcar)).onts.find((x) => normId(x.sn) === normId(onu.sn)); }
+  else if (fora) { exigirSuportada(oa); t = (await lerEstado(oa, forcar)).onts.find(mesmaOnu(fora, onu.sn)); }
   if (p.acao === "autorizar" && t) throw bad(`O serial ${onu.sn} já está registrado na OLT ${oa.descricao} (${t.fsp}:${t.id}): use Mover.`);
   let origem = null;
   if (p.acao === "mover" && t) {
     origem = { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: t.desc };
     if (!p.descricao) p.descricao = t.desc;
+    if (fora && fora.porFinal) avisos.push(avisoFinal(oa, t, onu.sn));
     etapas.push(await etapaRemover(oa, t));
   } else if (p.acao === "mover") { p.acao = "autorizar"; avisos.push(`${onu.sn} não tem mais cadastro antigo: será só autorizada, não há nada a remover.`); }
 
@@ -1015,7 +1029,7 @@ async function plano(d, forcar = false) {
 
   // Mover: o mesmo serial/MAC já está registrado (outra OLT ou outra PON) -> apaga lá antes, se estiver offline
   let origem = null;
-  let jaReg = registradasPorSn().get(normId(onu.sn));
+  let jaReg = registradasPorSn().get(normId(onu.sn)) || registradaPorFinal(o, onu.sn);
   // Registro velho da coleta (olt-onus.json): a ONU foi apagada desta OLT e a coleta ainda não passou.
   // Nada a remover: vira "Autorizar" (a descrição pedida na tela, que veio do registro antigo, é mantida).
   if (jaReg && jaReg.olt === o.id && !est.onts.some((x) => normId(x.sn) === normId(onu.sn))) {
@@ -1029,12 +1043,17 @@ async function plano(d, forcar = false) {
     const oa = oltDe(reg.olt);
     exigirSuportada(oa);
     const estA = oa.id === o.id ? est : await lerEstado(oa, forcar);
-    const t = estA.onts.find((x) => normId(x.sn) === normId(onu.sn));
-    if (!t) throw bad(`${onu.sn} não foi achado na configuração da OLT ${oa.descricao} (talvez já removido): use Autorizar.`);
-    if (reg.online) avisos.push(`Na última leitura a ONU estava ONLINE na OLT ${oa.descricao}: a remoção só acontece se ela estiver offline na hora.`);
-    origem = { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: t.desc };
-    if (!p.descricao) p.descricao = t.desc;
-    etapas.push(await etapaRemover(oa, t));
+    const t = estA.onts.find(mesmaOnu(reg, onu.sn));
+    if (!t) {
+      p.acao = "autorizar";
+      avisos.push(`${onu.sn} não está mais na configuração da OLT ${oa.descricao} (a lista de ONUs ainda não foi atualizada): será só autorizada, não há nada a remover.`);
+    } else {
+      if (reg.porFinal) avisos.push(avisoFinal(oa, t, onu.sn));
+      if (reg.online) avisos.push(`Na última leitura a ONU estava ONLINE na OLT ${oa.descricao}: a remoção só acontece se ela estiver offline na hora.`);
+      origem = { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: t.desc };
+      if (!p.descricao) p.descricao = t.desc;
+      etapas.push(await etapaRemover(oa, t));
+    }
   }
   const descricao = limparDesc(p.descricao || (o.tipo === "vsol" ? "" : onu.sn), o);
   const titulo = `Autorizar ${onu.sernum || onu.sn} na OLT ${o.descricao} (${p.fsp}), VLAN ${p.vlan}`;
