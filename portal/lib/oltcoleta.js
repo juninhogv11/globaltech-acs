@@ -917,15 +917,16 @@ function sinalDe(x, ant) {
 }
 
 // forcar = true (botão "Ler ONUs agora"): lê todas, sem esperar o intervalo próprio de cada tipo
-async function coletar(forcar = false) {
-  if (rodando) return;
+// ids: só estas OLTs (botão Importar com OLTs escolhidas). Devolve false se já havia uma leitura em andamento.
+async function coletar(forcar = false, ids = null) {
+  if (rodando) return false;
   load();
   const orfaos = limparOrfaos();
   if (orfaos) console.log(new Date().toISOString(), `coleta OLT: ${orfaos} registro(s) de OLT apagada removido(s)`);
   // Cada OLT tem o seu intervalo (5, 10 ou 20 min) e pode estar com a consulta desligada; o relógio passa a cada minuto
   // e só lê as que estão na hora (o "Ler ONUs agora" lê todas as ligadas)
   const naHora = olts.listar().filter((o) => {
-    if (!o.ativo) return false;
+    if (!o.ativo || (ids && !ids.includes(o.id))) return false;
     if (forcar) return true;
     const ult = db.coletas[o.id];
     if (!ult || !ult.em) return true;
@@ -935,7 +936,7 @@ async function coletar(forcar = false) {
     if (minTipo && ult.ok && ult.via !== "snmp" && desde < (minTipo - 1) * 60000) return false;
     return desde >= o.intervaloMin * 60000 - 30000;
   });
-  if (!naHora.length) return;
+  if (!naHora.length) return true;
   rodando = true;
   loadS();
   const agora = new Date().toISOString();
@@ -1195,7 +1196,7 @@ function listarOnus(f = {}, clienteDe = () => null) {
   const pagina = Math.min(Math.max(1, Number(f.pagina) || 1), paginas);
   const pons = f.olt ? [...new Set(Object.values(db.onus).filter((x) => x.olt === f.olt).map((x) => ponDoIndex(x.index, x.oltTipo)))].sort((a, b) => ordemIdx(a).localeCompare(ordemIdx(b))) : [];
   return { onus: lista.slice((pagina - 1) * porPagina, pagina * porPagina), filtradas: lista.length, pagina, paginas, porPagina,
-    todas, contagem, pons, olts: cad.map((o) => ({ id: o.id, descricao: o.descricao, ativo: o.ativo })), coletas: db.coletas };
+    todas, contagem, pons, olts: cad.map((o) => ({ id: o.id, descricao: o.descricao, ativo: o.ativo, tipoNome: o.tipoNome })), coletas: db.coletas };
 }
 
 // Série de sinal/tráfego da ONU ligada ao aparelho (para os gráficos da página do dispositivo)

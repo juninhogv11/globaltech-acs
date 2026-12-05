@@ -1614,7 +1614,7 @@ async function oltAcao(acao, o, tipos, extra) {
       toast("OLT removida.");
       if (location.hash.startsWith("#/olt/")) { location.hash = "#/olts"; return; }
     } else if (acao === "coletar") {
-      await api("/olts/coletar", { method: "POST", loading: "Lendo as ONUs nas OLTs (pode levar até 1 min)…" });
+      await api("/olts/coletar", { method: "POST", body: { olts: extra }, loading: `Lendo as ONUs ${extra.length === 1 ? "da OLT" : `de ${extra.length} OLTs`} (pode levar alguns minutos)…` });
       toast("Leitura concluída.");
     }
     route(true);
@@ -1736,7 +1736,8 @@ async function pageOnus() {
   const ini = r.filtradas ? (r.pagina - 1) * r.porPagina + 1 : 0, fim = Math.min(r.pagina * r.porPagina, r.filtradas);
   view.innerHTML = `${onuAbas("onus")}
     <div class="page-head"><h1>ONUs</h1><span class="muted">${r.todas} registrada(s) em ${r.olts.filter((o) => o.ativo).length} OLT(s) com consulta ligada${ultima ? ` · lidas ${timeAgo(ultima)}` : ""}</span>
-      <button class="btn" id="onu-coletar" style="margin-left:auto" title="Lê agora as ONUs de todas as OLTs com consulta ligada">Importar das OLTs agora</button></div>
+      <div class="reg-acoes"><details class="reg-pick" id="onu-pick"><summary class="btn">OLTs…</summary><div class="reg-pick-painel"></div></details>
+      <button class="btn primary" id="onu-coletar" title="Lê agora as ONUs das OLTs escolhidas">Importar das OLTs</button></div></div>
     <div class="card olt-filtros">
       <label>Buscar<input type="search" id="onu-q" placeholder="Descrição, SN, MAC, posição, cliente" value="${esc(onuFiltro.q)}"></label>
       <label>OLT${sel("onu-olt", onuFiltro.olt, [["", "Todas"], ...r.olts.map((o) => [o.id, o.descricao + (o.ativo ? "" : " (desligada)")])])}</label>
@@ -1774,7 +1775,7 @@ async function pageOnus() {
             <td>${x.oltTipo === "cianet_epon" && x.estado !== "online" && x.mac ? `<button class="btn sm" data-rmmac="${esc(x.olt)}|${esc(x.mac)}" title="Tira o MAC da lista de autorização da OLT (só ONU offline)">Remover</button>` : RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "vsol_gpon" ? "Reaplica os perfis e reinicia a ONU, sem apagá-la" : x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}</td></tr>`;
         }).join("")}</tbody></table></div>
         <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
-      : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar das OLTs agora\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
+      : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Escolha as OLTs e clique em \"Importar das OLTs\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
       <p class="muted" style="font-size:12px;margin:12px 0 0">As ONUs vêm da leitura automática das OLTs cadastradas (SNMP/Telnet). O sinal é o RX da ONU
         (Huawei, FiberHome, ZTE C220, V-SOL) ou o RX da ONU medido na OLT (ZTE C610, Nokia). Na Huawei, ZTE e FiberHome o sinal é lido em rodízio
         (alguns segundos por leitura, para não sobrecarregar a OLT) e pode ter até 1-2 h: passe o mouse no sinal para ver a hora.
@@ -1787,7 +1788,13 @@ async function pageOnus() {
   if ($("#onu-pon")) $("#onu-pon").addEventListener("change", (e) => aplicar({ pon: e.target.value }));
   $("#onu-ordem").addEventListener("change", (e) => aplicar({ ordem: e.target.value }));
   $("#onu-limpar").addEventListener("click", () => { onuFiltro = { q: "", olt: "", pon: "", estado: "", sinal: "", ordem: "", pagina: 1 }; route(true); });
-  $("#onu-coletar").addEventListener("click", () => oltAcao("coletar"));
+  const escolha = oltPick($("#onu-pick"), r.olts.filter((o) => o.ativo).map((o) => ({ id: o.id, nome: o.descricao, tipoNome: o.tipoNome })),
+    "importar-olts", null, r.olts.filter((o) => o.ativo).map((o) => o.id));
+  $("#onu-coletar").addEventListener("click", () => {
+    const ids = escolha();
+    if (!ids.length) return toast("Escolha em OLTs quais OLTs importar.", true);
+    oltAcao("coletar", null, null, ids);
+  });
   view.querySelectorAll("[data-chip]").forEach((b) => b.addEventListener("click", () => aplicar({ [b.dataset.chip]: onuFiltro[b.dataset.chip] === b.dataset.v ? "" : b.dataset.v })));
   view.querySelectorAll("[data-rmmac]").forEach((b) => b.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -1803,11 +1810,50 @@ async function pageOnus() {
   if (onuFiltro.q) { const i = $("#onu-q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
 
+// Caixa "OLTs ▾" com busca e "Selecionar todas" (Registrar ONU e Importar ONUs). itens: [{ id, nome, tipoNome, off }].
+// A escolha fica no navegador (chave). aoFechar(sel, mudou) roda quando a caixa fecha. Devolve () => escolha atual.
+function oltPick(pick, itens, chave, aoFechar, vazio = []) {
+  const painel = pick.querySelector(".reg-pick-painel"), ok = itens.filter((o) => !o.off);
+  let sel;
+  try { sel = JSON.parse(localStorage.getItem(chave)); } catch { sel = null; }
+  sel = (Array.isArray(sel) ? sel : vazio).filter((id) => ok.some((o) => o.id === id));
+  painel.innerHTML = `<input type="search" class="reg-pick-busca" placeholder="Buscar OLT">
+    <label class="reg-pick-item reg-pick-todas"><input type="checkbox" data-todas> <b>Selecionar todas</b> <span class="muted">(${ok.length})</span></label>
+    <div class="reg-pick-lista">${itens.map((o) => `<label class="reg-pick-item${o.off ? " off" : ""}" data-nome="${esc(o.nome.toLowerCase())}"${o.off ? ` title="${esc(o.off)}"` : ""}>
+      <input type="checkbox" value="${esc(o.id)}"${o.off ? " disabled" : ""}> <span>${esc(o.nome)}</span> <span class="muted">${esc(o.tipoNome || "")}</span></label>`).join("")}</div>`;
+  const caixas = [...painel.querySelectorAll(".reg-pick-lista input")], todasCx = painel.querySelector("[data-todas]");
+  const rotulo = () => {
+    caixas.forEach((c) => { c.checked = sel.includes(c.value); });
+    todasCx.checked = sel.length === ok.length; todasCx.indeterminate = sel.length > 0 && sel.length < ok.length;
+    pick.querySelector("summary").textContent = !sel.length ? "Escolher OLTs ▾" : sel.length === ok.length ? `Todas as OLTs (${sel.length}) ▾`
+      : sel.length === 1 ? `${ok.find((o) => o.id === sel[0]).nome} ▾` : `${sel.length} OLTs ▾`;
+  };
+  rotulo();
+  let mudou = false;
+  painel.addEventListener("change", (e) => {
+    if (e.target.matches("[data-todas]")) sel = e.target.checked ? ok.map((o) => o.id) : [];
+    else if (e.target.matches(".reg-pick-lista input")) sel = caixas.filter((c) => c.checked).map((c) => c.value);
+    localStorage.setItem(chave, JSON.stringify(sel)); rotulo(); mudou = true;
+  });
+  painel.querySelector(".reg-pick-busca").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    painel.querySelectorAll(".reg-pick-lista .reg-pick-item").forEach((l) => { l.style.display = !q || l.dataset.nome.includes(q) ? "" : "none"; });
+  });
+  pick.addEventListener("toggle", () => {
+    if (pick.open) return painel.querySelector(".reg-pick-busca").focus();
+    const m = mudou; mudou = false;
+    if (aoFechar) aoFechar(sel, m);
+  });
+  document.addEventListener("click", function fora(e) {
+    if (!document.body.contains(pick)) return document.removeEventListener("click", fora);
+    if (pick.open && !pick.contains(e.target)) pick.open = false;
+  });
+  return () => sel;
+}
+
 // ---------- Registrar ONU (Huawei, V-SOL EPON e ZTE C610): não autorizadas, Autorizar, Mover e Resync ----------
 // Só as OLTs escolhidas na caixa "OLTs" são lidas (Telnet); a escolha fica guardada no navegador.
 const REG_SEL = "registrar-olts";
-const regSelLer = () => { try { return JSON.parse(localStorage.getItem(REG_SEL)) || []; } catch { return []; } };
-const regSelGravar = (ids) => localStorage.setItem(REG_SEL, JSON.stringify(ids));
 async function pageRegistrar(params) {
   view.innerHTML = `${onuAbas("registrar")}<div class="page-head"><h1>Registrar ONU</h1><span class="muted">ONUs que pediram autorização nas OLTs (autofind)</span>
       <div class="reg-acoes"><details class="reg-pick" id="reg-pick"><summary class="btn">OLTs…</summary><div class="reg-pick-painel"></div></details>
@@ -1820,40 +1866,11 @@ async function pageRegistrar(params) {
   if (!aqui()) return;
   if (!todas.length) { $("#reg-lista").innerHTML = `<div class="card"><div class="empty">Nenhuma OLT com consulta ligada. <a href="#/olts">Cadastrar OLT</a></div></div>`; return; }
   const ok = todas.filter((o) => o.suportado);
-  let sel = regSelLer().filter((id) => ok.some((o) => o.olt === id));
   const lidas = new Map(); // olt -> resultado da última leitura (sem a chave = lendo)
-  const pick = $("#reg-pick"), painel = pick.querySelector(".reg-pick-painel");
-  painel.innerHTML = `<input type="search" class="reg-pick-busca" placeholder="Buscar OLT">
-    <label class="reg-pick-item reg-pick-todas"><input type="checkbox" data-todas> <b>Selecionar todas</b> <span class="muted">(${ok.length})</span></label>
-    <div class="reg-pick-lista">${todas.map((o) => `<label class="reg-pick-item${o.suportado ? "" : " off"}" data-nome="${esc(o.oltNome.toLowerCase())}"${o.suportado ? "" : ` title="Registrar ONU ainda não é feito para ${esc(o.tipoNome || "")}"`}>
-      <input type="checkbox" value="${esc(o.olt)}"${o.suportado ? "" : " disabled"}> <span>${esc(o.oltNome)}</span> <span class="muted">${esc(o.tipoNome || "")}</span></label>`).join("")}</div>`;
-  const caixas = [...painel.querySelectorAll(".reg-pick-lista input")], todasCx = painel.querySelector("[data-todas]");
-  const rotulo = () => {
-    caixas.forEach((c) => { c.checked = sel.includes(c.value); });
-    todasCx.checked = sel.length === ok.length; todasCx.indeterminate = sel.length > 0 && sel.length < ok.length;
-    pick.querySelector("summary").textContent = !sel.length ? "Escolher OLTs ▾" : sel.length === ok.length ? `Todas as OLTs (${sel.length}) ▾`
-      : sel.length === 1 ? `${ok.find((o) => o.olt === sel[0]).oltNome} ▾` : `${sel.length} OLTs ▾`;
-  };
-  rotulo();
-  let mudou = false;
-  painel.addEventListener("change", (e) => {
-    if (e.target.matches("[data-todas]")) sel = e.target.checked ? ok.map((o) => o.olt) : [];
-    else sel = caixas.filter((c) => c.checked).map((c) => c.value);
-    regSelGravar(sel); rotulo(); mudou = true;
-  });
-  painel.querySelector(".reg-pick-busca").addEventListener("input", (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    painel.querySelectorAll(".reg-pick-lista .reg-pick-item").forEach((l) => { l.style.display = !q || l.dataset.nome.includes(q) ? "" : "none"; });
-  });
   // Fechar a caixa (ou clicar fora) aplica a escolha: lê só as OLTs que ainda não foram lidas
-  pick.addEventListener("toggle", () => {
-    if (pick.open) return painel.querySelector(".reg-pick-busca").focus();
-    if (mudou) { mudou = false; ler(sel.filter((id) => !lidas.has(id)), false); }
-  });
-  document.addEventListener("click", function fora(e) {
-    if (!document.body.contains(pick)) return document.removeEventListener("click", fora);
-    if (pick.open && !pick.contains(e.target)) pick.open = false;
-  });
+  const escolha = oltPick($("#reg-pick"), todas.map((o) => ({ id: o.olt, nome: o.oltNome, tipoNome: o.tipoNome, off: o.suportado ? "" : `Registrar ONU ainda não é feito para ${o.tipoNome || ""}` })),
+    REG_SEL, (s, mudou) => { sel = s; if (mudou) ler(sel.filter((id) => !lidas.has(id)), false); });
+  let sel = escolha();
 
   const desenhar = () => {
     const box = $("#reg-lista");
@@ -2007,7 +2024,7 @@ function regResultado(nome, r) {
       ${e.motivo ? `<p class="reg-aviso">${esc(e.motivo)}</p>` : ""}
       <details ${e.ok ? "" : "open"}><summary>Comandos e respostas da OLT (${(e.passos || []).length})</summary>
       <pre class="script">${(e.passos || []).map((p) => `<b>&gt; ${esc(p.comando)}</b>\n${esc(p.saida || "")}${p.erro ? `\n<span style="color:#ff8a8a">${esc(p.erro)}</span>` : ""}`).join("\n\n")}</pre></details>`).join("")}
-    ${r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar das OLTs agora").</p>` : ""}
+    ${r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar das OLTs").</p>` : ""}
     <div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => dlg.remove());

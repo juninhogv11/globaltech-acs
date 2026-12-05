@@ -4,6 +4,10 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.05 — Importar ONUs das OLTs escolhidas
+- **ONUs:** o botão **Importar das OLTs** agora lê só as OLTs marcadas na caixa **OLTs ▾** (com busca e Selecionar todas), igual ao Registrar ONU. A escolha fica guardada no navegador.
+- Se já houver uma leitura em andamento, o portal avisa em vez de não fazer nada.
+
 ## v2026.12.04-5 — Atualizações em ordem
 - **Atualizações:** as versões agora são instaladas em ordem, da mais antiga para a mais nova. Só a próxima fica liberada.
 - Se uma versão falhar ao instalar, a seguinte é liberada, para o servidor não ficar preso.
