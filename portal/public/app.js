@@ -1736,8 +1736,7 @@ async function pageOnus() {
   const ini = r.filtradas ? (r.pagina - 1) * r.porPagina + 1 : 0, fim = Math.min(r.pagina * r.porPagina, r.filtradas);
   view.innerHTML = `${onuAbas("onus")}
     <div class="page-head"><h1>ONUs</h1><span class="muted">${r.todas} registrada(s) em ${r.olts.filter((o) => o.ativo).length} OLT(s) com consulta ligada${ultima ? ` · lidas ${timeAgo(ultima)}` : ""}</span>
-      <div class="reg-acoes"><details class="reg-pick" id="onu-pick"><summary class="btn">OLTs…</summary><div class="reg-pick-painel"></div></details>
-      <button class="btn primary" id="onu-coletar" title="Lê agora as ONUs das OLTs escolhidas">Importar das OLTs</button></div></div>
+      <button class="btn primary" id="onu-coletar" style="margin-left:auto" title="Lê agora as ONUs da OLT escolhida no filtro OLT (Todas = todas com consulta ligada)">${onuFiltro.olt ? "Importar desta OLT" : "Importar de todas as OLTs"}</button></div>
     <div class="card olt-filtros">
       <label>Buscar<input type="search" id="onu-q" placeholder="Descrição, SN, MAC, posição, cliente" value="${esc(onuFiltro.q)}"></label>
       <label>OLT${sel("onu-olt", onuFiltro.olt, [["", "Todas"], ...r.olts.map((o) => [o.id, o.descricao + (o.ativo ? "" : " (desligada)")])])}</label>
@@ -1775,7 +1774,7 @@ async function pageOnus() {
             <td>${x.oltTipo === "cianet_epon" && x.estado !== "online" && x.mac ? `<button class="btn sm" data-rmmac="${esc(x.olt)}|${esc(x.mac)}" title="Tira o MAC da lista de autorização da OLT (só ONU offline)">Remover</button>` : RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "vsol_gpon" ? "Reaplica os perfis e reinicia a ONU, sem apagá-la" : x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}</td></tr>`;
         }).join("")}</tbody></table></div>
         <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
-      : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Escolha as OLTs e clique em \"Importar das OLTs\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
+      : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar de todas as OLTs\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
       <p class="muted" style="font-size:12px;margin:12px 0 0">As ONUs vêm da leitura automática das OLTs cadastradas (SNMP/Telnet). O sinal é o RX da ONU
         (Huawei, FiberHome, ZTE C220, V-SOL) ou o RX da ONU medido na OLT (ZTE C610, Nokia). Na Huawei, ZTE e FiberHome o sinal é lido em rodízio
         (alguns segundos por leitura, para não sobrecarregar a OLT) e pode ter até 1-2 h: passe o mouse no sinal para ver a hora.
@@ -1788,11 +1787,11 @@ async function pageOnus() {
   if ($("#onu-pon")) $("#onu-pon").addEventListener("change", (e) => aplicar({ pon: e.target.value }));
   $("#onu-ordem").addEventListener("change", (e) => aplicar({ ordem: e.target.value }));
   $("#onu-limpar").addEventListener("click", () => { onuFiltro = { q: "", olt: "", pon: "", estado: "", sinal: "", ordem: "", pagina: 1 }; route(true); });
-  const escolha = oltPick($("#onu-pick"), r.olts.filter((o) => o.ativo).map((o) => ({ id: o.id, nome: o.descricao, tipoNome: o.tipoNome })),
-    "importar-olts", null, r.olts.filter((o) => o.ativo).map((o) => o.id));
+  // Usa o filtro OLT da página: uma OLT ou todas as com consulta ligada
   $("#onu-coletar").addEventListener("click", () => {
-    const ids = escolha();
-    if (!ids.length) return toast("Escolha em OLTs quais OLTs importar.", true);
+    const ids = onuFiltro.olt ? [onuFiltro.olt] : r.olts.filter((o) => o.ativo).map((o) => o.id);
+    if (onuFiltro.olt && !(r.olts.find((o) => o.id === onuFiltro.olt) || {}).ativo) return toast("A consulta desta OLT está desligada (ligue em OLTs).", true);
+    if (!ids.length) return toast("Nenhuma OLT com consulta ligada.", true);
     oltAcao("coletar", null, null, ids);
   });
   view.querySelectorAll("[data-chip]").forEach((b) => b.addEventListener("click", () => aplicar({ [b.dataset.chip]: onuFiltro[b.dataset.chip] === b.dataset.v ? "" : b.dataset.v })));
@@ -2024,7 +2023,7 @@ function regResultado(nome, r) {
       ${e.motivo ? `<p class="reg-aviso">${esc(e.motivo)}</p>` : ""}
       <details ${e.ok ? "" : "open"}><summary>Comandos e respostas da OLT (${(e.passos || []).length})</summary>
       <pre class="script">${(e.passos || []).map((p) => `<b>&gt; ${esc(p.comando)}</b>\n${esc(p.saida || "")}${p.erro ? `\n<span style="color:#ff8a8a">${esc(p.erro)}</span>` : ""}`).join("\n\n")}</pre></details>`).join("")}
-    ${r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar das OLTs").</p>` : ""}
+    ${r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT", na página ONUs).</p>` : ""}
     <div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => dlg.remove());

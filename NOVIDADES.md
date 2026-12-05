@@ -4,6 +4,9 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.05-2 — Importar ONUs pelo filtro OLT
+- **ONUs:** o botão de importar usa o filtro **OLT** da própria página (sem a segunda caixa de escolha). Com uma OLT escolhida: **Importar desta OLT**; com Todas: **Importar de todas as OLTs**.
+
 ## v2026.12.05 — Importar ONUs das OLTs escolhidas
 - **ONUs:** o botão **Importar das OLTs** agora lê só as OLTs marcadas na caixa **OLTs ▾** (com busca e Selecionar todas), igual ao Registrar ONU. A escolha fica guardada no navegador.
 - Se já houver uma leitura em andamento, o portal avisa em vez de não fazer nada.
