@@ -133,6 +133,7 @@ async function pageDashboard() {
   });
   view.innerHTML = `
     <div class="page-head"><h1>Monitoramento da rede</h1></div>
+    <div id="alertas-painel"></div>
     <div id="aviso-perda"></div>
     <div id="aviso-versao"></div>
     <div class="stats">
@@ -176,6 +177,7 @@ async function pageDashboard() {
     if (el) el.innerHTML = l.map((a) => `<div class="aviso-versao aviso-perda"><span><b>${esc(a.oltNome)}</b>: ${a.onus} ONUs que já eram cadastradas estão pedindo autorização. A OLT pode ter perdido os cadastros.</span>
       <a class="btn sm" href="#/restaurar?olt=${enc(a.olt)}">Restaurar</a></div>`).join("");
   }).catch(() => {});
+  alertasNoDashboard();
   loadOltTotais();
   loadRegionais();
   loadOltsPainel();
@@ -2741,7 +2743,64 @@ async function versaoNova() {
 }
 
 // ---------- Roteamento ----------
+// ---------- Alertas da rede (PON sem clientes online, falta de energia) ----------
+const ALERTA_TIPO = { pon: "PON sem clientes", energia: "Falta de energia" };
+const alertaLinha = (a) => `<div class="aviso-versao aviso-perda aviso-alerta"><span class="badge bad">${esc(ALERTA_TIPO[a.tipo] || a.tipo)}</span>
+  <span><b>${esc(a.texto)}</b> <span class="muted">· desde ${esc(fmtDate(a.inicio))} (${timeAgo(a.inicio)})</span></span>
+  <a class="btn sm" href="#/onus" data-alerta-olt="${esc(a.olt)}" data-alerta-pon="${esc(a.tipo === "pon" && a.pon !== "todas" ? a.pon : "")}">Ver ONUs</a></div>`;
+function ligarVerOnus(box) {
+  box.querySelectorAll("[data-alerta-olt]").forEach((b) => b.addEventListener("click", () => { onuFiltro = { ...onuFiltro, q: "", estado: "", sinal: "", olt: b.dataset.alertaOlt, pon: b.dataset.alertaPon, pagina: 1 }; }));
+}
+function marcarNavAlerta(n) {
+  const el = $("#nav-alerta");
+  if (el) { el.hidden = !n; el.textContent = n; }
+}
+async function alertasNoDashboard() {
+  try {
+    const r = await api("/alertas");
+    marcarNavAlerta(r.ativos.length);
+    const box = $("#alertas-painel");
+    if (!box) return;
+    box.innerHTML = r.ativos.map(alertaLinha).join("");
+    ligarVerOnus(box);
+  } catch {}
+}
+async function pageAlertas() {
+  const r = await api("/alertas");
+  marcarNavAlerta(r.ativos.length);
+  const c = r.config;
+  view.innerHTML = `<div class="page-head"><h1>Alertas</h1><span class="muted">calculados a cada leitura das OLTs; os ativos aparecem também no Dashboard</span></div>
+    <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Quais alertas mostrar</h2></div>
+      <div class="alerta-cfg">
+        <label class="alerta-chave"><input type="checkbox" id="al-pon" ${c.pon ? "checked" : ""}> <b>PON sem clientes online</b>
+          <span class="muted">Uma porta PON que tinha cliente online ficou com 0 online (possível rompimento de fibra ou falta de energia).</span></label>
+        <label class="alerta-num">Só PONs com pelo menos <input type="number" id="al-ponmin" min="1" max="128" value="${c.ponMin}"> cliente(s) cadastrado(s)</label>
+        <label class="alerta-chave"><input type="checkbox" id="al-energia" ${c.energia ? "checked" : ""}> <b>Falta de energia na região</b>
+          <span class="muted">Muitas ONUs da mesma OLT caíram por falta de energia (dying gasp) de uma leitura para a outra.</span></label>
+        <label class="alerta-num">Alertar com <input type="number" id="al-enmin" min="2" max="500" value="${c.energiaMin}"> ou mais quedas por energia numa leitura</label>
+        <div><button class="btn primary" id="al-salvar">Salvar</button></div>
+      </div></div>
+    <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Ativos</h2><span class="muted">${r.ativos.length}</span></div>
+      <div id="al-ativos">${r.ativos.length ? r.ativos.map(alertaLinha).join("") : `<div class="empty">Nenhum alerta agora.</div>`}</div></div>
+    <div class="card"><div class="card-head"><h2>Encerrados</h2><span class="muted">últimos 50</span></div>
+      ${r.historico.length ? `<div class="table-wrap"><table><thead><tr><th>Alerta</th><th>Início</th><th>Fim</th><th>Por quê</th></tr></thead><tbody>
+        ${r.historico.map((a) => `<tr><td><span class="badge">${esc(ALERTA_TIPO[a.tipo] || a.tipo)}</span> ${esc(a.texto)}</td><td>${esc(fmtDate(a.inicio))}</td><td>${esc(fmtDate(a.fim))}</td><td>${esc(a.motivo || "")}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">Nenhum alerta encerrado ainda.</div>`}</div>`;
+  ligarVerOnus(view);
+  $("#al-salvar").addEventListener("click", async () => {
+    try {
+      await api("/alertas/config", { method: "POST", body: { pon: $("#al-pon").checked, energia: $("#al-energia").checked,
+        ponMin: Number($("#al-ponmin").value), energiaMin: Number($("#al-enmin").value) }, loading: "Salvando…" });
+      toast("Alertas salvos.");
+      route(true);
+    } catch (e) { toast(e.message, true); }
+  });
+  clearInterval(pageTimer);
+  pageTimer = setInterval(() => { if (location.hash.startsWith("#/alertas")) route(true); }, 60000);
+}
+
 const ROUTES = {
+  alertas: ["alertas", "Alertas", pageAlertas],
   conferir: ["conferir", "Conferir instalação", pageConferir],
   atualizacoes: ["atualizacoes", "Atualizações", pageAtualizacoes],
   olts: ["olts", "OLTs", pageOlts],

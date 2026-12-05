@@ -20,7 +20,8 @@ const oltperfis = require("./lib/oltperfis");
 const oltregistro = require("./lib/oltregistro");
 const onunomes = require("./lib/onunomes");
 const onurestaurar = require("./lib/onurestaurar");
-if (!env.VERIFICAR) { oltcoleta.iniciar(() => devices.all()); onunomes.iniciar(); onurestaurar.iniciar(); }
+const alertas = require("./lib/alertas");
+if (!env.VERIFICAR) { oltcoleta.iniciar(() => devices.all()); onunomes.iniciar(); onurestaurar.iniciar(); alertas.iniciar(); }
 const assistente = require("./lib/assistente");
 const atualizacao = require("./lib/atualizacao");
 const conferir = require("./lib/conferir");
@@ -514,6 +515,9 @@ api.post("/api/registro/executar", async (req, res) => demorado(res, oltregistro
 // Restaurar ONUs em massa: cópia diária por OLT/PON, o que dá para restaurar e o recadastro em lotes
 api.get("/api/restaurar", (req, res) => res.json(onurestaurar.situacao()));
 api.get("/api/restaurar/avisos", (req, res) => res.json(onurestaurar.avisos()));
+// Alertas da rede (PON sem clientes online, falta de energia): lista e chaves liga/desliga
+api.get("/api/alertas", (req, res) => res.json(alertas.lista()));
+api.post("/api/alertas/config", (req, res) => res.json(alertas.configurar(req.body || {})));
 api.post("/api/restaurar/copiar", (req, res) => {
   const id = (req.body || {}).olt;
   onurestaurar.copiarTodas(id ? [String(id)] : olts.listar().map((o) => o.id));

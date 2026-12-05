@@ -917,6 +917,10 @@ function sinalDe(x, ant) {
 }
 
 // forcar = true (botão "Ler ONUs agora"): lê todas, sem esperar o intervalo próprio de cada tipo
+// Quem quer saber de cada leitura de OLT (alertas.js): fn(olt, antes = chave -> registro anterior, depois = registros novos)
+const ouvintes = [];
+const aoColetar = (fn) => ouvintes.push(fn);
+
 // ids: só estas OLTs (botão Importar com OLTs escolhidas). Devolve false se já havia uma leitura em andamento.
 async function coletar(forcar = false, ids = null) {
   if (rodando) return false;
@@ -993,11 +997,12 @@ async function coletar(forcar = false, ids = null) {
           if (o.tipo === "cianet_epon" && x.online && rxAcs[key] != null && !(x.medida && x.medida.rx != null)) x.medida = { ...(x.medida || {}), rx: rxAcs[key], lado: "onu" };
           registrarSerie(key, agora, x);
         }
-        const vistos = new Set();
+        const vistos = new Set(), antes = {};
         for (const x of onus) {
           const key = `${o.id}|${x.index}`;
           vistos.add(key);
           const ant = db.onus[key];
+          antes[key] = ant;
           const h = (db.historico[key] = db.historico[key] || []);
           // Transição online -> offline: registra a queda (hora da OLT quando houver, senão a da coleta)
           if (ant && ant.online && !x.online) h.push({ caiu: x.ultimaQueda || agora, voltou: null, motivo: x.motivo || x.estadoOlt, causa: x.causa, fonte: "coleta" });
@@ -1019,6 +1024,8 @@ async function coletar(forcar = false, ids = null) {
         }
         // ONUs que sumiram da OLT
         for (const key of Object.keys(db.onus)) if (key.startsWith(o.id + "|") && !vistos.has(key)) delete db.onus[key];
+        const depois = onus.map((x) => db.onus[`${o.id}|${x.index}`]);
+        for (const fn of ouvintes) { try { fn(o, antes, depois); } catch (e) { console.error("coleta OLT: alertas:", e.message); } }
         Object.assign(c, { ok: true, onus: onus.length, online: onus.filter((x) => x.online).length,
           energia: onus.filter((x) => x.causa === "energia").length, fibra: onus.filter((x) => x.causa === "fibra").length, ...extra });
       } catch (e) { c.erro = e.message; }
@@ -1222,4 +1229,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };
+module.exports = { aoColetar, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };

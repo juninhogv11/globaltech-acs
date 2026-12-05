@@ -643,3 +643,13 @@ tr.olt-vazio td { opacity: .55; }
 .rst-nao { margin-top: 12px; font-size: 14px; }
 .rst-barra { height: 10px; border-radius: 6px; background: var(--border); overflow: hidden; margin: 8px 0 12px; }
 .rst-barra i { display: block; height: 100%; background: var(--good); transition: width .4s; }
+
+/* Alertas da rede */
+.nav-alerta { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--bad, #e03a3a); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; margin-left: 6px; }
+.nav-alerta[hidden] { display: none; }
+.aviso-alerta .badge { flex: none; }
+.alerta-cfg { display: grid; gap: 12px; }
+.alerta-chave { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; cursor: pointer; }
+.alerta-chave .muted { grid-column: 2; font-size: 13px; }
+.alerta-num { display: flex; align-items: center; gap: 8px; margin-left: 26px; font-size: 14px; }
+.alerta-num input { width: 80px; }
