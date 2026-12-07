@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.07-6 — Wi-Fi com Band Steering ligado (XX530v)
+
+- **Restauração do Wi-Fi (após reset e na tag `WAN_SERVICO`):** com o **Band Steering** ligado o roteador usa um nome só
+  para 2.4 e 5 GHz, e a rede ficava com o nome da 5 GHz nas duas. Agora, quando a cópia tem um nome por faixa
+  (ex.: "rede" e "rede-5G"), o ACS desliga o Band Steering e grava os dois nomes.
+
 ## v2026.12.07-5 — Wi-Fi junto com a WAN de serviço
 
 - **Tag `WAN_SERVICO`:** depois da WAN de serviço ligada (`WAN_SERVICO_OK`), o ACS configura também o Wi-Fi principal

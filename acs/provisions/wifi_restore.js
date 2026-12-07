@@ -152,6 +152,19 @@ const fwM = String(um(fwW) || "").match(/^\S+\s+(\d+)\.(\d+)\./);
 const exigeForte = String(um(pcW) || "") === "XX530v" && !!fwM && (Number(fwM[1]) > 3 || (Number(fwM[1]) === 3 && Number(fwM[2]) >= 2));
 const senhaForte = (p) => /[A-Z]/.test(p) && /[a-z]/.test(p) && /[0-9]/.test(p);
 
+// Band Steering ligado (XX530v): o roteador usa um nome só para as duas faixas e o último gravado vence. Se a cópia
+// tem nomes diferentes por faixa (ex.: "rede" e "rede-5G"), desliga para ficar igual ao cadastro (escolha do provedor).
+// Em dois passos: ao desligar, o roteador renomeia a 5 GHz sozinho (nome + "_5G") por cima do que vier no mesmo comando.
+// Esta rodada só desliga; o GenieACS roda o script de novo na mesma sessão e aí os nomes são gravados.
+const vaiGravar = (b) => { const w = saved.wifi[b]; return !!(w && w.ssid && w.pass && prim[b].apPath && isDefault(prim[b].ssid) && (!exigeForte || senhaForte(String(w.pass)))); };
+const nomes = Object.keys(prim).filter(vaiGravar).map((b) => String(saved.wifi[b].ssid));
+const steer = declare("Device.WiFi.X_TP_BandSteering.Enable", {value: now});
+if (steer.size && String(um(steer)) === "true" && new Set(nomes).size > 1) {
+  declare("Device.WiFi.X_TP_BandSteering.Enable", {value: now}, {value: [false, "xsd:boolean"]});
+  log(">>> [WIFI] Band Steering desligado: a cópia tem um nome por faixa (" + nomes.join(" / ") + ")");
+  return;
+}
+
 const restaurados = [];
 const fracas = [];
 for (const b of Object.keys(prim)) {
