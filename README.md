@@ -157,6 +157,8 @@ No portal, `SISTEMA_NOME` muda o nome mostrado ("Cliente Hubsoft", "Erro no Hubs
 | `04_WIFI_RESTORE` (canal `wifi`) | tag `BOOTSTRAP_PENDING` | só se o Wi-Fi voltou ao padrão `TP-Link_XXXX`: grava nome e senha guardados (portal ou SGP) |
 | `05_BOOTSTRAP_DONE` (canal `bootstrap`) | `2 PERIODIC` com `BOOTSTRAP_PENDING` | tira a marca `BOOTSTRAP_PENDING` no primeiro inform periódico, fora da sessão do BOOTSTRAP |
 | `06_REBOOT_PERIODICO` (canal `reboot`) | `2 PERIODIC`, sem `BOOTSTRAP_PENDING` e sem tag `SEM_REBOOT` | entre 03:00 e 05:00 (Brasília) reinicia quem está ligado há **48 h ou mais**; cada equipamento tem seu minuto na janela (calculado pelo ID) para não reiniciarem todos juntos; não repete se o ACS já pediu reboot nas últimas 20 h |
+| `07_WAN_SERVICO` (canal `wan`) | tag `WAN_SERVICO`, sem `WAN_SERVICO_OK`/`ERRO_WAN_SERVICO` | só XX530v: cria a WAN IPoE (DHCP) na VLAN de serviço (400 + nº da PON, pelo portal), gerência vira TR069, 1 reboot; termina em `WAN_SERVICO_OK` ou `ERRO_WAN_SERVICO` |
+| `08_WAN_SERVICO_WIFI` (canal `wifi_servico`) | tag `WAN_SERVICO_OK`, sem `WAN_SERVICO_WIFI`/`WIFI_SENHA_FRACA` | `wifi_restore` com a mesma regra (só Wi-Fi de fábrica `TP-Link_XXXX`; cópia do portal, senão SGP/Hubsoft); marca `WAN_SERVICO_WIFI`; sem cópia tenta de novo a cada contato |
 | `default` | todo inform | leitura periódica (IP, sinal óptico RX/TX, Wi-Fi, hosts) e virtual parameters |
 | `inform` | `2 PERIODIC` | intervalo de inform, NTP, atualização diária da árvore |
 

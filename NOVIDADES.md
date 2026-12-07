@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.07-5 — Wi-Fi junto com a WAN de serviço
+
+- **Tag `WAN_SERVICO`:** depois da WAN de serviço ligada (`WAN_SERVICO_OK`), o ACS configura também o Wi-Fi principal
+  (nome e senha) com a cópia guardada no portal ou, se não houver, com a do sistema de gestão (SGP ou Hubsoft).
+  - Só grava se o Wi-Fi estiver no padrão de fábrica (`TP-Link_XXXX`); Wi-Fi já personalizado fica como está.
+  - Terminou: tag `WAN_SERVICO_WIFI`. Senha da cópia fraca para o firmware 3.2: tag `WIFI_SENHA_FRACA` (aviso no portal).
+  - Sem cópia em lugar nenhum: tenta de novo a cada contato do aparelho (ex.: cliente ainda não cadastrado).
+
 ## v2026.12.07-4 — Correção na WAN de serviço pelo ACS (2)
 
 - **Tag `WAN_SERVICO`:** a primeira rodada de cada sessão do aparelho achava que o portal não tinha a ONU (a resposta do

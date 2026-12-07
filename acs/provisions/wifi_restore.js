@@ -1,11 +1,17 @@
 // Restaura o Wi-Fi principal (nome e senha) depois de um reset de fábrica.
 // Roda pelo preset 04_WIFI_RESTORE enquanto existir a tag BOOTSTRAP_PENDING (marcada pela provision "bootstrap").
 // Só grava se o Wi-Fi estiver no padrão de fábrica (TP-Link_XXXX): um BOOTSTRAP sem reset não altera nada.
+// Também roda pelo preset 08_WAN_SERVICO_WIFI (args ["servico"]), depois da WAN de serviço (tag WAN_SERVICO_OK): mesma
+// regra, e no fim marca WAN_SERVICO_WIFI. Sem cópia guardada não marca: tenta de novo a cada contato (ex.: o cliente
+// ainda não foi cadastrado no sistema de gestão).
 const now = Date.now();
+const SERVICO = typeof args !== "undefined" && args && args[0] === "servico";
 
-function encerrar(msg) {
-  log(">>> [WIFI] " + msg);
-  // Não mexe em tags: a marca é tirada pelo preset 05_BOOTSTRAP_DONE (evita preset_loop)
+function encerrar(msg, semCopia) {
+  if (SERVICO) msg = msg.replace(/^BOOTSTRAP sem reset de fábrica/, "Wi-Fi já personalizado").replace(/^Reset de fábrica detectado/, "Wi-Fi de fábrica");
+  log(">>> [WIFI" + (SERVICO ? " WAN_SERVICO" : "") + "] " + msg);
+  // No BOOTSTRAP não mexe em tags: a marca é tirada pelo preset 05_BOOTSTRAP_DONE (evita preset_loop)
+  if (SERVICO && !semCopia) declare("Tags.WAN_SERVICO_WIFI", null, {value: true});
 }
 
 const serialObj = declare("DeviceID.SerialNumber", {value: 1});
@@ -79,7 +85,7 @@ if (!declare("Device.WiFi.SSID.*.SSID", {value: 1}).size) {
   }
   const saved = copiaGuardada();
   if (!saved) {
-    encerrar("Reset de fábrica detectado em " + serial + " [" + vistos + "], mas não há Wi-Fi guardado no portal nem no sistema de gestão");
+    encerrar("Reset de fábrica detectado em " + serial + " [" + vistos + "], mas não há Wi-Fi guardado no portal nem no sistema de gestão", true);
     return;
   }
   const restaurados = [];
@@ -133,7 +139,7 @@ if (!resetado) {
 
 const saved = copiaGuardada();
 if (!saved) {
-  encerrar("Reset de fábrica detectado em " + serial + ", mas não há Wi-Fi guardado no portal nem no sistema de gestão");
+  encerrar("Reset de fábrica detectado em " + serial + ", mas não há Wi-Fi guardado no portal nem no sistema de gestão", true);
   return;
 }
 
