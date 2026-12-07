@@ -27,7 +27,11 @@ if (TR181_MODELS.indexOf(pc) < 0) {
 
 // VLAN de serviço pelo portal (OLT e PON onde a ONU está)
 let info = null;
-try { info = JSON.parse(ext("wifibackup", "onu", devId) || "null"); } catch (e) { info = null; }
+// Serial e MAC vão junto: o portal acha a ONU sem consultar a NBI (consulta lenta = resposta diferente entre as revisões da
+// sessão, porque o GenieACS chama a extensão de novo a cada revisão -> too_many_commits)
+const serial = String(um(declare("DeviceID.SerialNumber", {value: 1})) || "");
+const mac = String(um(declare("VirtualParameters.MAC", {value: 1})) || "");
+try { info = JSON.parse(ext("wifibackup", "onu", devId, serial, mac) || "null"); } catch (e) { info = null; }
 const VLAN = info && Number(info.vlan);
 if (!VLAN) {
   // Sem tag: tenta de novo no próximo contato (ex.: a OLT ainda não foi lida)

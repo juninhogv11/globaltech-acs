@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.07-3 — Correção na WAN de serviço pelo ACS
+
+- **Tag `WAN_SERVICO`:** a consulta da VLAN ao portal às vezes demorava e a resposta variava dentro da mesma sessão do
+  aparelho, o que podia dar a falha `too_many_commits`. Agora o ACS manda o serial e o MAC junto e o portal responde na hora.
+
 ## v2026.12.07-2 — WAN de serviço IPoE com VLAN pelo ACS (XX530v)
 
 - **Nova tag `WAN_SERVICO`:** colocada no aparelho (XX530v), faz o ACS criar a WAN de Internet IPoE (DHCP) na VLAN de

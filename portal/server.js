@@ -650,9 +650,16 @@ const server = http.createServer(async (req, res) => {
     if (wv) {
       const ip = String(req.ip || "").replace(/^::ffff:/, "");
       if (req.method !== "GET" || !WIFI_BACKUP_ALLOW.includes(ip)) return res.status(403).json({ error: "Proibido" });
-      let doc;
-      try { doc = await nbi.device(decodeURIComponent(wv[1])); } catch { return res.status(404).json({ error: "Aparelho não encontrado" }); }
-      const v = wanservico.vlanDaOnu(oltcoleta.acharOnu(devices.normalize(doc)));
+      // A provision manda serial e MAC; sem eles (provision antiga) busca só esses campos na NBI (o documento inteiro é lento)
+      const q = new URL(req.url, "http://localhost").searchParams;
+      let ap = { serial: String(q.get("serial") || "").slice(0, 64), mac: String(q.get("mac") || "").slice(0, 32) };
+      if (!ap.serial && !ap.mac) {
+        let docs;
+        try { docs = await nbi.devices({ _id: decodeURIComponent(wv[1]) }, "_id,_deviceId,VirtualParameters.MAC"); } catch { docs = []; }
+        if (!docs || !docs[0]) return res.status(404).json({ error: "Aparelho não encontrado" });
+        ap = devices.normalize(docs[0]);
+      }
+      const v = wanservico.vlanDaOnu(oltcoleta.acharOnu(ap));
       if (!v) return res.status(404).json({ error: "ONU do aparelho não encontrada nas OLTs" });
       return res.json(v);
     }
