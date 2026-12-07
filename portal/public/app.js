@@ -625,7 +625,9 @@ function bindWifiEdit(id) {
           ${w.bands.map((b) => `<div class="photo-form" style="background:var(--panel)">
             <b>${esc(b.band)}</b>
             <label>Nome da rede (SSID)<input name="ssid-${esc(b.band)}" value="${esc(b.ssid)}" maxlength="32" required></label>
-            <label>Nova senha<input name="pass-${esc(b.band)}" type="password" minlength="8" maxlength="63" autocomplete="new-password" placeholder="em branco = manter"></label>
+            <label>Nova senha<input name="pass-${esc(b.band)}" type="password" minlength="8" maxlength="63" autocomplete="new-password" placeholder="em branco = manter"
+              ${w.senhaForte ? `pattern="(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9]).{8,63}" title="Este firmware exige letra maiúscula, letra minúscula e número"` : ""}></label>
+            ${w.senhaForte ? `<span class="muted">Este firmware exige letra maiúscula, minúscula e número.</span>` : ""}
           </div>`).join("")}
         </div>
         <label class="muted"><input type="checkbox" id="wifi-show"> mostrar senhas digitadas</label>
@@ -788,6 +790,9 @@ async function pageDevice(id) {
     <div class="card diag-card" id="ev-card"><div class="card-head"><h2>Quedas e reinícios</h2><span class="muted">carregando…</span></div></div>
     <div class="card diag-card" id="sinal-card"><div class="card-head"><h2>Tráfego e sinal</h2><span class="muted">carregando…</span></div></div>
     ${speedSection(st, d.online)}
+    ${d.tags.includes("WIFI_SENHA_FRACA") ? `<div class="aviso-versao aviso-perda" style="margin-bottom:16px"><span><b>Wi-Fi não restaurado após o reset:</b>
+      a senha guardada não tem letra maiúscula, minúscula e número, e o firmware deste roteador recusa. Combine uma senha nova
+      com o cliente e grave em "Alterar Wi-Fi" (o aviso sai sozinho).</span></div>` : ""}
     ${lanSection(lan, d.online)}`;
   loadDiagnostico(id);
   loadEventos(id);

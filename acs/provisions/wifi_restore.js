@@ -137,16 +137,33 @@ if (!saved) {
   return;
 }
 
+// Firmware novo do XX530v (3.2.x, ex.: "0.8.0 3.2.2 v60dc.0 Build 260506") recusa senha sem letra maiúscula, minúscula
+// e número (fault 9007, que repetiria a cada inform). Com senha fraca não grava nada na faixa e marca WIFI_SENHA_FRACA:
+// o técnico combina uma senha nova com o cliente pelo portal (mesma regra em portal/lib/lan.js).
+const pcW = declare("DeviceID.ProductClass", {value: 1});
+const fwW = declare("Device.DeviceInfo.SoftwareVersion", {value: 1});
+const fwM = String(um(fwW) || "").match(/^\S+\s+(\d+)\.(\d+)\./);
+const exigeForte = String(um(pcW) || "") === "XX530v" && !!fwM && (Number(fwM[1]) > 3 || (Number(fwM[1]) === 3 && Number(fwM[2]) >= 2));
+const senhaForte = (p) => /[A-Z]/.test(p) && /[a-z]/.test(p) && /[0-9]/.test(p);
+
 const restaurados = [];
+const fracas = [];
 for (const b of Object.keys(prim)) {
   const w = saved.wifi[b];
   if (!w || !w.ssid || !w.pass || !prim[b].apPath || !isDefault(prim[b].ssid)) continue;
+  if (exigeForte && !senhaForte(String(w.pass))) {
+    fracas.push(b + " \"" + w.ssid + "\"");
+    continue;
+  }
   declare(prim[b].ssidPath + "SSID", {value: now}, {value: [String(w.ssid), "xsd:string"]});
   declare(prim[b].apPath + "Security.KeyPassphrase", {value: now}, {value: [String(w.pass), "xsd:string"]});
   // Não registra a senha no log
   restaurados.push(b + " \"" + w.ssid + "\"");
 }
 
+declare("Tags.WIFI_SENHA_FRACA", null, {value: fracas.length > 0});
+if (fracas.length) encerrar("Senha guardada recusada por este firmware (precisa de maiúscula, minúscula e número), Wi-Fi não restaurado: " + fracas.join(", "));
 encerrar(restaurados.length
   ? "Wi-Fi restaurado (" + saved.source + "): " + restaurados.join(", ")
+  : fracas.length ? "Nada restaurado: o técnico precisa combinar uma senha nova com o cliente (tag WIFI_SENHA_FRACA)"
   : "Cópia encontrada (" + saved.source + "), mas sem nome e senha completos para as faixas resetadas");

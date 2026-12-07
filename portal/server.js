@@ -246,6 +246,7 @@ api.get("/api/devices/:id/wifi", async (req, res) => {
   res.json({
     supported: true,
     bands: Object.entries(prim).map(([band, p]) => ({ band, ssid: p.ssid, ok: !!p.apPath })),
+    senhaForte: lan.exigeSenhaForte(doc),
     backup: wifibackup.summary(serial),
   });
 });
@@ -269,13 +270,19 @@ api.post("/api/devices/:id/wifi", async (req, res) => {
     const pass = String(w.pass || "");
     if (ssid.length < 1 || ssid.length > 32) return res.status(400).json({ error: `Nome da rede ${band} precisa ter de 1 a 32 caracteres.` });
     if (pass && (pass.length < 8 || pass.length > 63)) return res.status(400).json({ error: `A senha ${band} precisa ter de 8 a 63 caracteres.` });
+    if (pass && lan.exigeSenhaForte(doc) && !lan.senhaForte(pass)) return res.status(400).json({ error: `A senha ${band} foi recusada: ${lan.SENHA_FORTE_MSG}.` });
     if (ssid !== p.ssid) params.push([p.ssidPath + "SSID", ssid, "xsd:string"]);
     if (pass) for (const pp of p.passParams || [p.apPath + "Security.KeyPassphrase"]) params.push([pp, pass, "xsd:string"]);
     toSave[band] = { ssid, pass };
   }
   if (!params.length) return res.status(400).json({ error: "Nada para alterar." });
   const r = await nbi.task(req.params.id, { name: "setParameterValues", parameterValues: params }, 20000);
-  const { serial, sgpContrato } = devices.normalize(doc);
+  const { serial, sgpContrato, tags } = devices.normalize(doc);
+  // Senha nova gravada: tira o aviso de senha fraca deixado pela restauração após reset
+  if (r.status === 200 && Object.values(toSave).some((w) => w.pass) && (tags || []).includes("WIFI_SENHA_FRACA")) {
+    await nbi.removeTag(req.params.id, "WIFI_SENHA_FRACA").catch(() => {});
+    devices.invalidate();
+  }
   const salvo = wifibackup.put(serial, toSave, req.user.user);
   // Não registra senhas: só quais faixas foram alteradas
   console.log(new Date().toISOString(), `wifi alterado em ${req.params.id} (${Object.keys(toSave).join(", ")}) por ${req.user.user}`);

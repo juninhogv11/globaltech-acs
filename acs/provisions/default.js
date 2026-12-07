@@ -30,16 +30,8 @@ if (isIGD) {
 // ==========================================
 // 3. CREDENCIAIS CONNECTION REQUEST (SUMMON)
 // ==========================================
-const CR_USER = "{{CR_USER}}";
-const CR_PASS = "{{CR_PASS}}";
-
-if (isIGD) {
-  declare("InternetGatewayDevice.ManagementServer.ConnectionRequestUsername", {value: hourly}, {value: CR_USER});
-  declare("InternetGatewayDevice.ManagementServer.ConnectionRequestPassword", {value: hourly}, {value: CR_PASS});
-} else {
-  declare("Device.ManagementServer.ConnectionRequestUsername", {value: hourly}, {value: CR_USER});
-  declare("Device.ManagementServer.ConnectionRequestPassword", {value: hourly}, {value: CR_PASS});
-}
+// Usuário e senha ficam só com a provision "inform" (ID do aparelho + senha aleatória).
+// Gravar aqui também fazia as duas brigarem na mesma sessão e dava preset_loop.
 
 // ==========================================
 // 4. LEITURA PERIÓDICA TR-098 (IGD)

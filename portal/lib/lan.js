@@ -280,6 +280,17 @@ function lanInfo(doc) {
   return info;
 }
 
+// Firmware novo do XX530v (3.2.x, ex.: "0.8.0 3.2.2 v60dc.0 Build 260506") só aceita senha de Wi-Fi com letra maiúscula,
+// minúscula e número (testado em 07/12/2026: senha fraca volta fault 9007). O 3.1.x não foi testado: fica sem a regra.
+// Mesma regra na provision wifi_restore.
+const SENHA_FORTE_MSG = "este firmware exige senha com letra maiúscula, letra minúscula e número";
+function exigeSenhaForte(doc) {
+  const pc = String(get(doc, "_deviceId._ProductClass") || "");
+  const m = String(v(get(doc, "Device.DeviceInfo"), "SoftwareVersion") || "").match(/^\S+\s+(\d+)\.(\d+)\./);
+  return pc === "XX530v" && !!m && (Number(m[1]) > 3 || (Number(m[1]) === 3 && Number(m[2]) >= 2));
+}
+const senhaForte = (p) => /[A-Z]/.test(p) && /[a-z]/.test(p) && /[0-9]/.test(p);
+
 // Objetos que o botão "Ler Wi-Fi e LAN" atualiza no equipamento
 function readObjects(doc) {
   return doc.Device
@@ -348,4 +359,4 @@ function wifiPrimary(doc) {
   return prim;
 }
 
-module.exports = { lanInfo, readObjects, channelChange, wifiPrimary };
+module.exports = { lanInfo, readObjects, channelChange, wifiPrimary, exigeSenhaForte, senhaForte, SENHA_FORTE_MSG };

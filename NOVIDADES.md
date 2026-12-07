@@ -4,6 +4,21 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.07 — Falha preset_loop, chamar agora após reset e senha de Wi-Fi no firmware novo do XX530v
+
+- **Falha `preset_loop` (canais default, inform e reboot):** acontecia em aparelho ainda não provisionado (ex.: sem contrato
+  no sistema de gestão), porque três provisions gravavam usuário e senha diferentes do "chamar agora" (Connection Request)
+  na mesma sessão. Agora só a provision `inform` grava (ID do aparelho e senha própria).
+- **"Chamar agora" depois de um reset de fábrica:** o aparelho volta com usuário e senha de fábrica e o ACS ficava até um
+  dia sem conseguir chamá-lo. Agora a `inform` regrava no primeiro contato depois do reset.
+- **Senha de Wi-Fi no firmware novo do XX530v (3.2.x, ex.: Build 260506):** esse firmware só aceita senha com **letra
+  maiúscula, letra minúscula e número**.
+  - Restauração após reset: se a senha guardada não seguir essa regra, o ACS não grava o Wi-Fi (antes ficava falhando a
+    cada contato) e marca a tag `WIFI_SENHA_FRACA`. A página do aparelho mostra o aviso: combine uma senha nova com o
+    cliente e grave em **Alterar Wi-Fi** (o aviso sai sozinho).
+  - **Alterar Wi-Fi:** nesses aparelhos o portal avisa a regra e recusa senha fraca antes de mandar ao roteador.
+  - O firmware 3.1.x continua como antes.
+
 ## v2026.12.05-3 — Menu Alertas
 - **Novo menu Alertas**, com os ativos também no topo do **Dashboard** (botão **Ver ONUs** abre a lista filtrada na OLT/PON):
   - **PON sem clientes:** uma PON que tinha cliente online ficou com 0 online (possível rompimento ou falta de energia).
