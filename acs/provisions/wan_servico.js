@@ -31,7 +31,9 @@ let info = null;
 // sessão, porque o GenieACS chama a extensão de novo a cada revisão -> too_many_commits)
 const serial = String(um(declare("DeviceID.SerialNumber", {value: 1})) || "");
 const mac = String(um(declare("VirtualParameters.MAC", {value: 1})) || "");
-try { info = JSON.parse(ext("wifibackup", "onu", devId, serial, mac) || "null"); } catch (e) { info = null; }
+// ext() fora do try: na 1ª vez ele lança um aviso interno do GenieACS ("rodando a extensão, repita o script")
+const resp = ext("wifibackup", "onu", devId, serial, mac);
+try { info = JSON.parse(resp || "null"); } catch (e) { info = null; }
 const VLAN = info && Number(info.vlan);
 if (!VLAN) {
   // Sem tag: tenta de novo no próximo contato (ex.: a OLT ainda não foi lida)

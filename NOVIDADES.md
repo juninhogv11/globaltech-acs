@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.07-4 — Correção na WAN de serviço pelo ACS (2)
+
+- **Tag `WAN_SERVICO`:** a primeira rodada de cada sessão do aparelho achava que o portal não tinha a ONU (a resposta do
+  portal ainda não tinha chegado). Agora o ACS espera a resposta antes de decidir.
+
 ## v2026.12.07-3 — Correção na WAN de serviço pelo ACS
 
 - **Tag `WAN_SERVICO`:** a consulta da VLAN ao portal às vezes demorava e a resposta variava dentro da mesma sessão do
