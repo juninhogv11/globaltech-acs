@@ -15,6 +15,7 @@ const backup = require("./lib/backup");
 const diagnostico = require("./lib/diagnostico");
 const olts = require("./lib/olts");
 const oltcoleta = require("./lib/oltcoleta");
+const wanservico = require("./lib/wanservico");
 const oltdetalhe = require("./lib/oltdetalhe");
 const oltperfis = require("./lib/oltperfis");
 const oltregistro = require("./lib/oltregistro");
@@ -642,6 +643,18 @@ const server = http.createServer(async (req, res) => {
       const e = wifibackup.get(decodeURIComponent(wb[1]));
       if (!e) return res.status(404).json({ error: "Sem cópia" });
       return res.json({ source: "portal", wifi: e.wifi, at: e.at });
+    }
+
+    // VLAN de serviço da ONU do aparelho para a provision wan_servico (extensão "wifibackup", só o IP do ACS)
+    const wv = pathname.match(/^\/internal\/onu\/([A-Za-z0-9_.%-]{1,128})$/);
+    if (wv) {
+      const ip = String(req.ip || "").replace(/^::ffff:/, "");
+      if (req.method !== "GET" || !WIFI_BACKUP_ALLOW.includes(ip)) return res.status(403).json({ error: "Proibido" });
+      let doc;
+      try { doc = await nbi.device(decodeURIComponent(wv[1])); } catch { return res.status(404).json({ error: "Aparelho não encontrado" }); }
+      const v = wanservico.vlanDaOnu(oltcoleta.acharOnu(devices.normalize(doc)));
+      if (!v) return res.status(404).json({ error: "ONU do aparelho não encontrada nas OLTs" });
+      return res.json(v);
     }
 
     // Dados do portal para o backup diário do GenieACS (só o IP do ACS e com o token)

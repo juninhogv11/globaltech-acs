@@ -95,4 +95,31 @@ function get(args, callback) {
   });
 }
 
+// ext("wifibackup", "onu", deviceId) -> JSON {"vlan", "pon", "olt", "oltNome", "index"} da ONU do aparelho, ou "" se o portal
+// não achar. Usado pela provision wan_servico (VLAN de serviço = base + número da PON, calculada no portal).
+function onu(args, callback) {
+  const id = String(args[0] || "").trim();
+  const PORTAL = portalUrl();
+  if (!id || !PORTAL) return callback(null, "");
+  let finished = false;
+  const done = (v) => { if (!finished) { finished = true; callback(null, v); } };
+  const req = http.get(`${PORTAL}/internal/onu/${encodeURIComponent(id)}`, { timeout: TIMEOUT_MS }, (res) => {
+    let data = "";
+    res.setEncoding("utf8");
+    res.on("data", (c) => (data += c));
+    res.on("end", () => {
+      if (res.statusCode !== 200) return done("");
+      try {
+        const j = JSON.parse(data);
+        done(j && j.vlan ? JSON.stringify(j) : "");
+      } catch (e) {
+        done("");
+      }
+    });
+  });
+  req.on("timeout", () => req.destroy());
+  req.on("error", () => done(""));
+}
+
 exports.get = get;
+exports.onu = onu;

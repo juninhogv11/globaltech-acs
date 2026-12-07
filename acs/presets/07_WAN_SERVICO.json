@@ -1,0 +1,7 @@
+{
+  "weight": 0,
+  "channel": "wan",
+  "events": {},
+  "precondition": "Tags.WAN_SERVICO IS NOT NULL AND Tags.WAN_SERVICO_OK IS NULL AND Tags.ERRO_WAN_SERVICO IS NULL",
+  "configurations": [{"type": "provision", "name": "wan_servico", "args": null}]
+}

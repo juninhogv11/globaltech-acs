@@ -4,6 +4,17 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.07-2 — WAN de serviço IPoE com VLAN pelo ACS (XX530v)
+
+- **Nova tag `WAN_SERVICO`:** colocada no aparelho (XX530v), faz o ACS criar a WAN de Internet IPoE (DHCP) na VLAN de
+  serviço da PON onde a ONU está: **VLAN = 400 + número da PON** (PON 1 → 401, PON 2 → 402...). A WAN de gerência
+  continua só para o ACS (vira tipo TR069) e o roteador reinicia uma vez para montar a WAN nova.
+  - Terminou bem: tag `WAN_SERVICO_OK`. Não subiu depois do reinício: tag `ERRO_WAN_SERVICO` (não tenta de novo sozinho).
+  - Aparelho que já tem WAN de Internet com VLAN não é alterado (só ganha `WAN_SERVICO_OK`).
+  - A ONU precisa aparecer na leitura da OLT no portal (menu ONUs); sem isso o ACS espera e tenta no próximo contato.
+  - Base diferente de 400: `WAN_VLAN_BASE=` no `.env` do portal. Em OLT Huawei a PON 0 vira 401.
+- Nada muda em aparelho sem a tag.
+
 ## v2026.12.07 — Falha preset_loop, chamar agora após reset e senha de Wi-Fi no firmware novo do XX530v
 
 - **Falha `preset_loop` (canais default, inform e reboot):** acontecia em aparelho ainda não provisionado (ex.: sem contrato
