@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.08 — ONUs da V-SOL GPON com firmware V1.4.6R
+
+- **OLT V-SOL GPON (V1600G1B) com firmware V1.4.6R:** o portal não mostrava as ONUs (0 online), porque esse firmware
+  lista o estado das ONUs em outro formato. Agora os dois formatos são lidos; as ONUs aparecem na leitura seguinte da OLT.
+
 ## v2026.12.07-6 — Wi-Fi com Band Steering ligado (XX530v)
 
 - **Restauração do Wi-Fi (após reset e na tag `WAN_SERVICO`):** com o **Band Steering** ligado o roteador usa um nome só

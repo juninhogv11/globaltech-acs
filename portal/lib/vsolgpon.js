@@ -62,7 +62,8 @@ function lerInfo(txt) {
 // "show onu state": "1/1/1:30 enable disable DyingGasp 1(GPON)" -> online | offline | "" (não achada)
 function lerEstadoOnu(txt, id) {
   for (const l of linhasDe(txt)) {
-    const k = l.match(/^\d+\/\d+\/\d+:(\d+)\s+\S+\s+\S+\s+([A-Za-z]\w*)/);
+    // Firmware V1.4.6R: "GPON0/1:30 enable enable working MONU..."
+    const k = l.match(/^(?:\d+\/\d+\/\d+|GPON\d+\/\d+):(\d+)\s+\S+\s+\S+\s+([A-Za-z]\w*)/);
     if (k && Number(k[1]) === id) return /^working$/i.test(k[2]) ? "online" : /^(dyinggasp|los|offline)$/i.test(k[2]) ? "offline" : "";
   }
   return "";

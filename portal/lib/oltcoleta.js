@@ -150,6 +150,8 @@ async function coletarVsol(o, vinc = new Set()) {
 // ---------- V-SOL GPON (V1600G1B) ----------
 // Conferido na V1600G1B da Neoconnect em 03/12/2026. No modo "interface gpon 0/P" (colunas alinhadas com ESC[nC):
 //   show onu state       1/1/1:30 enable disable DyingGasp 1(GPON)      (working | DyingGasp | LOS | OffLine)
+//                        firmware V1.4.6R (conferido em 08/12/2026): "GPON0/1:1 enable enable working MONU00ABCDEF",
+//                        total no fim "pon: 1 total: 5 working: 5" (no outro: "ONU Number: 62/63")
 //   show onu info        GPON0/1:30 D401 default sn MONU00000000
 //   show onu time-stamp  1/30 2026:09:06 12:34:37 2026:11:13 9:18:21 67 20:43:42   (registrou, caiu, tempo no estado)
 //   show pon onu all rx-power   GPON0/1:30 -20.080(dbm)   (~3,5 s por PON: rodízio de 2 PONs por coleta + as ligadas ao ACS)
@@ -190,7 +192,7 @@ async function coletarVsolGpon(o, vinc = new Set()) {
         const L = await rodar("show onu state");
         let n = 0;
         for (const l of L) {
-          const m = l.match(/^\d+\/\d+\/\d+:(\d+)\s+(\S+)\s+(\S+)\s+([A-Za-z]\w*)/);
+          const m = l.match(/^(?:\d+\/\d+\/\d+|GPON\d+\/\d+):(\d+)\s+(\S+)\s+(\S+)\s+([A-Za-z]\w*)/);
           if (!m) continue;
           n++;
           const online = /^working$/i.test(m[4]);
@@ -198,7 +200,8 @@ async function coletarVsolGpon(o, vinc = new Set()) {
           onus.set(index, { index, sn: "", online, estadoOlt: online ? "online" : m[4], causa: online ? null : causaDe(m[4].replace(/^dyinggasp$/i, "dying gasp")) || "outro",
             motivo: online ? null : m[4], ...(c.desc[index] ? { descricao: c.desc[index] } : {}) });
         }
-        if (n >= Number((L.join(" ").match(/ONU Number:\s*\d+\/(\d+)/) || [])[1] || 0)) break;
+        const tot = L.join(" ").match(/ONU Number:\s*\d+\/(\d+)|\btotal:\s*(\d+)/) || [];
+        if (n >= Number(tot[1] || tot[2] || 0)) break;
       }
       for (const l of await rodar("show onu info")) {
         const m = l.match(/^GPON\d+\/\d+:(\d+)\s.*\bsn\s+([A-Za-z0-9]{12,16})$/);
