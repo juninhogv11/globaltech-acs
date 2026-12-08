@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.08-7 — Configuração do ACS logo depois de reset de fábrica
+
+- **ACS:** depois de um reset de fábrica, o aparelho já recebe na primeira conexão (BOOTSTRAP) o usuário/senha do
+  "chamar agora", o intervalo de inform e o NTP. Antes ficavam os de fábrica até o próximo inform periódico, e o
+  "chamar agora" podia falhar nesse meio-tempo. Novo preset `03_INFORM_BOOTSTRAP`, instalado sozinho com a versão.
+
 ## v2026.12.08-6 — Data de autorização da ONU
 
 - **ONUs:** nova coluna **Autorizada** e a ordem **Autorizadas mais recentes**. Na página do aparelho, a linha
