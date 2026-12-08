@@ -1621,7 +1621,10 @@ async function oltAcao(acao, o, tipos, extra) {
       toast("OLT removida.");
       if (location.hash.startsWith("#/olt/")) { location.hash = "#/olts"; return; }
     } else if (acao === "coletar") {
-      await api("/olts/coletar", { method: "POST", body: { olts: extra }, loading: `Lendo as ONUs ${extra.length === 1 ? "da OLT" : `de ${extra.length} OLTs`} (pode levar alguns minutos)…` });
+      // Lista de ids (ONUs/importar), a OLT da página, ou nenhuma = todas (botão da lista de OLTs)
+      const ids = Array.isArray(extra) ? extra : o ? [o.id] : null;
+      const qual = !ids ? "de todas as OLTs" : ids.length === 1 ? "da OLT" : `de ${ids.length} OLTs`;
+      await api("/olts/coletar", { method: "POST", body: ids ? { olts: ids } : {}, loading: `Lendo as ONUs ${qual} (pode levar alguns minutos)…` });
       toast("Leitura concluída.");
     }
     route(true);

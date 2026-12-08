@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.08-2 — Botão "Ler ONUs agora" da lista de OLTs
+
+- **OLTs:** o botão **Ler ONUs agora** do topo da lista dava o erro "extra is undefined". Agora lê todas as OLTs; o
+  mesmo botão na página de uma OLT lê só ela.
+
 ## v2026.12.08 — ONUs da V-SOL GPON com firmware V1.4.6R
 
 - **OLT V-SOL GPON (V1600G1B) com firmware V1.4.6R:** o portal não mostrava as ONUs (0 online), porque esse firmware
