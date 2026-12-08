@@ -17,6 +17,7 @@ const olts = require("./lib/olts");
 const oltcoleta = require("./lib/oltcoleta");
 const wanservico = require("./lib/wanservico");
 const marca = require("./lib/marca");
+const pppoe = require("./lib/pppoe");
 const oltdetalhe = require("./lib/oltdetalhe");
 const oltperfis = require("./lib/oltperfis");
 const oltregistro = require("./lib/oltregistro");
@@ -397,6 +398,19 @@ api.post("/api/models/:model/image", async (req, res) => {
   res.json({ image: models.imageUrl(req.params.model) });
 });
 
+// WAN PPPoE pelo ACS (tag WAN_PPPOE): login/senha/VLAN guardados pelo técnico e VLAN do perfil da OLT
+const apDoc = async (id) => devices.normalize(await nbi.device(id));
+api.get("/api/devices/:id/pppoe", async (req, res) => res.json(pppoe.ver(req.params.id, await apDoc(req.params.id))));
+api.post("/api/devices/:id/pppoe", async (req, res) => {
+  await apDoc(req.params.id);
+  pppoe.salvar(req.params.id, req.body || {}, req.user.user);
+  res.json(pppoe.ver(req.params.id, await apDoc(req.params.id)));
+});
+api.delete("/api/devices/:id/pppoe", async (req, res) => {
+  pppoe.apagar(req.params.id, req.user.user);
+  res.json(pppoe.ver(req.params.id, await apDoc(req.params.id)));
+});
+
 // Personalização (nome do provedor e logo)
 api.post("/api/marca", async (req, res) => {
   const r = marca.setNome((req.body || {}).nome);
@@ -680,6 +694,16 @@ const server = http.createServer(async (req, res) => {
       const v = wanservico.vlanDaOnu(oltcoleta.acharOnu(ap));
       if (!v) return res.status(404).json({ error: "ONU do aparelho não encontrada nas OLTs" });
       return res.json(v);
+    }
+
+    // PPPoE para a provision wan_pppoe (extensão "wifibackup", só o IP do ACS): VLAN e, se o técnico guardou, login/senha
+    const wp = pathname.match(/^\/internal\/pppoe\/([A-Za-z0-9_.%-]{1,128})$/);
+    if (wp) {
+      const ip = String(req.ip || "").replace(/^::ffff:/, "");
+      if (req.method !== "GET" || !WIFI_BACKUP_ALLOW.includes(ip)) return res.status(403).json({ error: "Proibido" });
+      const q = new URL(req.url, "http://localhost").searchParams;
+      const ap = { serial: String(q.get("serial") || "").slice(0, 64), mac: String(q.get("mac") || "").slice(0, 32) };
+      return res.json(pppoe.paraAcs(decodeURIComponent(wp[1]), ap));
     }
 
     // Dados do portal para o backup diário do GenieACS (só o IP do ACS e com o token)

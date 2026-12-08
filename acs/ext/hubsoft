@@ -141,6 +141,9 @@ function escolher(lista, filtro) {
       contrato: ativo.s.id_cliente_servico,
       // A provision só considera encontrado quando há "username"; serviço sem login usa o id do serviço
       username: ativo.s.login || String(ativo.s.id_cliente_servico),
+      // PPPoE: senha e VLAN da autenticação do serviço (a provision só usa no modo pppoe; nunca vai para o log)
+      password: ativo.s.login ? (ativo.s.senha || "") : "",
+      vlan: Number(ativo.s.vlan) > 0 ? Number(ativo.s.vlan) : null,
       status: ativo.s.status || ativo.s.status_prefixo || "",
     };
   }

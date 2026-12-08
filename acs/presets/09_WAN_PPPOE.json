@@ -1,0 +1,7 @@
+{
+  "weight": 0,
+  "channel": "pppoe",
+  "events": {},
+  "precondition": "Tags.WAN_PPPOE IS NOT NULL AND Tags.WAN_PPPOE_OK IS NULL AND Tags.ERRO_WAN_PPPOE IS NULL",
+  "configurations": [{"type": "provision", "name": "wan_pppoe", "args": null}]
+}

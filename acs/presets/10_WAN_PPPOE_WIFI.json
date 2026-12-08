@@ -1,0 +1,7 @@
+{
+  "weight": 0,
+  "channel": "wifi_pppoe",
+  "events": {},
+  "precondition": "Tags.WAN_PPPOE_OK IS NOT NULL AND Tags.WAN_SERVICO_WIFI IS NULL AND Tags.WIFI_SENHA_FRACA IS NULL",
+  "configurations": [{"type": "provision", "name": "wifi_restore", "args": ["servico"]}]
+}

@@ -787,6 +787,7 @@ async function pageDevice(id) {
       </dl></div>
     </div>
     <div class="card diag-card" id="diag-card"><div class="card-head"><h2>Diagnóstico e assistente</h2><span class="muted">analisando…</span></div></div>
+    ${d.hasOptical && d.model === "XX530v" ? `<div class="card diag-card" id="pppoe-card"><div class="card-head"><h2>WAN PPPoE</h2><span class="muted">carregando…</span></div></div>` : ""}
     <div class="card diag-card" id="ev-card"><div class="card-head"><h2>Quedas e reinícios</h2><span class="muted">carregando…</span></div></div>
     <div class="card diag-card" id="sinal-card"><div class="card-head"><h2>Tráfego e sinal</h2><span class="muted">carregando…</span></div></div>
     ${speedSection(st, d.online)}
@@ -797,6 +798,7 @@ async function pageDevice(id) {
   loadDiagnostico(id);
   loadEventos(id);
   loadSinal(id);
+  loadPppoe(id, d);
 
   // Teste em andamento (inclusive se a página foi redesenhada no meio dele)
   if (st.running) watchSpeedtest(st.running.id, st.running.type);
@@ -1005,6 +1007,62 @@ const EV_TIPO = {
   firmware: ["Reinício da atualização de firmware", "diag-ok", "Reiniciou depois de um comando de firmware."],
 };
 const durMin = (m) => (m == null ? "—" : m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} dias`);
+
+// ---------- WAN PPPoE pelo ACS (tag WAN_PPPOE, provision wan_pppoe) ----------
+// Login/senha guardados aqui têm prioridade sobre o SGP/Hubsoft; a VLAN vem do perfil da ONU na OLT (ou a digitada).
+const PPPOE_TAGS = ["WAN_PPPOE", "WAN_PPPOE_OK", "ERRO_WAN_PPPOE", "WAN_PPPOE_REINICIO"];
+async function loadPppoe(id, d) {
+  const card = $("#pppoe-card");
+  if (!card) return;
+  let r;
+  try { r = await api(`/devices/${enc(id)}/pppoe`); } catch (e) { card.querySelector(".muted").textContent = e.message; return; }
+  if (!$("#pppoe-card")) return;
+  const t = (x) => d.tags.includes(x);
+  const estado = t("WAN_PPPOE_OK") ? `<span class="badge good"><span class="dot"></span>WAN PPPoE pronta</span>`
+    : t("ERRO_WAN_PPPOE") ? `<span class="badge bad"><span class="dot"></span>parou com erro (veja o log do ACS)</span>`
+    : t("WAN_PPPOE_REINICIO") ? `<span class="badge warn"><span class="dot"></span>criada, aguardando o reinício</span>`
+    : t("WAN_PPPOE") ? `<span class="badge warn"><span class="dot"></span>pedida, aguardando o próximo contato</span>` : `<span class="muted">não pedida</span>`;
+  const o = r.olt, s = r.salvo;
+  const vlanOlt = o ? (o.vlan ? `<b>${o.vlan}</b> <span class="muted">(perfil ${esc(o.perfil)} · ${esc(o.oltNome)} ${esc(o.index)})</span>`
+    : `<span class="muted">a ONU (${esc(o.oltNome)} ${esc(o.index)}) não tem perfil com VLAN no portal: importe os perfis da OLT ou digite a VLAN</span>`)
+    : `<span class="muted">ONU não encontrada nas OLTs</span>`;
+  card.innerHTML = `<div class="card-head"><h2>WAN PPPoE</h2>${estado}</div>
+    <dl class="kv"><dt>VLAN da OLT</dt><dd>${vlanOlt}</dd>
+      <dt>Login no portal</dt><dd>${s ? `<code>${esc(s.login)}</code>${s.vlan ? ` · VLAN ${s.vlan}` : ""} <span class="muted">· por ${esc(s.por)} ${timeAgo(s.em)}</span>` : `<span class="muted">nenhum: o ACS procura no ${esc(SISTEMA)}</span>`}</dd></dl>
+    <form id="pppoe-form" class="olt-form" style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
+      <label style="flex:1 1 180px">Login PPPoE<input name="login" autocomplete="off" maxlength="64" value="${esc(s ? s.login : "")}"></label>
+      <label style="flex:1 1 160px">Senha PPPoE<input name="senha" type="password" autocomplete="new-password" maxlength="64" placeholder="${s && s.temSenha ? "guardada (deixe em branco)" : ""}"></label>
+      <label style="flex:0 1 110px">VLAN<input name="vlan" type="number" min="1" max="4094" placeholder="a da OLT" title="Opcional: só se a VLAN do PPPoE não for a do perfil da ONU na OLT" value="${s && s.vlan ? s.vlan : ""}"></label>
+      <button class="btn" type="submit">Guardar</button>
+      ${s ? `<button class="btn" type="button" id="pppoe-apagar">Apagar</button>` : ""}
+    </form>
+    <div class="toolbar" style="margin:12px 0 0">
+      <button class="btn primary" id="pppoe-criar" ${t("WAN_PPPOE_OK") ? "disabled" : ""}>${t("ERRO_WAN_PPPOE") ? "Tentar de novo" : "Criar WAN PPPoE"}</button>
+      <span class="muted" style="font-size:12px">Se a ONU já tiver PPPoE vindo da OLT, nada é alterado. Senão o ACS cria a WAN PPPoE na VLAN e reinicia a ONU uma vez.</span>
+    </div>`;
+  $("#pppoe-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api(`/devices/${enc(id)}/pppoe`, { method: "POST", body: { login: f.get("login"), senha: f.get("senha"), vlan: f.get("vlan") }, loading: "Guardando…" });
+      toast("PPPoE guardado no portal.");
+      loadPppoe(id, d);
+    } catch (ex) { toast(ex.message, true); }
+  });
+  if ($("#pppoe-apagar")) $("#pppoe-apagar").addEventListener("click", async () => {
+    if (!confirm("Apagar o login PPPoE guardado no portal para este aparelho?")) return;
+    try { await api(`/devices/${enc(id)}/pppoe`, { method: "DELETE", loading: "Apagando…" }); toast("Apagado."); loadPppoe(id, d); } catch (ex) { toast(ex.message, true); }
+  });
+  $("#pppoe-criar").addEventListener("click", async () => {
+    if (!confirm("Criar a WAN PPPoE nesta ONU?\n\n• Se ela já tiver PPPoE configurado (pela OLT), nada muda.\n• Senão o ACS cria a WAN na VLAN e reinicia a ONU uma vez (o cliente fica alguns minutos sem internet).")) return;
+    try {
+      for (const x of ["ERRO_WAN_PPPOE", "WAN_PPPOE_REINICIO"]) if (t(x)) await api(`/devices/${enc(id)}/tags/${x}`, { method: "DELETE", loading: false });
+      await api(`/devices/${enc(id)}/tags/WAN_PPPOE`, { method: "POST", loading: "Pedindo a WAN PPPoE…" });
+      toast("Pedido feito: o ACS cria a WAN no próximo contato da ONU.");
+      route(true);
+    } catch (ex) { toast(ex.message, true); }
+  });
+}
 
 async function loadEventos(id) {
   const card = $("#ev-card");

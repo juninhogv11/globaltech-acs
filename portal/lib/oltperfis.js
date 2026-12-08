@@ -166,6 +166,40 @@ function lerPerfisVsolGpon(txt) {
   });
 }
 
+// Perfis de cada ONU na V-SOL ("interface epon|gpon 0/N" + "onu M profile srv id X" | "onu M profile line|srv name X"):
+// { "0/1:5": { srv: "9", line: "PON01" } } — o mesmo índice que a leitura das ONUs usa
+function lerLigacoesVsol(txt) {
+  const out = {};
+  let pon = null;
+  for (const bruta of String(txt || "").replace(/\x08/g, "").replace(/\r/g, "").split("\n")) {
+    const l = bruta.trim();
+    let m;
+    if ((m = l.match(/^interface (?:epon|gpon) (\d+\/\d+)$/))) { pon = m[1]; continue; }
+    if (l === "exit" || /^interface /.test(l)) { pon = null; continue; }
+    if (pon && (m = l.match(/^onu (\d+) profile (srv|line) (?:id|name) (.+)$/))) (out[`${pon}:${m[1]}`] = out[`${pon}:${m[1]}`] || {})[m[2]] = m[3].trim();
+  }
+  return out;
+}
+
+// VLAN de serviço que a OLT define para a ONU no perfil (para a WAN PPPoE criada pelo ACS).
+// Ordem: VLAN da WAN no perfil srv ("wan_vlan N"), VLAN do GEM no perfil de linha (GPON, se for uma só) e VLAN da porta
+// no perfil srv. Precisa dos perfis importados (OLTs → Perfis → Importar). null = não definido.
+function vlanDoPerfil(oltId, index) {
+  const reg = load()[oltId];
+  const lig = reg && reg.ligacoes && reg.ligacoes[index];
+  if (!lig) return null;
+  const achar = (cat, chave) => chave == null ? null : reg.perfis.find((p) => p.categoria === cat && (String(p.id) === String(chave) || p.nome === chave));
+  const srv = achar("servico", lig.srv), linha = achar("linha", lig.line);
+  const ok = (v) => Number.isInteger(v) && v >= 1 && v <= 4094;
+  const wan = srv && num((String(srv.texto || "").match(/wan_vlan (\d+)/) || [])[1]);
+  if (ok(wan)) return { vlan: wan, perfil: `srv ${srv.nome}` };
+  const gems = linha ? [...new Set(((linha.resumo || {}).gems || []).flatMap((g) => g.mapas.map((x) => x.vlan)))] : [];
+  if (gems.length === 1 && ok(gems[0])) return { vlan: gems[0], perfil: `linha ${linha.nome}` };
+  const porta = srv && ((srv.resumo || {}).vlans || [])[0];
+  if (porta && ok(porta.vlan)) return { vlan: porta.vlan, perfil: `srv ${srv.nome}` };
+  return null;
+}
+
 // ---------- ZTE C610 ----------
 // Linhas quebram em 80 colunas (continuação sem recuo) e o "--More--" deixa 10 espaços
 function linhasZte(txt) {
@@ -250,6 +284,7 @@ async function importar(oltId, usuario) {
   if (!suportada(o)) throw bad(`Importar perfis ainda não é feito para ${o.tipoNome} (Huawei, V-SOL, ZTE C610 e Nokia).`);
   if (!o.temSenha) throw bad("Cadastre usuário e senha Telnet da OLT para importar os perfis.");
   const t0 = Date.now();
+  let ligacoes = null;
   const perfis = await olts.sessaoCli(o.id, async (s) => {
     if (olts.ehHuawei(o.tipo)) return importarHuawei(o, s);
     if (o.tipo === "nokia") {
@@ -262,10 +297,11 @@ async function importar(oltId, usuario) {
     }
     const cfg = await rodar(s, "show running-config", { ms: 240000 });
     if (erroDe(cfg) && cfg.length < 500) throw bad(`A OLT não aceitou "show running-config": ${erroDe(cfg)}`);
+    if (o.tipo === "vsol" || o.tipo === "vsol_gpon") ligacoes = lerLigacoesVsol(cfg);
     return o.tipo === "vsol" ? lerPerfisVsol(cfg) : o.tipo === "vsol_gpon" ? lerPerfisVsolGpon(cfg) : lerPerfisZte(cfg);
   });
   const db = load();
-  const reg = { olt: o.id, oltNome: o.descricao, tipo: o.tipo, importadoEm: new Date().toISOString(), importadoPor: usuario, segundos: Math.round((Date.now() - t0) / 100) / 10, perfis };
+  const reg = { olt: o.id, oltNome: o.descricao, tipo: o.tipo, importadoEm: new Date().toISOString(), importadoPor: usuario, segundos: Math.round((Date.now() - t0) / 100) / 10, perfis, ...(ligacoes ? { ligacoes } : {}) };
   db[o.id] = reg;
   save(db);
   console.log(new Date().toISOString(), `OLT ${o.descricao} (${o.ip}): ${perfis.length} perfil(is) importado(s) por ${usuario}`);
@@ -298,5 +334,5 @@ function limparOrfaos() {
   return n;
 }
 
-module.exports = { importar, listar, apagar, guardados, limparOrfaos,
-  _teste: { lerPerfisVsolGpon, lerPerfisNokia, lerListaHw, lerDbaHw, lerLinhaHw, lerServicoHw, lerPerfisVsol, lerPerfisZte, mascarar } };
+module.exports = { importar, listar, apagar, guardados, limparOrfaos, vlanDoPerfil,
+  _teste: { lerLigacoesVsol,lerPerfisVsolGpon, lerPerfisNokia, lerListaHw, lerDbaHw, lerLinhaHw, lerServicoHw, lerPerfisVsol, lerPerfisZte, mascarar } };
