@@ -23,6 +23,7 @@ const vg = require("./vsolgpon");
 const { rodar, erroDe, lerVlanAll, lerVsolConfig: lerVsolGeral, vlansDeTexto } = require("./oltdetalhe");
 const oltperfis = require("./oltperfis");
 const clientes = require("./clientes");
+const onudesde = require("./onudesde");
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -884,6 +885,7 @@ async function executarCianet(d, usuario) {
     if (!certo) motivo = "A OLT aceitou o comando, mas a lista de MACs não mudou.";
   } catch (err) { motivo = err.message; passos.push({ comando: e.comandos[0], saida: "", erro: err.message }); }
   const ok = !motivo;
+  if (ok && pl.acao === "autorizar_mac") onudesde.registrar(o.id, [mac], usuario);
   console.log(new Date().toISOString(), `Registrar ONU (${pl.acao}) por ${usuario}: ${e.titulo} — ${ok ? "ok" : "falhou: " + motivo}`);
   return { acao: pl.acao, ok, etapas: [{ titulo: e.titulo, oltNome: e.oltNome, ok, motivo, passos }] };
 }
@@ -1289,6 +1291,11 @@ async function executar(d, usuario) {
     esquecer(e.olt);
     console.log(new Date().toISOString(), `Registrar ONU (${pl.acao}) por ${usuario}: ${e.titulo} — ${r.ok ? "ok" + (r.id != null ? `, ONT ID ${r.id}` : "") : "falhou: " + r.motivo}`);
     if (!r.ok) { resultado.ok = false; break; }
+    // Autorizou (ou moveu para esta OLT): guarda a data para a página do aparelho e a lista de ONUs
+    if (e.conferirAutofind || (e.vsolg && e.vsolg.nova)) {
+      const u = pl.onu || {};
+      onudesde.registrar(e.olt, [u.sn, u.snHex, u.sernum, u.mac, (e.vsolg || {}).sn], usuario);
+    }
   }
   return resultado;
 }

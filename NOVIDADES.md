@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.08-6 — Data de autorização da ONU
+
+- **ONUs:** nova coluna **Autorizada** e a ordem **Autorizadas mais recentes**. Na página do aparelho, a linha
+  **OLT / ONU** mostra quando a ONU foi autorizada.
+  - Autorizada pelo portal (Autorizar, Mover ou MAC da Cianet): data e hora exatas e quem autorizou.
+  - Autorizada direto na OLT ou pela própria OLT (auto-learn da V-SOL GPON): a primeira leitura da OLT que viu a ONU
+    naquela posição. Outra ONU na mesma posição = data nova.
+  - As OLTs não guardam essa data: as ONUs que já estavam nelas aparecem como "antes de" o dia da atualização.
+  - Nada é escrito na OLT.
+
 ## v2026.12.08-5 — Conexão dos clientes na OLT e listas recolhidas
 
 - **OLTs → Editar cadastro:** novo bloco **Conexão dos clientes** (PPPoE, IPoE ou as duas). Nos aparelhos de uma OLT

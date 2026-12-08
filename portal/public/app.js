@@ -1092,7 +1092,8 @@ async function loadEventos(id) {
   if (oltInfo) oltInfo.innerHTML = onu
     ? `<b>OLT ${esc(onu.oltNome)}</b> · ONU <code>${esc(onu.index)}</code>${onu.sn ? ` · ${esc(onu.sn)}` : ""}
         <div style="margin-top:4px">${onu.online ? `<span class="badge good"><span class="dot"></span>online na OLT</span>` : `<span class="badge bad"><span class="dot"></span>${esc(onu.causa === "energia" ? "sem energia (dying gasp)" : onu.causa === "fibra" ? "sem fibra (LOS)" : onu.estadoOlt)}</span>`}
-        ${onu.rx ? ` <span class="muted">· RX ${onu.rx} dBm</span>` : ""} <span class="muted">· lido ${timeAgo(onu.visto)}</span></div>`
+        ${onu.rx ? ` <span class="muted">· RX ${onu.rx} dBm</span>` : ""} <span class="muted">· lido ${timeAgo(onu.visto)}</span></div>
+        ${onu.desde ? `<div class="muted" style="font-size:12.5px;margin-top:2px" title="${esc(autorizadaDica(onu))}">Autorizada: ${esc(autorizadaTxt(onu, true))}</div>` : ""}`
     : `<span class="muted">${r.erroOlt ? "indisponível agora" : "não encontrada nas OLTs cadastradas"}</span>`;
   // Quadro de sinal: RX da ONU medido na OLT e distância (quando a OLT informa)
   const go = $("#gauge-olt");
@@ -1778,6 +1779,18 @@ async function pageOlts() {
 // ---------- ONUs de todas as OLTs ----------
 // Lista da última coleta das OLTs (o portal não abre sessão na OLT ao abrir a página): situação, descrição,
 // SN/MAC, OLT + posição (slot/porta:ONU) e sinal. Filtros e páginas de 100 no servidor.
+// Data da autorização da ONU: exata (Autorizar do portal), vista pela coleta, ou "antes de" (já estava na 1ª coleta)
+const dia = (iso) => new Date(iso).toLocaleDateString("pt-BR");
+function autorizadaTxt(x, longo = false) {
+  if (!x || !x.desde) return "";
+  if (x.desdeAprox) return `antes de ${dia(x.desde)}`;
+  const quando = longo ? fmtDate(x.desde) : dia(x.desde);
+  return x.autorizadaPor ? `${quando} por ${x.autorizadaPor}` : `${quando}${longo ? " (vista pela 1ª vez na OLT)" : ""}`;
+}
+const autorizadaDica = (x) => !x || !x.desde ? "Ainda sem data (aparece na próxima leitura da OLT)"
+  : x.desdeAprox ? "A ONU já estava na OLT na primeira leitura com esta informação: a data real é anterior"
+  : x.autorizadaPor ? `Autorizada pelo portal em ${fmtDate(x.desde)}` : `Vista pela primeira vez nesta posição da OLT em ${fmtDate(x.desde)} (autorizada fora do portal)`;
+
 let onuFiltro = { q: "", olt: "", pon: "", estado: "", sinal: "", ordem: "", pagina: 1 };
 const ONU_ESTADO = {
   online: ["good", "Online"],
@@ -1822,7 +1835,7 @@ async function pageOnus() {
       <label>Buscar<input type="search" id="onu-q" placeholder="Descrição, SN, MAC, posição, cliente" value="${esc(onuFiltro.q)}"></label>
       <label>OLT${sel("onu-olt", onuFiltro.olt, [["", "Todas"], ...r.olts.map((o) => [o.id, o.descricao + (o.ativo ? "" : " (desligada)")])])}</label>
       ${onuFiltro.olt ? `<label>Porta PON${sel("onu-pon", onuFiltro.pon, [["", "Todas"], ...r.pons.map((p) => [p, p])])}</label>` : ""}
-      <label>Ordem${sel("onu-ordem", onuFiltro.ordem, [["", "OLT e posição"], ["sinal", "Pior sinal primeiro"]])}</label>
+      <label>Ordem${sel("onu-ordem", onuFiltro.ordem, [["", "OLT e posição"], ["sinal", "Pior sinal primeiro"], ["desde", "Autorizadas mais recentes"]])}</label>
       <div class="onu-chips">
         ${chip("estado", "online", "good", `${ONU_ICO.online}${c.online}`, "Online")}
         ${chip("estado", "energia", "warn", `${ONU_ICO.energia}${c.energia}`, "Sem energia (dying gasp)")}
@@ -1838,7 +1851,7 @@ async function pageOnus() {
     <div class="card">
       <div class="onu-topo">${paginas()}<b>${r.filtradas ? `${ini}-${fim} de ${r.filtradas} ONUs` : "Nenhuma ONU"}${r.filtradas !== r.todas ? ` <span class="muted">(filtrado de ${r.todas})</span>` : ""}</b></div>
       ${r.onus.length ? `<div class="table-wrap"><table class="olt-tab onu-tab">
-        <thead><tr><th>Situação</th><th></th><th>Descrição</th><th>SN / MAC</th><th>OLT · posição</th><th>Sinal</th><th>Visto</th><th></th></tr></thead>
+        <thead><tr><th>Situação</th><th></th><th>Descrição</th><th>SN / MAC</th><th>OLT · posição</th><th>Autorizada</th><th>Sinal</th><th>Visto</th><th></th></tr></thead>
         <tbody>${r.onus.map((x) => {
           const [cls, nome] = ONU_ESTADO[x.estado];
           const dica = nome + (x.estado !== "online" && (x.motivo || x.estadoOlt) ? ` — OLT: ${x.motivo || x.estadoOlt}` : "");
@@ -1849,6 +1862,7 @@ async function pageOnus() {
             <td>${x.cliente ? `<b>${esc(x.cliente.nome)}</b>${x.descricao ? `<div class="onu-end" title="Descrição na OLT">${esc(x.descricao)}</div>` : ""}` : x.descricao ? `<b>${esc(x.descricao)}</b>` : `<span class="muted">sem descrição</span>`}${x.endereco ? `<div class="onu-end" title="${esc(x.endereco)}">${esc(x.endereco)}</div>` : ""}${codCliente ? `<div class="muted" style="font-size:12px">cliente ${sgpClienteLink(codCliente)}</div>` : ""}</td>
             <td><code>${esc(x.sn || x.mac.replace(/(..)(?!$)/g, "$1:").toUpperCase() || "—")}</code></td>
             <td><div>${esc(x.oltNome)}</div><code class="muted" title="slot/porta:ONU na OLT">${esc(x.index)}</code></td>
+            <td style="font-size:12.5px" title="${esc(autorizadaDica(x))}">${x.desde ? `<span class="${x.desdeAprox ? "muted" : ""}">${esc(autorizadaTxt(x))}</span>` : `<span class="muted">—</span>`}</td>
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
             <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>

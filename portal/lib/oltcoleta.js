@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { USERS_FILE } = require("./env");
 const olts = require("./olts");
+const onudesde = require("./onudesde");
 const telnet = require("./telnet");
 
 const FILE = path.join(path.dirname(USERS_FILE), "olt-onus.json");
@@ -1001,6 +1002,8 @@ async function coletar(forcar = false, ids = null) {
           registrarSerie(key, agora, x);
         }
         const vistos = new Set(), antes = {};
+        // Primeira coleta desta OLT com a data "desde": as ONUs que já estavam lá ficam "antes de <hoje>" (data real desconhecida)
+        const jaTemDesde = Object.keys(db.onus).some((k) => k.startsWith(o.id + "|") && db.onus[k].desde);
         for (const x of onus) {
           const key = `${o.id}|${x.index}`;
           vistos.add(key);
@@ -1014,7 +1017,8 @@ async function coletar(forcar = false, ids = null) {
           if (x.ultimaQueda && !h.some((e) => Math.abs(Date.parse(e.caiu) - Date.parse(x.ultimaQueda)) < 120000)) {
             h.push({ caiu: x.ultimaQueda, voltou: x.online ? agora : null, motivo: x.motivo, causa: causaDe(x.motivo) || "outro", fonte: "olt" });
           }
-          db.onus[key] = { olt: o.id, oltNome: o.descricao, oltTipo: o.tipo, index: x.index, sn: x.sn || "", mac: x.mac || "",
+          const desde = desdeDe(o.id, x, ant, agora, jaTemDesde);
+          db.onus[key] = { olt: o.id, oltNome: o.descricao, oltTipo: o.tipo, index: x.index, sn: x.sn || "", mac: x.mac || "", ...desde,
             online: x.online, estadoOlt: x.estadoOlt, causa: x.causa, motivo: x.motivo || null, rx: x.rx ?? null, visto: agora,
             // RX da ONU medido na OLT e distância (só das ONUs ligadas a aparelhos do ACS; V-SOL informa a distância de todas)
             rxOlt: (x.medida && x.medida.rxOlt) ?? null, distancia: x.distancia ?? (x.medida && x.medida.dist) ?? null,
@@ -1072,6 +1076,16 @@ async function rxTelnetFh(o, onus, vinc) {
 // GPON TP-Link: serial "TPLG" + últimos 4 bytes do MAC base.
 // EPON: MAC da ONU dentro do bloco de 8 MACs do próprio aparelho (base..base+7). Aparelhos do mesmo lote
 // ficam a 8 de distância, então tolerância maior ligaria a ONU ao aparelho VIZINHO.
+// Data em que a ONU apareceu na posição: a do Autorizar do portal (exata, com usuário); senão a primeira coleta que viu
+// este serial/MAC aqui. Outro serial/MAC na mesma posição = ONU trocada: data nova. desdeAprox = já estava antes da 1ª coleta.
+function desdeDe(olt, x, ant, agora, jaTemDesde) {
+  const aut = onudesde.achar(olt, x.sn, x.mac);
+  if (aut) return { desde: aut.em, desdeAprox: false, autorizadaPor: aut.por };
+  const trocou = ant && ((x.sn && ant.sn && x.sn !== ant.sn) || (!x.sn && x.mac && ant.mac && x.mac !== ant.mac));
+  if (ant && ant.desde && !trocou) return { desde: ant.desde, desdeAprox: !!ant.desdeAprox, autorizadaPor: ant.autorizadaPor || null };
+  return { desde: agora, desdeAprox: !jaTemDesde && !trocou, autorizadaPor: null };
+}
+
 function acharOnu(device) {
   load();
   const mac = normMac(device.mac);
@@ -1188,7 +1202,8 @@ function listarOnus(f = {}, clienteDe = () => null) {
     return { key, olt: x.olt, oltNome: nomes[x.olt], oltTipo: x.oltTipo, index: x.index, pon: ponDoIndex(x.index, x.oltTipo),
       sn: x.sn || "", mac: x.mac || "", descricao: x.descricao || "", endereco: x.endereco || "", estado, estadoOlt: x.estadoOlt, motivo: x.motivo,
       sinal: x.sinal ?? null, sinalLado: x.sinalLado || null, sinalEm: x.sinalEm || null, nivel: nivelSinal(x.sinal ?? null), distancia: x.distancia ?? null,
-      visto: x.visto, aparelho: x.aparelho || null, cliente: clienteDe(key, x) };
+      visto: x.visto, desde: x.desde || null, desdeAprox: !!x.desdeAprox, autorizadaPor: x.autorizadaPor || null,
+      aparelho: x.aparelho || null, cliente: clienteDe(key, x) };
   });
   const todas = lista.length;
   if (f.olt) lista = lista.filter((x) => x.olt === f.olt);
@@ -1200,7 +1215,8 @@ function listarOnus(f = {}, clienteDe = () => null) {
   else if (f.estado) lista = lista.filter((x) => x.estado === f.estado);
   if (f.sinal) lista = lista.filter((x) => x.nivel === f.sinal);
   if (q) lista = lista.filter((x) => `${x.descricao} ${x.endereco || ""} ${x.sn} ${x.mac} ${x.index} ${x.oltNome} ${(x.aparelho || {}).cliente || ""} ${x.cliente ? `${x.cliente.nome} ${x.cliente.login} ${x.cliente.id}` : ""}`.toLowerCase().includes(q));
-  const cmp = { sinal: (a, b) => (a.sinal ?? 99) - (b.sinal ?? 99) };
+  // desde: mais novas primeiro (sem data no fim)
+  const cmp = { sinal: (a, b) => (a.sinal ?? 99) - (b.sinal ?? 99), desde: (a, b) => String(b.desde || "").localeCompare(String(a.desde || "")) };
   lista.sort(cmp[f.ordem] || ((a, b) => a.oltNome.localeCompare(b.oltNome) || ordemIdx(a.index).localeCompare(ordemIdx(b.index))));
   const porPagina = 100, paginas = Math.max(1, Math.ceil(lista.length / porPagina));
   const pagina = Math.min(Math.max(1, Number(f.pagina) || 1), paginas);
@@ -1232,4 +1248,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { aoColetar, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais };
+module.exports = { aoColetar, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };
