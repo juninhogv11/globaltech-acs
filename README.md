@@ -163,6 +163,7 @@ No portal, `SISTEMA_NOME` muda o nome mostrado ("Cliente Hubsoft", "Erro no Hubs
 | `10_WAN_PPPOE_WIFI` (canal `wifi_pppoe`) | tag `WAN_PPPOE_OK`, sem `WAN_SERVICO_WIFI`/`WIFI_SENHA_FRACA` | o mesmo Wi-Fi do `08` depois da WAN PPPoE |
 | `default` | todo inform | leitura periódica (IP, sinal óptico RX/TX, Wi-Fi, hosts) e virtual parameters |
 | `inform` | `2 PERIODIC` | intervalo de inform, NTP, atualização diária da árvore |
+| `03_INFORM_BOOTSTRAP` (canal `inform_bootstrap`) | evento `0 BOOTSTRAP` | a mesma provision `inform` logo no BOOTSTRAP: depois de reset de fábrica regrava usuário/senha do Connection Request, intervalo de inform e NTP (senão ficavam os de fábrica até o próximo `2 PERIODIC`) |
 
 Para tirar um equipamento do reboot automático, coloque nele a tag `SEM_REBOOT` (pela interface do GenieACS). Os reboots ficam no log: `grep REBOOT_PERIODICO /var/log/genieacs/genieacs-cwmp-access.log`.
 

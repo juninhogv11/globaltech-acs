@@ -1,0 +1,7 @@
+{
+  "weight": 0,
+  "channel": "inform_bootstrap",
+  "events": {"0 BOOTSTRAP": true},
+  "precondition": "",
+  "configurations": [{"type": "provision", "name": "inform", "args": null}]
+}

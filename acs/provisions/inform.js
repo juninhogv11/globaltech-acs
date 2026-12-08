@@ -7,8 +7,10 @@ const daily = Date.now() - 86400000;
 const devId = declare("DeviceID.ID", {value: 1});
 const username = (devId && devId.value && devId.value[0]) ? devId.value[0] : "";
 const password = Math.trunc(Math.random() * Number.MAX_SAFE_INTEGER).toString(36);
-// Depois de um reset de fábrica o aparelho volta com o usuário/senha de fábrica, mas o ACS ainda guarda os antigos:
-// regrava também se houve BOOTSTRAP depois da última gravação (senão o "chamar agora" fica até 1 dia sem funcionar).
+// Depois de um reset de fábrica o aparelho volta com usuário/senha do "chamar agora", intervalo de inform e NTP de fábrica,
+// mas o ACS ainda guarda os valores antigos: regrava se houve BOOTSTRAP depois da última gravação. Roda também no próprio
+// BOOTSTRAP (preset 03_INFORM_BOOTSTRAP). Sem preset_loop: não mexe em tags e a senha é sempre a mesma no aparelho
+// (o Math.random do GenieACS tem como semente o ID do aparelho).
 const boot = declare("Events.0_BOOTSTRAP", {value: 1});
 const bootTs = (boot && boot.value && boot.value[0]) ? new Date(boot.value[0]).getTime() : 0;
 const crAge = Math.max(daily, bootTs || 0);
@@ -26,12 +28,12 @@ if (isIGD) {
   // ==========================
   declare("InternetGatewayDevice.ManagementServer.ConnectionRequestUsername", {value: crAge}, {value: username});
   declare("InternetGatewayDevice.ManagementServer.ConnectionRequestPassword", {value: crAge}, {value: password});
-  declare("InternetGatewayDevice.ManagementServer.PeriodicInformEnable", {value: daily}, {value: true});
-  declare("InternetGatewayDevice.ManagementServer.PeriodicInformInterval", {value: daily}, {value: informInterval});
+  declare("InternetGatewayDevice.ManagementServer.PeriodicInformEnable", {value: crAge}, {value: true});
+  declare("InternetGatewayDevice.ManagementServer.PeriodicInformInterval", {value: crAge}, {value: informInterval});
 
-  declare("InternetGatewayDevice.Time.Enable", {value: daily}, {value: true});
-  declare("InternetGatewayDevice.Time.NTPServer1", {value: daily}, {value: NTPServer});
-  declare("InternetGatewayDevice.Time.LocalTimeZone", {value: daily}, {value: TimeZone});
+  declare("InternetGatewayDevice.Time.Enable", {value: crAge}, {value: true});
+  declare("InternetGatewayDevice.Time.NTPServer1", {value: crAge}, {value: NTPServer});
+  declare("InternetGatewayDevice.Time.LocalTimeZone", {value: crAge}, {value: TimeZone});
 
   // Atualiza a estrutura da árvore TR-098 diariamente
   declare("InternetGatewayDevice", {path: daily});
@@ -40,8 +42,8 @@ if (isIGD) {
   // CONFIGURAÇÃO TR-181 (XX530v)
   // ==========================
   // Tipagem estrita para evitar o fault 9006 da TP-Link
-  declare("Device.ManagementServer.PeriodicInformEnable", {value: daily}, {value: [true, "xsd:boolean"]});
-  declare("Device.ManagementServer.PeriodicInformInterval", {value: daily}, {value: [informInterval, "xsd:unsignedInt"]});
+  declare("Device.ManagementServer.PeriodicInformEnable", {value: crAge}, {value: [true, "xsd:boolean"]});
+  declare("Device.ManagementServer.PeriodicInformInterval", {value: crAge}, {value: [informInterval, "xsd:unsignedInt"]});
 
   if (username) {
     declare("Device.ManagementServer.ConnectionRequestUsername", {value: crAge}, {value: [username, "xsd:string"]});
@@ -49,8 +51,8 @@ if (isIGD) {
   }
 
   // NTP para TR-181 (sem a chave Device.Time.Enable que a TP-Link rejeita)
-  declare("Device.Time.NTPServer1", {value: daily}, {value: [NTPServer, "xsd:string"]});
-  declare("Device.Time.LocalTimeZone", {value: daily}, {value: [TimeZone, "xsd:string"]});
+  declare("Device.Time.NTPServer1", {value: crAge}, {value: [NTPServer, "xsd:string"]});
+  declare("Device.Time.LocalTimeZone", {value: crAge}, {value: [TimeZone, "xsd:string"]});
 
   // Atualiza a estrutura da árvore TR-181 diariamente
   declare("Device", {path: daily});
