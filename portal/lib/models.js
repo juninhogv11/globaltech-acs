@@ -86,4 +86,4 @@ function filePath(model) {
   return e && e.type === "file" ? path.join(DIR, e.file) : null;
 }
 
-module.exports = { setFile, setUrl, remove, imageUrl, filePath };
+module.exports = { setFile, setUrl, remove, imageUrl, filePath, sniff };

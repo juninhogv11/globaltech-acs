@@ -2807,7 +2807,70 @@ async function pageAlertas() {
   pageTimer = setInterval(() => { if (location.hash.startsWith("#/alertas")) route(true); }, 60000);
 }
 
+// Nome do provedor e logo (menu Personalização): barra lateral, aba e ícone da aba
+let MARCA = { nome: "", logo: "" };
+function aplicarMarca(m) {
+  MARCA = m || { nome: "", logo: "" };
+  const img = $("#brand-logo");
+  img.src = MARCA.logo || "/favicon.svg";
+  img.classList.toggle("custom", !!MARCA.logo);
+  $("#favicon").href = MARCA.logo || "/favicon.svg";
+  $("#brand-sub").textContent = MARCA.nome || "Portal de gerência";
+  $("#brand-sub").title = MARCA.nome || "";
+  document.title = MARCA.nome ? `${MARCA.nome} · Globaltech ACS` : "Globaltech ACS";
+}
+
+async function pagePersonalizacao() {
+  const m = await fetch("/marca.json").then((r) => r.json());
+  aplicarMarca(m);
+  view.innerHTML = `
+    <div class="page-head"><h1>Personalização</h1></div>
+    <p class="muted" style="margin:-6px 0 14px">O nome e o logo do provedor aparecem na barra lateral, na aba do navegador e na tela de entrar. O resto do visual do portal não muda.</p>
+    <div class="card"><div class="card-head"><h2>Provedor</h2></div>
+      <form id="marca-form" class="olt-form" style="max-width:520px;display:flex;flex-direction:column;gap:12px">
+        <label>Nome do provedor (no lugar de "Portal de gerência")
+          <input id="marca-nome" maxlength="40" placeholder="Ex.: Neoconnect" value="${esc(m.nome)}"></label>
+        <div><button class="btn primary" type="submit">Salvar nome</button></div>
+      </form></div>
+    <div class="card"><div class="card-head"><h2>Logo</h2></div>
+      <div style="display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start">
+        <div><small class="muted">Como fica na barra lateral</small>
+          <div class="marca-prev" style="margin-top:6px"><img class="brand-logo${m.logo ? " custom" : ""}" id="marca-prev-img" src="${esc(m.logo || "/favicon.svg")}" alt="">
+            <div style="min-width:0"><b>Globaltech ACS</b><small>${esc(m.nome || "Portal de gerência")}</small></div></div></div>
+        <div style="max-width:420px">
+          <p class="muted" style="margin:0 0 10px">PNG, JPG ou WEBP, até 512 KB. Fica num quadrado pequeno com fundo branco: prefira o símbolo da marca (logo quadrado), não o logo comprido com o nome.</p>
+          <input type="file" id="marca-file" accept="image/png,image/jpeg,image/webp">
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <button class="btn primary" id="marca-enviar">Enviar logo</button>
+            ${m.logo ? `<button class="btn" id="marca-remover">Voltar ao ícone padrão</button>` : ""}
+          </div></div></div></div>`;
+  $("#marca-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      aplicarMarca(await api("/marca", { method: "POST", body: { nome: $("#marca-nome").value }, loading: "Salvando…" }));
+      toast("Nome salvo.");
+      route(true);
+    } catch (ex) { toast(ex.message, true); }
+  });
+  $("#marca-enviar").addEventListener("click", async () => {
+    const file = $("#marca-file").files[0];
+    if (!file) return toast("Escolha o arquivo do logo.", true);
+    try {
+      // Reduz para 256 px (o logo aparece com 36 px); mantém PNG transparente
+      aplicarMarca(await api("/marca/logo", { method: "POST", body: { dataUrl: await shrinkImage(file, 256) }, loading: "Enviando logo…" }));
+      toast("Logo salvo.");
+      route(true);
+    } catch (ex) { toast(ex.message, true); }
+  });
+  const rm = $("#marca-remover");
+  if (rm) rm.addEventListener("click", async () => {
+    if (!confirm("Tirar o logo do provedor e voltar ao ícone padrão?")) return;
+    try { aplicarMarca(await api("/marca/logo", { method: "DELETE", loading: "Removendo…" })); toast("Logo removido."); route(true); } catch (ex) { toast(ex.message, true); }
+  });
+}
+
 const ROUTES = {
+  personalizacao: ["personalizacao", "Personalização", pagePersonalizacao],
   alertas: ["alertas", "Alertas", pageAlertas],
   conferir: ["conferir", "Conferir instalação", pageConferir],
   atualizacoes: ["atualizacoes", "Atualizações", pageAtualizacoes],
@@ -2882,6 +2945,7 @@ function sgpClienteLink(id) {
   SISTEMA = me.sistema || "SGP";
   $("#username").textContent = me.name;
   $("#avatar").textContent = (me.name || "?")[0].toUpperCase();
+  fetch("/marca.json").then((r) => r.json()).then(aplicarMarca).catch(() => {});
   window.addEventListener("hashchange", () => route());
   route();
   versaoNova(); // bolinha no menu Atualizações

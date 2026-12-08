@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Globaltech ACS</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/app.css?v=35">
+  <link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css?v=36">
 </head>
 <body>
   <div class="layout">
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <img class="brand-logo" src="/favicon.svg" alt="">
-        <div><b>Globaltech ACS</b><small>Portal de gerência</small></div>
+        <img class="brand-logo" id="brand-logo" src="/favicon.svg" alt="">
+        <div class="brand-txt"><b>Globaltech ACS</b><small id="brand-sub">Portal de gerência</small></div>
       </div>
       <nav class="nav" id="nav">
         <a href="#/" data-route="dashboard">
@@ -56,6 +56,9 @@
         <a href="#/conferir" data-route="conferir">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>
           Conferir instalação</a>
+        <a href="#/personalizacao" data-route="personalizacao">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>
+          Personalização</a>
       </nav>
       <div class="user-box">
         <div class="avatar" id="avatar">?</div>
@@ -79,6 +82,6 @@
     </div>
   </div>
   <script src="/vendor/chart.umd.js"></script>
-  <script src="/app.js?v=67"></script>
+  <script src="/app.js?v=68"></script>
 </body>
 </html>

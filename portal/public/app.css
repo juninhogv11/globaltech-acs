@@ -52,7 +52,14 @@ code, pre { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; fon
 .brand { display: flex; align-items: center; gap: 11px; padding: 22px 20px 20px; border-bottom: 1px solid rgba(255, 255, 255, .07); }
 .brand-logo { width: 36px; height: 36px; border-radius: 10px; display: block; box-shadow: 0 6px 18px rgba(0, 120, 255, .45); }
 .brand b { display: block; font-size: 15px; color: #fff; letter-spacing: .01em; }
-.brand small { color: #8fa3d6; font-size: 12px; }
+.brand small { color: #8fa3d6; font-size: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-txt { min-width: 0; }
+/* Logo do provedor (Personalização): mesmo tamanho e cantos do ícone padrão, fundo branco para logos escuros */
+.brand-logo.custom { background: #fff; object-fit: contain; padding: 3px; box-sizing: border-box; box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
+.marca-prev { display: flex; align-items: center; gap: 11px; background: radial-gradient(110% 80% at 100% 0%, rgba(31, 94, 255, .38) 0%, transparent 65%), linear-gradient(170deg, var(--ink-2) 0%, var(--ink) 65%); border-radius: 12px; padding: 16px 18px; max-width: 300px; }
+.marca-prev .brand-logo { width: 36px; height: 36px; border-radius: 10px; }
+.marca-prev b { display: block; color: #fff; font-size: 15px; }
+.marca-prev small { display: block; color: #8fa3d6; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav { padding: 10px 12px; flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .15) transparent; }
 .nav-section {
   font: 600 10.5px/1 ui-monospace, "Cascadia Code", Consolas, monospace; text-transform: uppercase; letter-spacing: .14em;

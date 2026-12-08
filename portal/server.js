@@ -16,6 +16,7 @@ const diagnostico = require("./lib/diagnostico");
 const olts = require("./lib/olts");
 const oltcoleta = require("./lib/oltcoleta");
 const wanservico = require("./lib/wanservico");
+const marca = require("./lib/marca");
 const oltdetalhe = require("./lib/oltdetalhe");
 const oltperfis = require("./lib/oltperfis");
 const oltregistro = require("./lib/oltregistro");
@@ -396,6 +397,23 @@ api.post("/api/models/:model/image", async (req, res) => {
   res.json({ image: models.imageUrl(req.params.model) });
 });
 
+// Personalização (nome do provedor e logo)
+api.post("/api/marca", async (req, res) => {
+  const r = marca.setNome((req.body || {}).nome);
+  console.log(new Date().toISOString(), `personalização: nome "${r.nome}" por ${req.user.user}`);
+  res.json(r);
+});
+api.post("/api/marca/logo", async (req, res) => {
+  const r = marca.setLogo((req.body || {}).dataUrl);
+  console.log(new Date().toISOString(), `personalização: logo alterado por ${req.user.user}`);
+  res.json(r);
+});
+api.delete("/api/marca/logo", async (req, res) => {
+  const r = marca.removerLogo();
+  console.log(new Date().toISOString(), `personalização: logo removido por ${req.user.user}`);
+  res.json(r);
+});
+
 api.delete("/api/models/:model/image", async (req, res) => {
   models.remove(req.params.model);
   res.json({ ok: true });
@@ -684,11 +702,19 @@ const server = http.createServer(async (req, res) => {
       if (req.method !== "GET" && req.method !== "HEAD") return res.status(405).end();
       if (pathname === "/vendor/chart.umd.js") return sendFile(res, CHART_JS, 86400);
       if (pathname === "/favicon.ico") return sendFile(res, path.join(PUBLIC, "favicon.svg"), 86400);
+      // Nome do provedor e logo: sem login (aparecem na tela de entrar e na aba)
+      if (pathname === "/marca.json") { res.setHeader("Cache-Control", "no-cache"); return res.json(marca.publico()); }
+      if (pathname === "/marca/logo") {
+        const f = marca.logoPath();
+        if (!f) return res.status(404).end();
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        return sendFile(res, f, 86400);
+      }
       return serveStatic(PUBLIC, pathname, res);
     }
 
     // Upload de foto precisa de corpo maior que o padrão de 100 KB
-    req.body = await readJson(req, /^\/api\/models\/[^/]+\/image$/.test(pathname) ? 3 * 1024 * 1024 : undefined);
+    req.body = await readJson(req, /^\/api\/models\/[^/]+\/image$|^\/api\/marca\/logo$/.test(pathname) ? 3 * 1024 * 1024 : undefined);
     // Saúde (sem login): o atualizador confere que o portal subiu e em qual versão
     if (req.method === "GET" && pathname === "/api/saude") return res.json({ ok: true, versao: env.VERSAO, verificacao: env.VERIFICAR });
     if (req.method === "POST" && pathname === "/api/login") return auth.login(req, res);

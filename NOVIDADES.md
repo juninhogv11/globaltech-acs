@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.08-3 — Personalização: nome e logo do provedor
+
+- **Novo menu Personalização** (Configuração): nome do provedor e logo da empresa.
+  - O nome aparece na barra lateral (no lugar de "Portal de gerência"), na aba do navegador e na tela de entrar.
+  - O logo fica no lugar do ícone "G" (mesmo tamanho, fundo branco) e vira o ícone da aba. PNG, JPG ou WEBP até 512 KB;
+    prefira o símbolo da marca (quadrado). O resto do visual do portal não muda.
+
 ## v2026.12.08-2 — Botão "Ler ONUs agora" da lista de OLTs
 
 - **OLTs:** o botão **Ler ONUs agora** do topo da lista dava o erro "extra is undefined". Agora lê todas as OLTs; o

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Entrar · Globaltech ACS</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css?v=18">
   <style>
     /* Tela de login — estilos próprios (não afetam o resto do portal) */
@@ -51,6 +51,7 @@
     .lg-top, .lg-copy, .lg-foot { position: relative; }
     .lg-top { display: flex; align-items: center; gap: 12px; }
     .lg-top img { width: 38px; height: 38px; border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 120, 255, .45); }
+    img.marca-logo.custom { background: #fff; object-fit: contain; padding: 3px; box-sizing: border-box; }
     .lg-top b { color: #fff; font-size: 15px; letter-spacing: .01em; }
     .lg-top small { display: block; color: #8fa3d6; font-size: 12px; }
 
@@ -168,8 +169,8 @@
       </svg>
 
       <div class="lg-top">
-        <img src="/favicon.svg" alt="">
-        <div><b>Globaltech ACS</b><small>Portal de gerência</small></div>
+        <img class="marca-logo" src="/favicon.svg" alt="">
+        <div><b>Globaltech ACS</b><small class="marca-sub">Portal de gerência</small></div>
       </div>
 
       <div class="lg-copy">
@@ -190,8 +191,8 @@
     <section class="lg-side">
       <form class="lg-form" id="form" novalidate>
         <div class="lg-mobile-brand">
-          <img src="/favicon.svg" alt="">
-          <div><b>Globaltech ACS</b><small>Portal de gerência</small></div>
+          <img class="marca-logo" src="/favicon.svg" alt="">
+          <div><b>Globaltech ACS</b><small class="marca-sub">Portal de gerência</small></div>
         </div>
 
         <h2>Entrar</h2>
@@ -241,6 +242,11 @@
   </main>
 
   <script>
+    // Nome do provedor e logo (menu Personalização)
+    fetch("/marca.json").then((r) => r.json()).then((m) => {
+      if (m.nome) { document.title = "Entrar · " + m.nome + " · Globaltech ACS"; document.querySelectorAll(".marca-sub").forEach((e) => (e.textContent = m.nome)); }
+      if (m.logo) { document.getElementById("favicon").href = m.logo; document.querySelectorAll(".marca-logo").forEach((e) => { e.src = m.logo; e.classList.add("custom"); }); }
+    }).catch(() => {});
     const form = document.getElementById("form");
     const err = document.getElementById("err");
     const errMsg = document.getElementById("errMsg");
