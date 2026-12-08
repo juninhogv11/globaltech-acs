@@ -4,6 +4,22 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.08-4 — WAN PPPoE pelo ACS (TP-Link XX530v)
+
+- **Novo quadro "WAN PPPoE"** na página dos roteadores ONU TP-Link XX530v: o ACS cria a WAN PPPoE de Internet e deixa a
+  WAN de gerência (DHCP) só para o ACS. O roteador reinicia **uma vez** para aplicar.
+  - Só roda no aparelho em que alguém clicar **Criar WAN PPPoE** (tag `WAN_PPPOE`). Aparelho sem a tag não muda nada.
+  - Se a ONU já tem PPPoE configurado (vindo da OLT ou feito à mão), o ACS **não mexe** e só marca como pronto.
+  - **Login e senha:** os guardados no quadro pelo técnico ou, se vazio, os do serviço no SGP/Hubsoft (pelo serial ou MAC).
+    A senha nunca volta para o navegador nem vai para o log.
+  - **VLAN:** a digitada no quadro, ou a do perfil da ONU na OLT V-SOL (importe em **OLTs → Perfis**), ou a do serviço no Hubsoft.
+  - Depois de conectar, restaura o Wi-Fi guardado pelo portal (como na WAN de serviço IPoE).
+  - Problemas ficam na tag `ERRO_WAN_PPPOE` com o motivo no quadro; **Tentar de novo** roda outra vez.
+- **Atenção:** a atualização sobe uma configuração do GenieACS (`cwmp.maxCommitIterations` de 32 para 64; o valor antigo
+  fica guardado na cópia da atualização). Sessões normais não mudam; só deixa de falhar a sessão que cria a WAN.
+- Testado numa ONU XX530v em OLT V-SOL EPON com o login guardado no portal. VLAN por perfil de OLT GPON e login pelo
+  SGP/Hubsoft só no simulador: **teste em uma ONU primeiro**; se a VLAN não for achada, a rotina para sem mexer no aparelho.
+
 ## v2026.12.08-3 — Personalização: nome e logo do provedor
 
 - **Novo menu Personalização** (Configuração): nome do provedor e logo da empresa.
