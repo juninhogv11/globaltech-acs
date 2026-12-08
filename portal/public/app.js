@@ -480,6 +480,7 @@ function lanSection(lan, online) {
           ${a.radio && a.autoChannel === false ? `<div style="margin-top:10px"><span class="muted">Canal fixo.</span>
             <button class="btn sm" data-set-channel="auto" data-radio="${esc(a.radio)}" data-band="${esc(a.band)}" data-current="${esc(a.channel)}" ${online ? "" : "disabled"}>Voltar para canal automático</button></div>` : ""}
         </div>`).join("")}</div>
+      <details class="lista-oculta" data-lembra="interferencia" ${listaAberta("interferencia")}><summary>Ver redes vizinhas (${n.results.length})</summary>
       <div class="table-wrap"><table>
         <thead><tr><th>Rede (SSID)</th><th>Faixa</th><th>Canal</th><th>Sinal</th><th>Segurança</th></tr></thead>
         <tbody>${n.results.slice().sort((a, b) => (b.signal ?? -999) - (a.signal ?? -999)).map((r) => {
@@ -489,7 +490,7 @@ function lanSection(lan, online) {
             <td>${esc(r.channel)} ${same ? `<span class="badge bad">mesmo canal</span>` : ""}<br><span class="muted">${esc(r.bandwidth)}</span></td>
             <td>${wifiBadge(r.signal)}</td><td>${esc(r.security)}</td></tr>`;
         }).join("")}</tbody>
-      </table></div>`;
+      </table></div></details>`;
   }
 
   return `
@@ -1018,6 +1019,9 @@ async function loadPppoe(id, d) {
   try { r = await api(`/devices/${enc(id)}/pppoe`); } catch (e) { card.querySelector(".muted").textContent = e.message; return; }
   if (!$("#pppoe-card")) return;
   const t = (x) => d.tags.includes(x);
+  // OLT marcada só com clientes IPoE: o quadro não serve (a não ser que já tenha algo de PPPoE em andamento)
+  const conexao = (r.olt && r.olt.conexao) || [];
+  if (conexao.length && !conexao.includes("pppoe") && !PPPOE_TAGS.some(t)) { card.remove(); return; }
   const estado = t("WAN_PPPOE_OK") ? `<span class="badge good"><span class="dot"></span>WAN PPPoE pronta</span>`
     : t("ERRO_WAN_PPPOE") ? `<span class="badge bad"><span class="dot"></span>parou com erro (veja o log do ACS)</span>`
     : t("WAN_PPPOE_REINICIO") ? `<span class="badge warn"><span class="dot"></span>criada, aguardando o reinício</span>`
@@ -1064,6 +1068,13 @@ async function loadPppoe(id, d) {
   });
 }
 
+// Listas longas da página do aparelho começam recolhidas; abrir/fechar fica lembrado neste navegador
+const listaAberta = (chave) => (localStorage.getItem("lista:" + chave) === "1" ? "open" : "");
+document.addEventListener("toggle", (e) => {
+  const el = e.target;
+  if (el && el.dataset && el.dataset.lembra) localStorage.setItem("lista:" + el.dataset.lembra, el.open ? "1" : "0");
+}, true);
+
 async function loadEventos(id) {
   const card = $("#ev-card");
   if (!card) return;
@@ -1094,6 +1105,7 @@ async function loadEventos(id) {
   card.innerHTML = `
     <div class="card-head"><h2>Quedas e reinícios</h2>
       <span class="muted">${r.indisponivel ? "histórico indisponível agora" : `últimos 7 dias: ${n("religou")} religou · ${n("rede")} fibra/OLT · ${n("acs") + n("firmware")} pedidos pelo ACS`}</span></div>
+    <details class="lista-oculta" data-lembra="quedas" ${listaAberta("quedas")}><summary>Ver lista (${ev.length} registro(s)${onu && onu.historico && onu.historico.length ? ` · ${onu.historico.length} quedas na OLT` : ""})</summary>
     ${onu ? `${oltQuedas.length ? `<details style="margin:6px 0 10px"><summary>Quedas registradas pela OLT (${onu.historico.length})</summary>
         <table style="margin-top:6px"><thead><tr><th>Caiu</th><th>Voltou</th><th>Causa (OLT)</th></tr></thead><tbody>${oltQuedas.map((q) => `<tr>
           <td>${esc(fmtDate(q.caiu))}</td><td>${q.voltou ? esc(fmtDate(q.voltou)) : "—"}</td>
@@ -1110,7 +1122,8 @@ async function loadEventos(id) {
           <td><code style="font-size:12px">${esc(e.eventos)}</code></td></tr>`;
       }).join("")}</tbody></table></div>`
       : `<div class="empty">${r.indisponivel ? "Não foi possível consultar o histórico no servidor do ACS." : "Nenhum reinício registrado (histórico desde 17/11/2026, guarda 45 dias)."}</div>`}
-    <p class="muted" style="font-size:12px;margin:10px 0 0">A causa "OLT" vem do dying gasp/LOS lido nas OLTs cadastradas (a cada 10 min). Sem ela, o ACS sozinho não diferencia falta de energia de tirar da tomada.</p>`;
+    <p class="muted" style="font-size:12px;margin:10px 0 0">A causa "OLT" vem do dying gasp/LOS lido nas OLTs cadastradas (a cada 10 min). Sem ela, o ACS sozinho não diferencia falta de energia de tirar da tomada.</p>
+    </details>`;
 }
 
 // ---------- Sinal e tráfego da ONU (lidos na OLT a cada coleta) ----------
@@ -2582,6 +2595,11 @@ function oltForm(o, tipos, extra = {}) {
     <label>SNMP community<input name="community" type="password" autocomplete="new-password" placeholder="${o && o.temCommunity ? "•••••• (vazio = manter)" : ""}"></label>
     <label>SNMP community de gravação <span class="muted">(só Cianet: autorizar/remover ONU)</span><input name="communityEscrita" type="password" autocomplete="new-password" placeholder="${o && o.temCommunityEscrita ? "•••••• (vazio = manter)" : ""}"></label>
     <div class="olt-consulta">
+      <b>Conexão dos clientes</b> <span class="muted">(nos aparelhos desta OLT só aparece o que serve; nenhuma marcada = mostra tudo)</span>
+      <div style="display:flex;gap:18px">${[["pppoe", "PPPoE"], ["ipoe", "IPoE"]].map(([c, nome]) =>
+        `<label class="olt-chk"><input type="checkbox" name="conexao" value="${c}" ${o && (o.conexao || []).includes(c) ? "checked" : ""}> ${nome}</label>`).join("")}</div>
+    </div>
+    <div class="olt-consulta">
       <b>Consulta</b>
       <label class="olt-chk"><input type="checkbox" name="ativo" ${!o || o.ativo !== false ? "checked" : ""}> Consulta ativa <span class="muted">(desligada, o portal não lê esta OLT)</span></label>
       <label>Coleta a cada<select name="intervaloMin">${(extra.intervalos || [5, 10, 20]).map((m) => `<option value="${m}" ${(o ? o.intervaloMin || 10 : 10) === m ? "selected" : ""}>${m} min${m === 10 ? " (padrão)" : ""}</option>`).join("")}</select></label>
@@ -2613,6 +2631,7 @@ function oltForm(o, tipos, extra = {}) {
     const body = Object.fromEntries(new FormData(f));
     // Caixas de marcar vão sempre (desmarcada não aparece no FormData)
     body.ativo = f.ativo.checked;
+    body.conexao = [...f.querySelectorAll('[name="conexao"]:checked')].map((x) => x.value);
     body.rxTelnet = !boxRx.hidden && f.rxTelnet.checked;
     dlg.remove();
     if (!ok) return;

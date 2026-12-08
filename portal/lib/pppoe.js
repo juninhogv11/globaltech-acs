@@ -8,6 +8,7 @@ const path = require("path");
 const { USERS_FILE } = require("./env");
 const oltcoleta = require("./oltcoleta");
 const oltperfis = require("./oltperfis");
+const olts = require("./olts");
 
 const FILE = path.join(path.dirname(USERS_FILE), "pppoe.json");
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
@@ -25,7 +26,9 @@ function vlanOlt(ap) {
   const onu = oltcoleta.acharOnu(ap);
   if (!onu) return null;
   const v = oltperfis.vlanDoPerfil(onu.olt, onu.index);
-  return { ...(v || { vlan: null, perfil: null }), olt: onu.olt, oltNome: onu.oltNome, index: onu.index };
+  const cad = olts.listar().find((o) => o.id === onu.olt);
+  // conexao: tipo de conexão dos clientes marcado no cadastro da OLT ([] = não informado)
+  return { ...(v || { vlan: null, perfil: null }), olt: onu.olt, oltNome: onu.oltNome, index: onu.index, conexao: cad ? cad.conexao : [] };
 }
 
 // Para a página do aparelho (sem a senha)

@@ -660,3 +660,5 @@ tr.olt-vazio td { opacity: .55; }
 .alerta-chave .muted { grid-column: 2; font-size: 13px; }
 .alerta-num { display: flex; align-items: center; gap: 8px; margin-left: 26px; font-size: 14px; }
 .alerta-num input { width: 80px; }
+.lista-oculta { margin-top: 6px; }
+.lista-oculta > summary { color: var(--brand); }

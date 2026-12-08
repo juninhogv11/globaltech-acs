@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.08-5 — Conexão dos clientes na OLT e listas recolhidas
+
+- **OLTs → Editar cadastro:** novo bloco **Conexão dos clientes** (PPPoE, IPoE ou as duas). Nos aparelhos de uma OLT
+  marcada só como IPoE, o quadro **WAN PPPoE** não aparece (a não ser que já tenha uma WAN PPPoE pedida). Sem nenhuma
+  marcada, tudo continua aparecendo como antes.
+- **Página do aparelho:** a lista de **Quedas e reinícios** e a tabela de redes vizinhas da **Interferência Wi-Fi**
+  começam recolhidas (clique em **Ver lista** / **Ver redes vizinhas**). O resumo e a sugestão de canal continuam à
+  vista. Abrir ou fechar fica lembrado no navegador.
+
 ## v2026.12.08-4 — WAN PPPoE pelo ACS (TP-Link XX530v)
 
 - **Novo quadro "WAN PPPoE"** na página dos roteadores ONU TP-Link XX530v: o ACS cria a WAN PPPoE de Internet e deixa a

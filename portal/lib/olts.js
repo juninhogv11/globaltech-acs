@@ -62,8 +62,13 @@ const INTERVALOS = [5, 10, 20];
 // Quem tem leitura do RX da ONU pelo Telnet: V-SOL (show onu opm-diag; sempre foi assim) e FiberHome AN5516
 // (show optic_module, só das ONUs ligadas a aparelhos do ACS e só quando o SNMP não trouxe o RX)
 const RX_TELNET = { vsol: true, vsol_gpon: true, fh_an5516: false };
+// Tipo de conexão dos clientes nesta OLT: só mostra nos aparelhos o que serve (ex.: quadro "WAN PPPoE").
+// Lista vazia (cadastro antigo) = não informado: mostra tudo como antes.
+const CONEXOES = ["pppoe", "ipoe"];
+const conexoes = (v) => CONEXOES.filter((c) => (Array.isArray(v) ? v : String(v || "").split(",")).map((x) => String(x).trim().toLowerCase()).includes(c));
 const opcoes = (o) => ({
   ativo: o.ativo !== false,
+  conexao: conexoes(o.conexao),
   intervaloMin: INTERVALOS.includes(Number(o.intervaloMin)) ? Number(o.intervaloMin) : 10,
   rxTelnet: o.tipo in RX_TELNET ? (typeof o.rxTelnet === "boolean" ? o.rxTelnet : RX_TELNET[o.tipo]) : false,
 });
@@ -97,6 +102,7 @@ function salvar(dados, usuarioPortal) {
     snmpVersao: dados.snmpVersao === "1" ? "1" : "2c",
     // Checkbox do formulário: "on"/true = marcado; ausente = desmarcado (o formulário sempre manda os campos)
     ativo: dados.ativo === undefined ? o.ativo !== false : dados.ativo === true || dados.ativo === "on",
+    conexao: dados.conexao === undefined ? conexoes(o.conexao) : conexoes(dados.conexao),
     intervaloMin: INTERVALOS.includes(Number(dados.intervaloMin)) ? Number(dados.intervaloMin) : opcoes(o).intervaloMin,
     rxTelnet: !(dados.tipo in RX_TELNET) ? false
       : dados.rxTelnet === undefined ? (typeof o.rxTelnet === "boolean" ? o.rxTelnet : RX_TELNET[dados.tipo])
