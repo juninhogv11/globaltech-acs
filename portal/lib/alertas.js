@@ -2,6 +2,7 @@
 // Alertas da rede (Dashboard e menu Alertas), calculados a cada leitura de OLT (oltcoleta.aoColetar):
 //  - pon: porta PON que tinha cliente online e ficou com 0 online (possível rompimento de fibra ou falta de energia)
 //  - energia: muitas ONUs caíram por falta de energia (dying gasp) de uma leitura para a outra na mesma OLT
+//  - coleta: a leitura da OLT (Telnet e/ou SNMP) falhou coletaMin vezes seguidas (OLT fora do ar, senha, community...)
 // Cada tipo tem chave liga/desliga (desligado = não gera e encerra os abertos). Guardado em data/alertas.json.
 const fs = require("fs");
 const path = require("path");
@@ -10,7 +11,8 @@ const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 
 const FILE = path.join(path.dirname(USERS_FILE), "alertas.json");
-const PADRAO = { pon: true, energia: true, ponMin: 1, energiaMin: 5 };
+const PADRAO = { pon: true, energia: true, coleta: true, ponMin: 1, energiaMin: 5, coletaMin: 2 };
+const TIPOS = ["pon", "energia", "coleta"];
 const ENERGIA_HORAS = 12; // alerta de energia que não se resolve sozinho sai depois disso
 const HIST = 100;
 
@@ -21,6 +23,7 @@ function load() {
   db.config = { ...PADRAO, ...(db.config || {}) };
   db.ativos = db.ativos || [];
   db.historico = db.historico || [];
+  db.falhas = db.falhas || {}; // olt -> leituras seguidas com erro
   return db;
 }
 function save() {
@@ -99,9 +102,27 @@ function avaliar(o, antes, depois) {
   save();
 }
 
+// Cada tentativa de leitura da OLT (com ou sem sucesso)
+function avaliarColeta(o, c) {
+  load();
+  const agora = new Date().toISOString(), id = `coleta|${o.id}`;
+  if (c.ok) {
+    if (db.falhas[o.id]) { delete db.falhas[o.id]; fechar((a) => a.id === id, agora, "leitura voltou"); save(); }
+    return;
+  }
+  const n = (db.falhas[o.id] = (db.falhas[o.id] || 0) + 1);
+  if (db.config.coleta && n >= db.config.coletaMin) {
+    const erro = String(c.erro || "erro desconhecido").replace(/\s+/g, " ").slice(0, 160);
+    abrir({ id, tipo: "coleta", olt: o.id, oltNome: o.descricao, falhas: n, erro,
+      texto: `Sem leitura da OLT ${o.descricao} (Telnet/SNMP) - ${n} tentativas seguidas falharam: ${erro}` }, agora);
+  }
+  save();
+}
+
 function lista() {
   load();
   const ativas = new Set(olts.listar().filter((o) => o.ativo).map((o) => o.id));
+  for (const id of Object.keys(db.falhas)) if (!ativas.has(id)) delete db.falhas[id];
   // OLT apagada ou com a consulta desligada: o alerta não se resolve mais pela leitura
   const velhos = db.ativos.filter((a) => !ativas.has(a.olt));
   if (velhos.length) { fechar((a) => velhos.includes(a), new Date().toISOString(), "OLT sem consulta"); save(); }
@@ -112,14 +133,16 @@ function lista() {
 function configurar(b) {
   load();
   const int = (v, min, max, d) => { const n = Number(v); return Number.isInteger(n) && n >= min && n <= max ? n : d; };
-  const c = { pon: !!b.pon, energia: !!b.energia, ponMin: int(b.ponMin, 1, 128, db.config.ponMin), energiaMin: int(b.energiaMin, 2, 500, db.config.energiaMin) };
+  const c = { pon: !!b.pon, energia: !!b.energia, coleta: b.coleta === undefined ? db.config.coleta : !!b.coleta,
+    ponMin: int(b.ponMin, 1, 128, db.config.ponMin), energiaMin: int(b.energiaMin, 2, 500, db.config.energiaMin),
+    coletaMin: int(b.coletaMin, 1, 50, db.config.coletaMin) };
   const agora = new Date().toISOString();
-  for (const t of ["pon", "energia"]) if (!c[t]) fechar((a) => a.tipo === t, agora, "alerta desligado");
+  for (const t of TIPOS) if (!c[t]) fechar((a) => a.tipo === t, agora, "alerta desligado");
   db.config = c;
   save();
   return lista();
 }
 
-function iniciar() { oltcoleta.aoColetar(avaliar); }
+function iniciar() { oltcoleta.aoColetar(avaliar); oltcoleta.aoResultado(avaliarColeta); }
 
-module.exports = { iniciar, lista, configurar, _teste: { avaliar, reset: () => { db = null; } } };
+module.exports = { iniciar, lista, configurar, _teste: { avaliar, avaliarColeta, reset: () => { db = null; } } };

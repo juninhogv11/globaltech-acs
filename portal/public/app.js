@@ -2842,11 +2842,12 @@ async function versaoNova() {
 }
 
 // ---------- Roteamento ----------
-// ---------- Alertas da rede (PON sem clientes online, falta de energia) ----------
-const ALERTA_TIPO = { pon: "PON sem clientes", energia: "Falta de energia" };
+// ---------- Alertas da rede (PON sem clientes online, falta de energia, OLT sem leitura) ----------
+const ALERTA_TIPO = { pon: "PON sem clientes", energia: "Falta de energia", coleta: "OLT sem leitura" };
 const alertaLinha = (a) => `<div class="aviso-versao aviso-perda aviso-alerta"><span class="badge bad">${esc(ALERTA_TIPO[a.tipo] || a.tipo)}</span>
   <span><b>${esc(a.texto)}</b> <span class="muted">· desde ${esc(fmtDate(a.inicio))} (${timeAgo(a.inicio)})</span></span>
-  <a class="btn sm" href="#/onus" data-alerta-olt="${esc(a.olt)}" data-alerta-pon="${esc(a.tipo === "pon" && a.pon !== "todas" ? a.pon : "")}">Ver ONUs</a></div>`;
+  ${a.tipo === "coleta" ? `<a class="btn sm" href="#/olts">Ver OLTs</a>`
+    : `<a class="btn sm" href="#/onus" data-alerta-olt="${esc(a.olt)}" data-alerta-pon="${esc(a.tipo === "pon" && a.pon !== "todas" ? a.pon : "")}">Ver ONUs</a>`}</div>`;
 function ligarVerOnus(box) {
   box.querySelectorAll("[data-alerta-olt]").forEach((b) => b.addEventListener("click", () => { onuFiltro = { ...onuFiltro, q: "", estado: "", sinal: "", olt: b.dataset.alertaOlt, pon: b.dataset.alertaPon, pagina: 1 }; }));
 }
@@ -2877,6 +2878,9 @@ async function pageAlertas() {
         <label class="alerta-chave"><input type="checkbox" id="al-energia" ${c.energia ? "checked" : ""}> <b>Falta de energia na região</b>
           <span class="muted">Muitas ONUs da mesma OLT caíram por falta de energia (dying gasp) de uma leitura para a outra.</span></label>
         <label class="alerta-num">Alertar com <input type="number" id="al-enmin" min="2" max="500" value="${c.energiaMin}"> ou mais quedas por energia numa leitura</label>
+        <label class="alerta-chave"><input type="checkbox" id="al-coleta" ${c.coleta ? "checked" : ""}> <b>OLT sem leitura</b>
+          <span class="muted">O portal não conseguiu ler a OLT por Telnet nem por SNMP (OLT fora do ar, sem rota, senha ou community errada).</span></label>
+        <label class="alerta-num">Alertar depois de <input type="number" id="al-colmin" min="1" max="50" value="${c.coletaMin}"> leitura(s) seguidas com erro</label>
         <div><button class="btn primary" id="al-salvar">Salvar</button></div>
       </div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Ativos</h2><span class="muted">${r.ativos.length}</span></div>
@@ -2888,8 +2892,8 @@ async function pageAlertas() {
   ligarVerOnus(view);
   $("#al-salvar").addEventListener("click", async () => {
     try {
-      await api("/alertas/config", { method: "POST", body: { pon: $("#al-pon").checked, energia: $("#al-energia").checked,
-        ponMin: Number($("#al-ponmin").value), energiaMin: Number($("#al-enmin").value) }, loading: "Salvando…" });
+      await api("/alertas/config", { method: "POST", body: { pon: $("#al-pon").checked, energia: $("#al-energia").checked, coleta: $("#al-coleta").checked,
+        ponMin: Number($("#al-ponmin").value), energiaMin: Number($("#al-enmin").value), coletaMin: Number($("#al-colmin").value) }, loading: "Salvando…" });
       toast("Alertas salvos.");
       route(true);
     } catch (e) { toast(e.message, true); }

@@ -924,6 +924,9 @@ function sinalDe(x, ant) {
 // Quem quer saber de cada leitura de OLT (alertas.js): fn(olt, antes = chave -> registro anterior, depois = registros novos)
 const ouvintes = [];
 const aoColetar = (fn) => ouvintes.push(fn);
+// Resultado de cada tentativa de leitura, com ou sem sucesso (alertas.js): fn(olt, c = { ok, erro, via, ... })
+const ouvintesRes = [];
+const aoResultado = (fn) => ouvintesRes.push(fn);
 
 // ids: só estas OLTs (botão Importar com OLTs escolhidas). Devolve false se já havia uma leitura em andamento.
 async function coletar(forcar = false, ids = null) {
@@ -1037,6 +1040,7 @@ async function coletar(forcar = false, ids = null) {
           energia: onus.filter((x) => x.causa === "energia").length, fibra: onus.filter((x) => x.causa === "fibra").length, ...extra });
       } catch (e) { c.erro = e.message; }
       db.coletas[o.id] = c;
+      for (const fn of ouvintesRes) { try { fn(o, c); } catch (e) { console.error("coleta OLT: alertas:", e.message); } }
       // Temperatura e tempo ligada: a cada STATUS_MIN (são poucas leituras, mas abrem uma sessão Telnet a mais)
       const st = db.status[o.id];
       if (c.ok && (forcar || !st || !st.em || Date.now() - Date.parse(st.em) > (STATUS_MIN - 1) * 60000)) await lerStatus(o, c);
@@ -1248,4 +1252,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { aoColetar, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };
+module.exports = { aoColetar, aoResultado, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };
