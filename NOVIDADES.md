@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.11-5 — Mapa da Rede: medições de OTDR
+
+- **Mapa da Rede:** nova seção "Medições OTDR". Importe o arquivo `.sor` do OTDR e clique no cabo (linha do KMZ) onde
+  ele foi ligado: o mapa marca o início, as emendas (laranja quando a perda passa de 0,5 dB) e o **fim da fibra**
+  (rompimento) ao longo do cabo. A distância desconta a sobra técnica (padrão 8%, ajustável em cada medição); se os
+  pontos forem para o lado errado, use "Inverter".
+
 ## v2026.12.11-4 — Mapa da Rede: ícones do KMZ
 
 - **Mapa da Rede:** os pontos agora aparecem com os ícones do KMZ (CTO, CEO, OLT...), tanto os que vêm dentro do arquivo
