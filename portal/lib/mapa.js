@@ -347,7 +347,11 @@ function importarClientes(oltId, aparelhosFn, usuario) {
   if (!trabalho || trabalho.fim) proxima(aparelhosFn);
   return estadoFila();
 }
-const estadoFila = () => (trabalho ? { ...trabalho, fila: fila.map((f) => ({ olt: f.olt, nome: f.nome })) } : { fila: fila.map((f) => ({ olt: f.olt, nome: f.nome })) });
+// Sem nada importando devolve null (a tela da versão anterior, aberta durante a atualização, entende null como "parado")
+const estadoFila = () => {
+  const f = fila.map((x) => ({ olt: x.olt, nome: x.nome }));
+  return trabalho ? { ...trabalho, fila: f } : f.length ? { fila: f } : null;
+};
 async function proxima(aparelhosFn) {
   const f = fila.shift();
   if (!f) return;
