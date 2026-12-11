@@ -3005,9 +3005,12 @@ async function pageMapa() {
 
   if (mapaObj) { mapaObj.remove(); mapaObj = null; }
   const map = (mapaObj = L.map("mapa", { preferCanvas: true, zoomControl: true }).setView([-15.8, -47.9], 4));
+  // O portal manda Referrer-Policy same-origin; o OpenStreetMap bloqueia pedidos sem Referer (política de uso dos
+  // servidores dele). Nos fundos do mapa vai só a origem do portal, sem o caminho da página.
+  const ref = { referrerPolicy: "strict-origin-when-cross-origin" };
   const fundos = {
-    ruas: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }),
-    satelite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18, attribution: "Imagens © Esri, Maxar, Earthstar Geographics" }),
+    ruas: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { ...ref, maxZoom: 19, attribution: "© OpenStreetMap" }),
+    satelite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { ...ref, maxZoom: 19, maxNativeZoom: 18, attribution: "Imagens © Esri, Maxar, Earthstar Geographics" }),
   };
   let fundo = fundos[vis.fundo === "satelite" ? "satelite" : "ruas"].addTo(map);
   view.querySelectorAll("[name=mapa-fundo]").forEach((x) => x.addEventListener("change", () => {
