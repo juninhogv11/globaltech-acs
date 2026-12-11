@@ -146,4 +146,4 @@ function iniciar() {
   setInterval(passar, 600000).unref();
 }
 
-module.exports = { iniciar, passar, clienteDe, _teste: { pistas, lerMacs, precisa } };
+module.exports = { iniciar, passar, clienteDe, pistas, _teste: { pistas, lerMacs, precisa } };

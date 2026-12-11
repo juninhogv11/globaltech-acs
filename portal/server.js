@@ -444,10 +444,11 @@ api.delete("/api/mapa/otdr/:id", (req, res) => {
   res.json({ ok: true });
 });
 api.get("/api/mapa/clientes", async (req, res) => res.json(mapa.clientes(await devices.all())));
-api.post("/api/mapa/clientes/importar", async (req, res) => res.json(mapa.importarClientes(await devices.all(), req.user.user)));
+api.post("/api/mapa/clientes/importar", async (req, res) => res.json(mapa.importarClientes(String((req.body || {}).olt || ""), await devices.all(), req.user.user)));
 api.delete("/api/mapa/clientes", (req, res) => {
-  mapa.apagarClientes();
-  console.log(new Date().toISOString(), `mapa: camada de clientes apagada por ${req.user.user}`);
+  const olt = new URL(req.url, "http://localhost").searchParams.get("olt") || "";
+  mapa.apagarClientes(olt);
+  console.log(new Date().toISOString(), `mapa: clientes ${olt ? `da OLT ${olt}` : "(importação antiga)"} tirados do mapa por ${req.user.user}`);
   res.json({ ok: true });
 });
 

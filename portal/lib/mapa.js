@@ -11,6 +11,8 @@ const crypto = require("crypto");
 const env = require("./env");
 const hubsoft = require("./hubsoft");
 const oltcoleta = require("./oltcoleta");
+const olts = require("./olts");
+const onunomes = require("./onunomes");
 
 const DIR = path.join(path.dirname(env.USERS_FILE), "mapa");
 const INDICE = path.join(DIR, "camadas.json");
@@ -262,18 +264,27 @@ function latLng(a, b) {
   return [Math.round(lat * 1e6) / 1e6, Math.round(lng * 1e6) / 1e6];
 }
 
-async function sgpLocal(contrato) {
+const sgpAtivo = () => !!(env.SGP_URL && process.env.SGP_APP && process.env.SGP_TOKEN);
+let trabalho = null; // importação de clientes em andamento (uma por vez)
+const arqOlt = (id) => path.join(DIR, `clientes-olt-${String(id).replace(/[^\w-]/g, "")}.json`);
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- localização da ONU no SGP/Hubsoft ----------
+async function sgpContratos(filtro) {
   const r = await fetch(`${env.SGP_URL}/api/ura/consultacliente`, {
     method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(8000),
-    body: JSON.stringify({ contrato, app: process.env.SGP_APP, token: process.env.SGP_TOKEN }),
+    body: JSON.stringify({ ...filtro, app: process.env.SGP_APP, token: process.env.SGP_TOKEN }),
   });
   if (r.status !== 200) throw new Error(`SGP: HTTP ${r.status}`);
   const j = await r.json();
-  const c = (j.contratos || []).find((x) => String(x.contratoId) === String(contrato));
-  if (!c) return null;
-  // Só nome e endereço saem daqui (a resposta do SGP traz senhas)
-  const end = [c.endereco_logradouro, c.endereco_numero, c.endereco_bairro, c.endereco_cidade].filter(Boolean).join(", ");
-  return { ll: latLng(c.endereco_ll), nome: String(c.razaoSocial || "").trim(), endereco: end };
+  return (j.contratos || []).filter((c) => Number(c.contratoStatus) !== 3 && !/cancelad/i.test(String(c.contratoStatusDisplay || "")));
+}
+// Só código, nome e endereço saem daqui (a resposta do SGP traz senhas)
+const sgpItem = (c) => ({ ll: latLng(c.endereco_ll), contrato: String(c.contratoId || ""), cliente: String(c.clienteId || ""), nome: String(c.razaoSocial || "").trim(),
+  endereco: [c.endereco_logradouro, c.endereco_numero, c.endereco_bairro, c.endereco_cidade].filter(Boolean).join(", ") });
+async function sgpLocal(contrato) {
+  const c = (await sgpContratos({ contrato })).find((x) => String(x.contratoId) === String(contrato));
+  return c ? sgpItem(c) : null;
 }
 
 // Hubsoft: o nome do campo de coordenadas não está na documentação pública; procura lat/long em qualquer nível
@@ -287,62 +298,118 @@ function acharLatLng(o, prof = 0) {
   for (const k of ks) { const r = acharLatLng(o[k], prof + 1); if (r) return r; }
   return null;
 }
-async function hubsoftLocal(idServico) {
-  const j = await hubsoft.consultar(`/cliente?busca=id_cliente_servico&termo_busca=${encodeURIComponent(idServico)}&cancelado=nao&limit=1`);
-  const c = (j.clientes || [])[0];
-  if (!c) return null;
-  const s = (c.servicos || []).find((x) => String(x.id_cliente_servico) === String(idServico)) || {};
-  const e = s.endereco_instalacao || {};
-  return { ll: acharLatLng(s) || acharLatLng(c), nome: String(c.nome_razaosocial || "").trim(),
-    endereco: [e.endereco, e.numero, e.bairro, e.cidade && (e.cidade.nome || e.cidade)].filter((x) => typeof x === "string" && x).join(", ") };
+async function hubsoftBusca(busca, termo, filtro) {
+  const j = await hubsoft.consultar(`/cliente?busca=${busca}&termo_busca=${encodeURIComponent(termo)}&cancelado=nao&limit=5`);
+  return (j.clientes || []).flatMap((c) => (c.servicos || []).filter(filtro).map((s) => {
+    const e = s.endereco_instalacao || {};
+    return { ll: acharLatLng(s) || acharLatLng(c), contrato: String(s.id_cliente_servico || ""), cliente: String(c.id_cliente || ""), nome: String(c.nome_razaosocial || "").trim(),
+      endereco: [e.endereco, e.numero, e.bairro, e.cidade && (e.cidade.nome || e.cidade)].filter((x) => typeof x === "string" && x).join(", ") };
+  }));
+}
+const hubsoftLocal = async (idServico) => (await hubsoftBusca("id_cliente_servico", idServico, (s) => String(s.id_cliente_servico) === String(idServico)))[0] || null;
+
+// Pistas da ONU, nesta ordem: contrato do aparelho do ACS ligado a ela, descrição na OLT ("contrato - login" ou login),
+// login achado pelo menu "ONUs" (onunomes), serial e MAC da ONU (só SGP). Resultado ambíguo (vários contratos) = sem local.
+async function localOnu(x, key, contratoAcs) {
+  const usaHub = hubsoft.ativo();
+  const p = onunomes.pistas(x.descricao || "") || {};
+  const nomeOnu = onunomes.clienteDe(key, x);
+  const contratos = [...new Set([contratoAcs, ...(p.contratos || [])].filter(Boolean))];
+  const logins = [...new Set([...(p.logins || []), nomeOnu && nomeOnu.login].filter(Boolean))];
+  const unico = (l) => { const m = new Map(l.map((c) => [c.contrato, c])); return m.size === 1 ? [...m.values()][0] : null; };
+  for (const c of contratos) { const r = await (usaHub ? hubsoftLocal(c) : sgpLocal(c)); if (r) return { ...r, por: "contrato" }; }
+  for (const l of logins) {
+    const igual = (a) => String(a || "").toLowerCase() === l.toLowerCase();
+    const r = usaHub ? unico(await hubsoftBusca("login_radius", l, (s) => igual(s.login)))
+      : unico((await sgpContratos({ login: l })).filter((c) => !c.servico_login || igual(c.servico_login)).map(sgpItem));
+    if (r) return { ...r, por: "login" };
+  }
+  if (usaHub) return null;
+  if (x.sn) { const r = unico((await sgpContratos({ servico_serial: x.sn })).map(sgpItem)); if (r) return { ...r, por: "serial" }; }
+  if (x.mac && /^[0-9a-f]{12}$/i.test(x.mac)) {
+    const login = x.mac.toLowerCase().match(/.{4}/g).join("-");
+    const r = unico((await sgpContratos({ login })).map(sgpItem));
+    if (r) return { ...r, por: "MAC" };
+  }
+  return null;
 }
 
-const sgpAtivo = () => !!(env.SGP_URL && process.env.SGP_APP && process.env.SGP_TOKEN);
-let trabalho = null; // importação de clientes em andamento
-
-// aparelhos: lista do ACS (devices.all). Consulta um contrato por vez, devagar, para não pesar no SGP/Hubsoft.
-function importarClientes(aparelhos, usuario) {
-  if (trabalho && !trabalho.fim) throw bad("A importação de clientes já está em andamento", 409);
-  const usaHub = hubsoft.ativo();
-  if (!usaHub && !sgpAtivo()) throw bad("Nem SGP nem Hubsoft configurado no portal");
-  const porContrato = new Map();
-  for (const d of aparelhos) if (d.sgpContrato && !porContrato.has(d.sgpContrato)) porContrato.set(d.sgpContrato, d);
-  const t = (trabalho = { inicio: new Date().toISOString(), por: usuario, sistema: usaHub ? "Hubsoft" : "SGP", total: porContrato.size, feitos: 0, comLocal: 0, erros: 0, fim: null, erro: null });
-  console.log(t.inicio, `mapa: importação de ${t.total} clientes (${t.sistema}) por ${usuario}`);
+// Importa os clientes de UMA OLT (para não pesar no SGP/Hubsoft): uma ONU por vez, com pausa.
+// aparelhos: lista do ACS (devices.all), para usar o contrato do aparelho ligado à ONU.
+function importarClientes(oltId, aparelhos, usuario) {
+  if (trabalho && !trabalho.fim) throw bad("Já tem uma importação de clientes em andamento", 409);
+  if (!hubsoft.ativo() && !sgpAtivo()) throw bad("Nem SGP nem Hubsoft configurado no portal");
+  const o = olts.listar().find((x) => x.id === oltId);
+  if (!o) throw bad("OLT não encontrada", 404);
+  const onus = oltcoleta.todasOnus().filter(([, x]) => x.olt === oltId);
+  if (!onus.length) throw bad("Essa OLT ainda não tem ONUs lidas (veja o menu OLTs)");
+  const contratoDe = new Map(aparelhos.filter((d) => d.sgpContrato).map((d) => [d.id, d]));
+  const t = (trabalho = { olt: oltId, oltNome: o.descricao, inicio: new Date().toISOString(), por: usuario, sistema: hubsoft.ativo() ? "Hubsoft" : "SGP",
+    total: onus.length, feitos: 0, comLocal: 0, erros: 0, fim: null, erro: null });
+  console.log(t.inicio, `mapa: importação dos clientes da OLT ${o.descricao} (${t.total} ONUs, ${t.sistema}) por ${usuario}`);
   (async () => {
-    const itens = [];
-    for (const [contrato, d] of porContrato) {
+    const itens = [], vistos = new Set();
+    let seguidos = 0;
+    for (const [key, x] of onus) {
+      const d = x.aparelho && contratoDe.get(x.aparelho.id);
       try {
-        const r = await (usaHub ? hubsoftLocal(contrato) : sgpLocal(contrato));
-        if (r && r.ll) { itens.push({ lat: r.ll[0], lng: r.ll[1], contrato, cliente: d.sgpCliente || "", nome: r.nome, endereco: r.endereco, aparelho: d.id }); t.comLocal++; }
+        const r = await localOnu(x, key, d && d.sgpContrato);
+        seguidos = 0;
+        if (r && r.ll && !vistos.has(r.contrato)) {
+          vistos.add(r.contrato);
+          itens.push({ lat: r.ll[0], lng: r.ll[1], contrato: r.contrato, cliente: r.cliente || (d && d.sgpCliente) || "", nome: r.nome, endereco: r.endereco,
+            aparelho: d ? d.id : "", onu: key, por: r.por });
+          t.comLocal++;
+        }
       } catch (e) {
-        if (++t.erros >= 20 && t.erros > t.feitos / 2) { t.erro = `muitas falhas seguidas (${e.message})`; break; }
+        t.erros++;
+        if (++seguidos >= 10) { t.erro = `${t.sistema} falhou 10 vezes seguidas (${e.message})`; break; }
       }
       t.feitos++;
-      await new Promise((r) => setTimeout(r, 150));
+      await pausa(150);
     }
-    if (!t.erro || itens.length) gravar(CLIENTES, { em: new Date().toISOString(), por: usuario, sistema: t.sistema, contratos: t.total, itens });
+    if (!t.erro || itens.length) gravar(arqOlt(oltId), { olt: oltId, oltNome: o.descricao, em: new Date().toISOString(), por: usuario, sistema: t.sistema, onus: t.total, itens });
     t.fim = new Date().toISOString();
-    console.log(t.fim, `mapa: clientes importados: ${t.comLocal} com localização de ${t.total}${t.erro ? ` (parou: ${t.erro})` : ""}`);
+    console.log(t.fim, `mapa: clientes da OLT ${o.descricao}: ${t.comLocal} com localização de ${t.total} ONUs${t.erro ? ` (parou: ${t.erro})` : ""}`);
   })();
   return t;
 }
 
-// Clientes com o estado atual da ONU (OLT) ou do aparelho (ACS)
+const estadoOnu = (onu) => (onu.online ? "online" : onu.causa === "energia" ? "energia" : onu.causa === "fibra" ? "fibra" : "offline");
+// Clientes com o estado atual da ONU. Um grupo por OLT (data/mapa/clientes-olt-<id>.json) e, se existir, a importação
+// antiga pelos aparelhos do ACS (clientes.json; contrato que já veio por uma OLT não se repete)
 function clientes(aparelhos) {
-  const c = lerJson(CLIENTES, null);
-  const porId = new Map(aparelhos.map((d) => [d.id, d]));
-  const itens = c ? c.itens.map((x) => {
-    const d = porId.get(x.aparelho);
-    const onu = d ? oltcoleta.acharOnu(d) : null;
-    const estado = onu ? (onu.online ? "online" : onu.causa === "energia" ? "energia" : onu.causa === "fibra" ? "fibra" : "offline")
-      : d ? (d.online ? "online" : "offline") : "sem";
-    return { ...x, estado, onu: onu ? `${onu.oltNome} ${onu.index}` : "" };
-  }) : [];
-  return { importado: c ? { em: c.em, por: c.por, sistema: c.sistema, contratos: c.contratos } : null, itens, trabalho };
+  const todas = new Map(oltcoleta.todasOnus());
+  const cad = olts.listar();
+  let arqs = [];
+  try { arqs = fs.readdirSync(DIR).filter((f) => /^clientes-olt-[\w-]+\.json$/.test(f)); } catch {}
+  const grupos = arqs.map((f) => lerJson(path.join(DIR, f), null)).filter((g) => g && Array.isArray(g.itens));
+  const itens = [], jaTem = new Set();
+  for (const g of grupos) for (const x of g.itens) {
+    const onu = todas.get(x.onu);
+    itens.push({ ...x, grupo: g.olt, estado: onu ? estadoOnu(onu) : "sem", onuTxt: onu ? `${onu.oltNome} ${onu.index}` : "" });
+    jaTem.add(x.contrato);
+  }
+  const antigo = lerJson(CLIENTES, null);
+  if (antigo) {
+    const porId = new Map(aparelhos.map((d) => [d.id, d]));
+    for (const x of antigo.itens) {
+      if (jaTem.has(x.contrato)) continue;
+      const d = porId.get(x.aparelho), onu = d ? oltcoleta.acharOnu(d) : null;
+      itens.push({ ...x, grupo: "acs", estado: onu ? estadoOnu(onu) : d ? (d.online ? "online" : "offline") : "sem", onuTxt: onu ? `${onu.oltNome} ${onu.index}` : "" });
+    }
+  }
+  const nOnus = {};
+  for (const x of todas.values()) nOnus[x.olt] = (nOnus[x.olt] || 0) + 1;
+  const imp = Object.fromEntries(grupos.map((g) => [g.olt, { em: g.em, por: g.por, sistema: g.sistema, onus: g.onus, comLocal: g.itens.length, nome: g.oltNome }]));
+  const lista = cad.filter((o) => o.ativo || imp[o.id]).map((o) => ({ id: o.id, nome: o.descricao, onus: nOnus[o.id] || 0, importado: imp[o.id] || null }));
+  for (const [id, g] of Object.entries(imp)) if (!lista.some((o) => o.id === id)) lista.push({ id, nome: g.nome || id, onus: 0, importado: g });
+  return { olts: lista, antigo: antigo ? { em: antigo.em, por: antigo.por, sistema: antigo.sistema, contratos: antigo.contratos } : null, itens, trabalho };
 }
 
-function apagarClientes() { try { fs.unlinkSync(CLIENTES); } catch {} }
+function apagarClientes(oltId) {
+  try { fs.unlinkSync(oltId ? arqOlt(oltId) : CLIENTES); } catch {}
+}
 
 module.exports = { listar: indice, importar, camada, icone, renomear, apagar, importarClientes, clientes, apagarClientes, lerArquivo,
   _teste: { kmlParaGeo, abrirKmz, latLng, acharLatLng } };
