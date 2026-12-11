@@ -1,0 +1,301 @@
+"use strict";
+// Mapa da Rede: camadas para ligar/desligar como no Google Earth.
+//  - KMZ/KML enviado pelo provedor (projeto da rede): vira GeoJSON em data/mapa/<id>.json, com as pastas do KML;
+//  - Clientes: localização do SGP (campo endereco_ll "lat,long") ou do Hubsoft, só dos clientes ligados a aparelhos do ACS;
+//    o ponto mostra a ONU online/offline (leitura da OLT) ou, sem ONU, o aparelho no ACS.
+// Sem npm: o KMZ é aberto com zlib e o KML lido por um leitor de XML simples (só o que o mapa usa).
+const fs = require("fs");
+const path = require("path");
+const zlib = require("zlib");
+const crypto = require("crypto");
+const env = require("./env");
+const hubsoft = require("./hubsoft");
+const oltcoleta = require("./oltcoleta");
+
+const DIR = path.join(path.dirname(env.USERS_FILE), "mapa");
+const INDICE = path.join(DIR, "camadas.json");
+const CLIENTES = path.join(DIR, "clientes.json");
+const MAX_ARQUIVO = 30 * 1024 * 1024; // KMZ/KML enviado
+const MAX_KML = 150 * 1024 * 1024;    // KML dentro do KMZ, já aberto
+const MAX_ITENS = 200000;
+const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+
+function lerJson(f, padrao) { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return padrao; } }
+function gravar(f, obj) {
+  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(f + ".tmp", JSON.stringify(obj), { mode: 0o600 });
+  fs.renameSync(f + ".tmp", f);
+}
+
+// ---------- KMZ (zip) ----------
+function abrirKmz(buf) {
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw bad("KMZ inválido (não é um arquivo zip)");
+  const n = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  const kmls = [];
+  for (let i = 0; i < n && p + 46 <= buf.length; i++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    const metodo = buf.readUInt16LE(p + 10), tam = buf.readUInt32LE(p + 20);
+    const ln = buf.readUInt16LE(p + 28), le = buf.readUInt16LE(p + 30), lc = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
+    const nome = buf.toString("utf8", p + 46, p + 46 + ln);
+    if (/\.kml$/i.test(nome)) kmls.push({ nome, metodo, tam, off });
+    p += 46 + ln + le + lc;
+  }
+  const e = kmls.find((k) => /(^|\/)doc\.kml$/i.test(k.nome)) || kmls[0];
+  if (!e) throw bad("O KMZ não tem nenhum arquivo .kml dentro");
+  const ini = e.off + 30 + buf.readUInt16LE(e.off + 26) + buf.readUInt16LE(e.off + 28);
+  const dados = buf.subarray(ini, ini + e.tam);
+  if (e.metodo === 0) return dados.toString("utf8");
+  if (e.metodo !== 8) throw bad("KMZ com compressão não suportada");
+  try { return zlib.inflateRawSync(dados, { maxOutputLength: MAX_KML }).toString("utf8"); }
+  catch { throw bad("Não consegui abrir o KML dentro do KMZ (arquivo corrompido ou grande demais)"); }
+}
+
+// ---------- XML -> árvore simples { n: nome sem prefixo, f: filhos, t: texto, a: atributos } ----------
+const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const desescapar = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => e[0] === "#"
+  ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENT[e] ?? m);
+function lerXml(xml) {
+  const raiz = { n: "#", f: [], t: "" }, pilha = [raiz];
+  const re = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<(\/?)([\w:.-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const topo = pilha[pilha.length - 1];
+    if (m[1] !== undefined) topo.t += m[1];
+    else if (m[6] !== undefined) topo.t += desescapar(m[6]);
+    else if (m[3]) {
+      const nome = m[3].replace(/^.*:/, "");
+      if (m[2]) { while (pilha.length > 1 && pilha.pop().n !== nome); continue; }
+      const el = { n: nome, f: [], t: "", a: {} };
+      for (const at of m[4].matchAll(/([\w:.-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) el.a[at[1]] = desescapar(at[3] ?? at[4]);
+      topo.f.push(el);
+      if (!m[5]) pilha.push(el);
+    }
+  }
+  return raiz;
+}
+const filho = (el, n) => el && el.f.find((x) => x.n === n);
+const filhos = (el, n) => (el ? el.f.filter((x) => x.n === n) : []);
+const texto = (el, n) => { const x = n ? filho(el, n) : el; return x ? x.t.trim() : ""; };
+
+// ---------- KML -> GeoJSON ----------
+// Cor do KML: aabbggrr (hexa) -> { cor: "#rrggbb", op: 0..1 }
+function corKml(s) {
+  const h = String(s || "").trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{8}$/i.test(h)) return null;
+  return { cor: "#" + h.slice(6, 8) + h.slice(4, 6) + h.slice(2, 4), op: Math.round((parseInt(h.slice(0, 2), 16) / 255) * 100) / 100 };
+}
+function lerEstilo(st) {
+  const r = {};
+  const ls = filho(st, "LineStyle"), ps = filho(st, "PolyStyle"), is = filho(st, "IconStyle");
+  const cl = corKml(texto(ls, "color")), cp = corKml(texto(ps, "color")), ci = corKml(texto(is, "color"));
+  if (cl) { r.linha = cl.cor; r.linhaOp = cl.op; }
+  const w = Number(texto(ls, "width"));
+  if (w > 0) r.largura = Math.min(w, 12);
+  if (cp) { r.area = cp.cor; r.areaOp = cp.op; }
+  if (ps && texto(ps, "fill") === "0") r.semArea = true;
+  if (ci) r.ponto = ci.cor;
+  const href = texto(filho(is, "Icon"), "href");
+  if (href) r.icone = href;
+  return r;
+}
+const coords = (s) => s.trim().split(/\s+/).map((c) => c.split(",").map(Number)).filter((c) => c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+  .map((c) => [Math.round(c[0] * 1e6) / 1e6, Math.round(c[1] * 1e6) / 1e6]);
+function geometrias(el, out) {
+  for (const g of el.f) {
+    if (g.n === "Point") { const c = coords(texto(g, "coordinates")); if (c[0]) out.push({ type: "Point", coordinates: c[0] }); }
+    else if (g.n === "LineString" || g.n === "LinearRing") { const c = coords(texto(g, "coordinates")); if (c.length > 1) out.push({ type: "LineString", coordinates: c }); }
+    else if (g.n === "Polygon") {
+      const anel = (b) => coords(texto(filho(b, "LinearRing"), "coordinates"));
+      const ext = anel(filho(g, "outerBoundaryIs"));
+      if (ext.length > 2) out.push({ type: "Polygon", coordinates: [ext, ...filhos(g, "innerBoundaryIs").map(anel).filter((x) => x.length > 2)] });
+    } else if (g.n === "MultiGeometry") geometrias(g, out);
+  }
+}
+const limparHtml = (s) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s+/g, "\n").trim().slice(0, 1000);
+
+function kmlParaGeo(xml) {
+  const raiz = lerXml(xml);
+  // Estilos com id (em qualquer lugar) e StyleMap (usa o "normal")
+  const estilosId = {}, mapas = {};
+  (function juntar(el) {
+    for (const x of el.f) {
+      if (x.n === "Style" && x.a.id) estilosId[x.a.id] = lerEstilo(x);
+      else if (x.n === "StyleMap" && x.a.id) {
+        const par = filhos(x, "Pair").find((p) => texto(p, "key") === "normal") || filho(x, "Pair");
+        if (par) mapas[x.a.id] = texto(par, "styleUrl").replace(/^.*#/, "");
+      } else if (x.f.length && x.n !== "Placemark") juntar(x);
+    }
+  })(raiz);
+  const estiloPor = (url) => { let id = String(url || "").replace(/^.*#/, ""); if (mapas[id]) id = mapas[id]; return estilosId[id] || null; };
+
+  const pastas = [], estilos = [], chaveEstilo = new Map(), features = [];
+  const idEstilo = (e) => {
+    if (!e || !Object.keys(e).length) return null;
+    const k = JSON.stringify(e);
+    if (!chaveEstilo.has(k)) { chaveEstilo.set(k, estilos.length); estilos.push(e); }
+    return chaveEstilo.get(k);
+  };
+  (function andar(el, pasta) {
+    for (const x of el.f) {
+      if (x.n === "Folder" || (x.n === "Document" && pasta !== null)) {
+        pastas.push({ nome: texto(x, "name") || "(sem nome)", pai: pasta });
+        andar(x, pastas.length - 1);
+      } else if (x.n === "Document" || x.n === "kml") andar(x, pasta);
+      else if (x.n === "Placemark") {
+        if (features.length >= MAX_ITENS) throw bad(`O arquivo tem mais de ${MAX_ITENS} itens`);
+        const gs = [];
+        geometrias(x, gs);
+        if (!gs.length) continue;
+        const inl = filho(x, "Style");
+        const est = idEstilo({ ...(estiloPor(texto(x, "styleUrl")) || {}), ...(inl ? lerEstilo(inl) : {}) });
+        const nome = texto(x, "name").slice(0, 200), desc = limparHtml(texto(x, "description"));
+        for (const g of gs) features.push({ type: "Feature", geometry: g, properties: { nome, desc, pasta: pasta ?? -1, estilo: est } });
+      }
+    }
+  })(raiz, null);
+  if (!features.length) throw bad("Nenhum ponto, linha ou área encontrado no arquivo");
+  return { type: "FeatureCollection", features, pastas, estilos };
+}
+
+// ---------- Camadas ----------
+const indice = () => lerJson(INDICE, []);
+function lerArquivo(req, max) {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers["content-length"] || 0) > max) return reject(bad(`Arquivo muito grande (máximo ${max / 1048576} MB)`, 413));
+    const partes = [];
+    let tam = 0;
+    req.on("data", (c) => { tam += c.length; if (tam > max) { reject(bad(`Arquivo muito grande (máximo ${max / 1048576} MB)`, 413)); req.destroy(); } else partes.push(c); });
+    req.on("end", () => resolve(Buffer.concat(partes)));
+    req.on("error", reject);
+  });
+}
+
+async function importar(req, nomeArq, usuario) {
+  const buf = await lerArquivo(req, MAX_ARQUIVO);
+  if (!buf.length) throw bad("Arquivo vazio");
+  const ehZip = buf.readUInt32LE(0) === 0x04034b50;
+  if (!ehZip && !/^\s*(<\?xml|<kml)/i.test(buf.toString("utf8", 0, 200).replace(/^﻿/, ""))) throw bad("Envie um arquivo .kmz ou .kml");
+  const geo = kmlParaGeo(ehZip ? abrirKmz(buf) : buf.toString("utf8"));
+  const id = crypto.randomBytes(6).toString("hex");
+  const nome = String(nomeArq || "Rede").replace(/\.(kmz|kml)$/i, "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80) || "Rede";
+  const c = { id, nome, tipo: "kml", em: new Date().toISOString(), por: usuario, itens: geo.features.length, pastas: geo.pastas.length };
+  gravar(path.join(DIR, id + ".json"), geo);
+  gravar(INDICE, [...indice(), c]);
+  return c;
+}
+function camada(id) {
+  if (!/^[0-9a-f]{12}$/.test(id) || !indice().some((c) => c.id === id)) throw bad("Camada não encontrada", 404);
+  return path.join(DIR, id + ".json");
+}
+function renomear(id, nome) {
+  const l = indice(), c = l.find((x) => x.id === id);
+  if (!c) throw bad("Camada não encontrada", 404);
+  c.nome = String(nome || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80) || c.nome;
+  gravar(INDICE, l);
+  return c;
+}
+function apagar(id) {
+  const f = camada(id), c = indice().find((x) => x.id === id);
+  gravar(INDICE, indice().filter((x) => x.id !== id));
+  try { fs.unlinkSync(f); } catch {}
+  return c;
+}
+
+// ---------- Clientes (SGP/Hubsoft) ----------
+// "lat,long" (endereco_ll do SGP) ou par de números -> [lat, lng] dentro do Brasil e arredores, senão null
+function latLng(a, b) {
+  let lat, lng;
+  if (b === undefined) { const m = String(a || "").match(/(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)/); if (!m) return null; lat = Number(m[1]); lng = Number(m[2]); }
+  else { lat = Number(String(a).replace(",", ".")); lng = Number(String(b).replace(",", ".")); }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
+  if (lat < -35 || lat > 7 || lng < -75 || lng > -30) return null;
+  return [Math.round(lat * 1e6) / 1e6, Math.round(lng * 1e6) / 1e6];
+}
+
+async function sgpLocal(contrato) {
+  const r = await fetch(`${env.SGP_URL}/api/ura/consultacliente`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ contrato, app: process.env.SGP_APP, token: process.env.SGP_TOKEN }),
+  });
+  if (r.status !== 200) throw new Error(`SGP: HTTP ${r.status}`);
+  const j = await r.json();
+  const c = (j.contratos || []).find((x) => String(x.contratoId) === String(contrato));
+  if (!c) return null;
+  // Só nome e endereço saem daqui (a resposta do SGP traz senhas)
+  const end = [c.endereco_logradouro, c.endereco_numero, c.endereco_bairro, c.endereco_cidade].filter(Boolean).join(", ");
+  return { ll: latLng(c.endereco_ll), nome: String(c.razaoSocial || "").trim(), endereco: end };
+}
+
+// Hubsoft: o nome do campo de coordenadas não está na documentação pública; procura lat/long em qualquer nível
+// do serviço (endereço de instalação) e depois do cliente. Ainda não testado com um Hubsoft real.
+function acharLatLng(o, prof = 0) {
+  if (!o || typeof o !== "object" || prof > 4) return null;
+  const ks = Object.keys(o);
+  const kl = ks.find((k) => /^lat(itude)?$/i.test(k)), kg = ks.find((k) => /^(lng|lon|long|longitude)$/i.test(k));
+  if (kl && kg) { const r = latLng(o[kl], o[kg]); if (r) return r; }
+  for (const k of ks) if (/coordenada|geoloc|_ll$|latlng|lat_lng/i.test(k) && typeof o[k] === "string") { const r = latLng(o[k]); if (r) return r; }
+  for (const k of ks) { const r = acharLatLng(o[k], prof + 1); if (r) return r; }
+  return null;
+}
+async function hubsoftLocal(idServico) {
+  const j = await hubsoft.consultar(`/cliente?busca=id_cliente_servico&termo_busca=${encodeURIComponent(idServico)}&cancelado=nao&limit=1`);
+  const c = (j.clientes || [])[0];
+  if (!c) return null;
+  const s = (c.servicos || []).find((x) => String(x.id_cliente_servico) === String(idServico)) || {};
+  const e = s.endereco_instalacao || {};
+  return { ll: acharLatLng(s) || acharLatLng(c), nome: String(c.nome_razaosocial || "").trim(),
+    endereco: [e.endereco, e.numero, e.bairro, e.cidade && (e.cidade.nome || e.cidade)].filter((x) => typeof x === "string" && x).join(", ") };
+}
+
+const sgpAtivo = () => !!(env.SGP_URL && process.env.SGP_APP && process.env.SGP_TOKEN);
+let trabalho = null; // importação de clientes em andamento
+
+// aparelhos: lista do ACS (devices.all). Consulta um contrato por vez, devagar, para não pesar no SGP/Hubsoft.
+function importarClientes(aparelhos, usuario) {
+  if (trabalho && !trabalho.fim) throw bad("A importação de clientes já está em andamento", 409);
+  const usaHub = hubsoft.ativo();
+  if (!usaHub && !sgpAtivo()) throw bad("Nem SGP nem Hubsoft configurado no portal");
+  const porContrato = new Map();
+  for (const d of aparelhos) if (d.sgpContrato && !porContrato.has(d.sgpContrato)) porContrato.set(d.sgpContrato, d);
+  const t = (trabalho = { inicio: new Date().toISOString(), por: usuario, sistema: usaHub ? "Hubsoft" : "SGP", total: porContrato.size, feitos: 0, comLocal: 0, erros: 0, fim: null, erro: null });
+  console.log(t.inicio, `mapa: importação de ${t.total} clientes (${t.sistema}) por ${usuario}`);
+  (async () => {
+    const itens = [];
+    for (const [contrato, d] of porContrato) {
+      try {
+        const r = await (usaHub ? hubsoftLocal(contrato) : sgpLocal(contrato));
+        if (r && r.ll) { itens.push({ lat: r.ll[0], lng: r.ll[1], contrato, cliente: d.sgpCliente || "", nome: r.nome, endereco: r.endereco, aparelho: d.id }); t.comLocal++; }
+      } catch (e) {
+        if (++t.erros >= 20 && t.erros > t.feitos / 2) { t.erro = `muitas falhas seguidas (${e.message})`; break; }
+      }
+      t.feitos++;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (!t.erro || itens.length) gravar(CLIENTES, { em: new Date().toISOString(), por: usuario, sistema: t.sistema, contratos: t.total, itens });
+    t.fim = new Date().toISOString();
+    console.log(t.fim, `mapa: clientes importados: ${t.comLocal} com localização de ${t.total}${t.erro ? ` (parou: ${t.erro})` : ""}`);
+  })();
+  return t;
+}
+
+// Clientes com o estado atual da ONU (OLT) ou do aparelho (ACS)
+function clientes(aparelhos) {
+  const c = lerJson(CLIENTES, null);
+  const porId = new Map(aparelhos.map((d) => [d.id, d]));
+  const itens = c ? c.itens.map((x) => {
+    const d = porId.get(x.aparelho);
+    const onu = d ? oltcoleta.acharOnu(d) : null;
+    const estado = onu ? (onu.online ? "online" : onu.causa === "energia" ? "energia" : onu.causa === "fibra" ? "fibra" : "offline")
+      : d ? (d.online ? "online" : "offline") : "sem";
+    return { ...x, estado, onu: onu ? `${onu.oltNome} ${onu.index}` : "" };
+  }) : [];
+  return { importado: c ? { em: c.em, por: c.por, sistema: c.sistema, contratos: c.contratos } : null, itens, trabalho };
+}
+
+function apagarClientes() { try { fs.unlinkSync(CLIENTES); } catch {} }
+
+module.exports = { listar: indice, importar, camada, renomear, apagar, importarClientes, clientes, apagarClientes,
+  _teste: { kmlParaGeo, abrirKmz, latLng, acharLatLng } };

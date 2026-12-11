@@ -121,4 +121,7 @@ async function buscarCliente(por, valor) {
   return out;
 }
 
-module.exports = { ativo, gravarWifi, buscarCliente };
+// Leitura genérica da API de integração (Mapa da Rede)
+const consultar = (caminho) => api("GET", API + caminho);
+
+module.exports = { ativo, gravarWifi, buscarCliente, consultar };

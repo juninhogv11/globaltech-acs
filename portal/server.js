@@ -24,6 +24,7 @@ const oltregistro = require("./lib/oltregistro");
 const onunomes = require("./lib/onunomes");
 const onurestaurar = require("./lib/onurestaurar");
 const alertas = require("./lib/alertas");
+const mapa = require("./lib/mapa");
 if (!env.VERIFICAR) { oltcoleta.iniciar(() => devices.all()); onunomes.iniciar(); onurestaurar.iniciar(); alertas.iniciar(); }
 const assistente = require("./lib/assistente");
 const atualizacao = require("./lib/atualizacao");
@@ -409,6 +410,30 @@ api.post("/api/devices/:id/pppoe", async (req, res) => {
 api.delete("/api/devices/:id/pppoe", async (req, res) => {
   pppoe.apagar(req.params.id, req.user.user);
   res.json(pppoe.ver(req.params.id, await apDoc(req.params.id)));
+});
+
+// ---------- Mapa da Rede ----------
+api.get("/api/mapa", (req, res) => res.json({ camadas: mapa.listar() }));
+api.get("/api/mapa/camadas/:id", (req, res) => sendFile(res, mapa.camada(req.params.id), 0));
+// Corpo binário (o .kmz/.kml); o nome do arquivo vem na URL
+api.post("/api/mapa/camadas", async (req, res) => {
+  const nome = new URL(req.url, "http://localhost").searchParams.get("nome");
+  const c = await mapa.importar(req, nome, req.user.user);
+  console.log(new Date().toISOString(), `mapa: camada "${c.nome}" importada (${c.itens} itens) por ${req.user.user}`);
+  res.json(c);
+});
+api.post("/api/mapa/camadas/:id/nome", (req, res) => res.json(mapa.renomear(req.params.id, (req.body || {}).nome)));
+api.delete("/api/mapa/camadas/:id", (req, res) => {
+  const c = mapa.apagar(req.params.id);
+  console.log(new Date().toISOString(), `mapa: camada "${c.nome}" apagada por ${req.user.user}`);
+  res.json({ ok: true });
+});
+api.get("/api/mapa/clientes", async (req, res) => res.json(mapa.clientes(await devices.all())));
+api.post("/api/mapa/clientes/importar", async (req, res) => res.json(mapa.importarClientes(await devices.all(), req.user.user)));
+api.delete("/api/mapa/clientes", (req, res) => {
+  mapa.apagarClientes();
+  console.log(new Date().toISOString(), `mapa: camada de clientes apagada por ${req.user.user}`);
+  res.json({ ok: true });
 });
 
 // Personalização (nome do provedor e logo)

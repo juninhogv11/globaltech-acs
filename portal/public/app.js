@@ -2964,7 +2964,219 @@ async function pagePersonalizacao() {
   });
 }
 
+// ---------- Mapa da Rede (camadas como no Google Earth: KMZ/KML do provedor e clientes do SGP/Hubsoft) ----------
+let mapaObj = null, mapaLeaflet = null;
+const MAPA_CORES = { online: "#14a05a", offline: "#9aa3b2", energia: "#e8890c", fibra: "#e03a3a", sem: "#1f5eff" };
+const MAPA_ESTADOS = { online: "Online", offline: "Offline", energia: "Sem energia", fibra: "Fibra/LOS", sem: "Sem aparelho no ACS" };
+function mapaVis() { try { return JSON.parse(localStorage.getItem("mapa:vis")) || {}; } catch { return {}; } }
+function mapaSalvarVis(v) { try { localStorage.setItem("mapa:vis", JSON.stringify(v)); } catch {} }
+function carregarLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (mapaLeaflet) return mapaLeaflet;
+  return (mapaLeaflet = new Promise((ok, falha) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet"; css.href = "/vendor/leaflet/leaflet.css";
+    document.head.appendChild(css);
+    const s = document.createElement("script");
+    s.src = "/vendor/leaflet/leaflet.js";
+    s.onload = ok; s.onerror = () => { mapaLeaflet = null; falha(new Error("Não consegui carregar a biblioteca do mapa")); };
+    document.head.appendChild(s);
+  }));
+}
+const mapaTexto = (s) => esc(s).replace(/\n/g, "<br>");
+
+async function pageMapa() {
+  await carregarLeaflet();
+  const [r, cli] = await Promise.all([api("/mapa"), api("/mapa/clientes")]);
+  const vis = mapaVis();
+  const ligado = (k, padrao = true) => (vis[k] === undefined ? padrao : !!vis[k]);
+  view.innerHTML = `<div class="mapa-wrap">
+    <aside class="card mapa-painel">
+      <div class="mapa-sec"><b>Fundo do mapa</b>
+        <label><input type="radio" name="mapa-fundo" value="ruas" ${vis.fundo !== "satelite" ? "checked" : ""}> Ruas (OpenStreetMap)</label>
+        <label><input type="radio" name="mapa-fundo" value="satelite" ${vis.fundo === "satelite" ? "checked" : ""}> Satélite (Esri)</label></div>
+      <div class="mapa-sec"><b>Camadas</b><div id="mapa-arvore"></div></div>
+      <div class="mapa-sec mapa-acoes">
+        <label class="btn primary sm">Importar KMZ/KML<input type="file" id="mapa-arq" accept=".kmz,.kml" hidden></label>
+        <button class="btn sm" id="mapa-tudo">Ver tudo</button></div>
+      <div class="mapa-sec" id="mapa-cli"></div>
+    </aside>
+    <div class="card mapa-area"><div id="mapa"></div></div></div>`;
+
+  if (mapaObj) { mapaObj.remove(); mapaObj = null; }
+  const map = (mapaObj = L.map("mapa", { preferCanvas: true, zoomControl: true }).setView([-15.8, -47.9], 4));
+  const fundos = {
+    ruas: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }),
+    satelite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18, attribution: "Imagens © Esri, Maxar, Earthstar Geographics" }),
+  };
+  let fundo = fundos[vis.fundo === "satelite" ? "satelite" : "ruas"].addTo(map);
+  view.querySelectorAll("[name=mapa-fundo]").forEach((x) => x.addEventListener("change", () => {
+    map.removeLayer(fundo); fundo = fundos[x.value].addTo(map); fundo.bringToBack();
+    vis.fundo = x.value; mapaSalvarVis(vis);
+  }));
+
+  // Cada camada KML: um grupo por pasta; o grupo aparece se a camada e todas as pastas acima estiverem marcadas
+  const camadas = r.camadas.map((c) => ({ ...c, geo: null, grupos: null }));
+  const marcar = (k, on) => { vis[k] = on; mapaSalvarVis(vis); };
+  const pastaVisivel = (c, i) => { for (let p = i; p != null && p >= 0; p = c.geo.pastas[p].pai) if (!ligado(`${c.id}/${p}`)) return false; return true; };
+  function estiloDe(c, f) {
+    const e = c.geo.estilos[f.properties.estilo] || {};
+    return { color: e.linha || e.area || "#1f5eff", opacity: e.linhaOp ?? 1, weight: e.largura || 2,
+      fillColor: e.area || e.linha || "#1f5eff", fillOpacity: e.semArea ? 0 : e.areaOp ?? 0.25 };
+  }
+  async function montar(c) {
+    if (c.grupos) return;
+    c.geo = await (await fetch(`/api/mapa/camadas/${c.id}`)).json();
+    const porPasta = {};
+    for (const f of c.geo.features) (porPasta[f.properties.pasta] = porPasta[f.properties.pasta] || []).push(f);
+    c.grupos = {};
+    for (const [p, fs] of Object.entries(porPasta)) {
+      c.grupos[p] = L.geoJSON({ type: "FeatureCollection", features: fs }, {
+        style: (f) => estiloDe(c, f),
+        pointToLayer: (f, ll) => { const e = c.geo.estilos[f.properties.estilo] || {}; return L.circleMarker(ll, { radius: 5, color: "#fff", weight: 1, fillColor: e.ponto || e.linha || "#1f5eff", fillOpacity: 0.95 }); },
+        onEachFeature: (f, l) => {
+          const pasta = f.properties.pasta >= 0 ? c.geo.pastas[f.properties.pasta].nome : c.nome;
+          l.bindPopup(`<b>${esc(f.properties.nome || "(sem nome)")}</b><div class="muted">${esc(c.nome)} › ${esc(pasta)}</div>${f.properties.desc ? `<div class="mapa-desc">${mapaTexto(f.properties.desc)}</div>` : ""}`);
+        },
+      });
+    }
+  }
+  function aplicar(c) {
+    if (!c.grupos) return;
+    for (const [p, g] of Object.entries(c.grupos)) {
+      const on = ligado(c.id) && (Number(p) < 0 || pastaVisivel(c, Number(p)));
+      if (on && !map.hasLayer(g)) g.addTo(map); else if (!on && map.hasLayer(g)) map.removeLayer(g);
+    }
+  }
+
+  // Clientes
+  const cliGrupo = L.featureGroup();
+  function montarClientes() {
+    cliGrupo.clearLayers();
+    for (const x of cli.itens) {
+      if (!ligado("cli/" + x.estado)) continue;
+      L.circleMarker([x.lat, x.lng], { radius: 6, color: "#fff", weight: 1.5, fillColor: MAPA_CORES[x.estado], fillOpacity: 0.95 })
+        .bindPopup(`<b>${esc(x.nome || "Cliente")}</b><div class="muted">${esc(MAPA_ESTADOS[x.estado])}${x.onu ? ` · ONU ${esc(x.onu)}` : ""}</div>
+          ${x.endereco ? `<div>${esc(x.endereco)}</div>` : ""}
+          <div>${x.cliente ? `cliente ${sgpClienteLink(x.cliente)}` : ""}${x.contrato ? ` · contrato ${esc(x.contrato)}` : ""}</div>
+          ${x.aparelho ? `<a href="#/device/${enc(x.aparelho)}">Abrir aparelho ›</a>` : ""}`)
+        .addTo(cliGrupo);
+    }
+    if (ligado("clientes") && !map.hasLayer(cliGrupo)) cliGrupo.addTo(map);
+    if (!ligado("clientes") && map.hasLayer(cliGrupo)) map.removeLayer(cliGrupo);
+  }
+
+  function arvore() {
+    const ramo = (c, pai) => c.geo.pastas.map((p, i) => [p, i]).filter(([p]) => p.pai === pai).map(([p, i]) =>
+      `<li><label><input type="checkbox" data-pasta="${c.id}/${i}" ${ligado(`${c.id}/${i}`) ? "checked" : ""}> ${esc(p.nome)}</label>${ramo(c, i) ? `<ul>${ramo(c, i)}</ul>` : ""}</li>`).join("");
+    const cont = {};
+    for (const x of cli.itens) cont[x.estado] = (cont[x.estado] || 0) + 1;
+    $("#mapa-arvore").innerHTML = `<ul class="mapa-arv">
+      ${camadas.map((c) => `<li><div class="mapa-cam"><label><input type="checkbox" data-cam="${c.id}" ${ligado(c.id) ? "checked" : ""}> <b>${esc(c.nome)}</b></label>
+        <span class="muted">${c.itens}</span>
+        <button class="btn sm ghost" data-zoom="${c.id}" title="Aproximar">⌖</button>
+        <button class="btn sm ghost" data-ren="${c.id}" title="Renomear">✎</button>
+        <button class="btn sm ghost" data-del="${c.id}" title="Apagar">✕</button></div>
+        ${c.geo && c.geo.pastas.length ? `<details ${ligado("abrir/" + c.id, false) ? "open" : ""} data-abrir="${c.id}"><summary class="muted">pastas</summary><ul>${ramo(c, null)}</ul></details>` : ""}</li>`).join("")}
+      <li><div class="mapa-cam"><label><input type="checkbox" data-cam="clientes" ${ligado("clientes") ? "checked" : ""}> <b>Clientes (${esc(SISTEMA)})</b></label><span class="muted">${cli.itens.length}</span></div>
+        <ul>${Object.keys(MAPA_ESTADOS).filter((e) => cont[e]).map((e) => `<li><label><input type="checkbox" data-cli="${e}" ${ligado("cli/" + e) ? "checked" : ""}>
+          <i class="mapa-bola" style="background:${MAPA_CORES[e]}"></i> ${MAPA_ESTADOS[e]} <span class="muted">${cont[e]}</span></label></li>`).join("")}</ul></li>
+    </ul>${camadas.length ? "" : `<div class="muted" style="font-size:13px">Nenhum KMZ importado ainda.</div>`}`;
+    $("#mapa-arvore").querySelectorAll("[data-cam]").forEach((x) => x.addEventListener("change", async () => {
+      marcar(x.dataset.cam, x.checked);
+      if (x.dataset.cam === "clientes") return montarClientes();
+      const c = camadas.find((y) => y.id === x.dataset.cam);
+      if (x.checked && !c.grupos) { await montar(c); arvore(); }
+      aplicar(c);
+    }));
+    $("#mapa-arvore").querySelectorAll("[data-pasta]").forEach((x) => x.addEventListener("change", () => {
+      marcar(x.dataset.pasta, x.checked); aplicar(camadas.find((y) => y.id === x.dataset.pasta.split("/")[0]));
+    }));
+    $("#mapa-arvore").querySelectorAll("[data-abrir]").forEach((x) => x.addEventListener("toggle", () => marcar("abrir/" + x.dataset.abrir, x.open)));
+    $("#mapa-arvore").querySelectorAll("[data-cli]").forEach((x) => x.addEventListener("change", () => { marcar("cli/" + x.dataset.cli, x.checked); montarClientes(); }));
+    $("#mapa-arvore").querySelectorAll("[data-zoom]").forEach((x) => x.addEventListener("click", async () => {
+      const c = camadas.find((y) => y.id === x.dataset.zoom);
+      await montar(c);
+      const b = L.featureGroup(Object.values(c.grupos)).getBounds();
+      if (b.isValid()) map.fitBounds(b, { padding: [20, 20] });
+    }));
+    $("#mapa-arvore").querySelectorAll("[data-ren]").forEach((x) => x.addEventListener("click", async () => {
+      const c = camadas.find((y) => y.id === x.dataset.ren);
+      const nome = prompt("Nome da camada:", c.nome);
+      if (!nome) return;
+      try { c.nome = (await api(`/mapa/camadas/${c.id}/nome`, { method: "POST", body: { nome }, loading: false })).nome; arvore(); } catch (e) { toast(e.message, true); }
+    }));
+    $("#mapa-arvore").querySelectorAll("[data-del]").forEach((x) => x.addEventListener("click", async () => {
+      const c = camadas.find((y) => y.id === x.dataset.del);
+      if (!confirm(`Apagar a camada "${c.nome}" do mapa? O arquivo KMZ original não é afetado.`)) return;
+      try { await api(`/mapa/camadas/${c.id}`, { method: "DELETE", loading: "Apagando…" }); toast("Camada apagada."); route(true); } catch (e) { toast(e.message, true); }
+    }));
+  }
+
+  function painelClientes() {
+    const t = cli.trabalho, rodando = t && !t.fim;
+    $("#mapa-cli").innerHTML = `<b>Clientes no mapa</b>
+      <div class="muted" style="font-size:13px">Localização do ${esc(SISTEMA)} dos clientes ligados a aparelhos do ACS. Cor = ONU na OLT (ou aparelho no ACS).</div>
+      ${cli.importado ? `<div style="font-size:13px">Importado ${esc(fmtDate(cli.importado.em))} por ${esc(cli.importado.por)}: ${cli.itens.length} de ${cli.importado.contratos} contratos com localização.</div>` : ""}
+      ${rodando ? `<div style="font-size:13px">Importando… ${t.feitos}/${t.total} (${t.comLocal} com localização)</div>` : ""}
+      ${t && t.fim && t.erro ? `<div class="rst-erro">A última importação parou: ${esc(t.erro)}</div>` : ""}
+      <div class="mapa-acoes"><button class="btn sm" id="mapa-cli-imp" ${rodando ? "disabled" : ""}>${cli.importado ? "Atualizar clientes" : "Importar clientes"}</button>
+      ${cli.importado ? `<button class="btn sm ghost" id="mapa-cli-del">Tirar do mapa</button>` : ""}</div>`;
+    const imp = $("#mapa-cli-imp");
+    if (imp) imp.addEventListener("click", async () => {
+      if (!confirm(`Consultar no ${SISTEMA} a localização dos clientes ligados a aparelhos do ACS? Leva alguns minutos (um cliente por vez).`)) return;
+      try { await api("/mapa/clientes/importar", { method: "POST", loading: false }); acompanhar(); } catch (e) { toast(e.message, true); }
+    });
+    const del = $("#mapa-cli-del");
+    if (del) del.addEventListener("click", async () => {
+      if (!confirm("Tirar os clientes do mapa? Dá para importar de novo depois.")) return;
+      try { await api("/mapa/clientes", { method: "DELETE", loading: false }); route(true); } catch (e) { toast(e.message, true); }
+    });
+  }
+  function acompanhar() {
+    clearInterval(pageTimer);
+    pageTimer = setInterval(async () => {
+      if (!location.hash.startsWith("#/mapa")) return clearInterval(pageTimer);
+      try {
+        Object.assign(cli, await api("/mapa/clientes"));
+        painelClientes();
+        if (cli.trabalho && cli.trabalho.fim) { clearInterval(pageTimer); montarClientes(); arvore(); toast(`Clientes importados: ${cli.itens.length} com localização.`); }
+      } catch {}
+    }, 3000);
+  }
+
+  $("#mapa-arq").addEventListener("change", async (ev) => {
+    const f = ev.target.files[0];
+    ev.target.value = "";
+    if (!f) return;
+    showLoading(`Importando ${f.name}…`);
+    try {
+      const res = await fetch("/api/mapa/camadas?" + new URLSearchParams({ nome: f.name }), { method: "POST", headers: { "X-Requested-With": "portal", "Content-Type": "application/octet-stream" }, body: f });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || res.statusText);
+      marcar(d.id, true);
+      toast(`"${d.nome}" importado: ${d.itens} itens.`);
+      hideLoading();
+      await route(true);
+      $(`[data-zoom="${d.id}"]`)?.click();
+    } catch (e) { hideLoading(); toast(e.message, true); }
+  });
+  $("#mapa-tudo").addEventListener("click", () => {
+    const gs = [...camadas.flatMap((c) => (c.grupos ? Object.values(c.grupos).filter((g) => map.hasLayer(g)) : [])), ...(map.hasLayer(cliGrupo) ? [cliGrupo] : [])];
+    const b = L.featureGroup(gs).getBounds();
+    if (b.isValid()) map.fitBounds(b, { padding: [20, 20] });
+  });
+
+  for (const c of camadas) if (ligado(c.id)) { try { await montar(c); aplicar(c); } catch (e) { toast(`${c.nome}: ${e.message}`, true); } }
+  montarClientes();
+  arvore();
+  painelClientes();
+  if (cli.trabalho && !cli.trabalho.fim) acompanhar();
+  $("#mapa-tudo").click();
+}
+
 const ROUTES = {
+  mapa: ["mapa", "Mapa da Rede", pageMapa],
   personalizacao: ["personalizacao", "Personalização", pagePersonalizacao],
   alertas: ["alertas", "Alertas", pageAlertas],
   conferir: ["conferir", "Conferir instalação", pageConferir],
