@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.11-8 — Mapa da Rede: correção da importação de clientes
+
+- **Mapa da Rede:** corrigido "Importando … undefined" com os botões travados quando a página do mapa estava aberta
+  durante a atualização. Se ainda aparecer, aperte F5 para carregar a tela nova.
+
 ## v2026.12.11-7 — Mapa da Rede: escolher as OLTs na camada Clientes
 
 - **Mapa da Rede:** em Camadas › Clientes › OLTs, marque as OLTs que quer no mapa. A OLT marcada pela primeira vez é
