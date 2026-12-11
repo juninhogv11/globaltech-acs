@@ -3000,7 +3000,7 @@ function mapaIcone(e) {
 
 async function pageMapa() {
   await carregarLeaflet();
-  const [r, cli] = await Promise.all([api("/mapa"), api("/mapa/clientes")]);
+  const [r, cli, otdrs] = await Promise.all([api("/mapa"), api("/mapa/clientes"), api("/mapa/otdr")]);
   const vis = mapaVis();
   const ligado = (k, padrao = true) => (vis[k] === undefined ? padrao : !!vis[k]);
   view.innerHTML = `<div class="mapa-wrap">
@@ -3013,6 +3013,7 @@ async function pageMapa() {
         <label class="btn primary sm">Importar KMZ/KML<input type="file" id="mapa-arq" accept=".kmz,.kml" hidden></label>
         <button class="btn sm" id="mapa-tudo">Ver tudo</button></div>
       <div class="mapa-sec" id="mapa-cli"></div>
+      <div class="mapa-sec" id="mapa-otdr"></div>
     </aside>
     <div class="card mapa-area"><div id="mapa"></div></div></div>`;
 
@@ -3194,6 +3195,147 @@ async function pageMapa() {
     }, 3000);
   }
 
+  // ---------- Medições de OTDR: eventos do .sor marcados ao longo de um cabo do KMZ ----------
+  const otdrGrupo = L.featureGroup().addTo(map);
+  let marcando = null;
+  // Caminho a partir do ponto clicado, no sentido escolhido; a distância no mapa = distância na fibra ÷ (1 + sobra)
+  function otdrCaminho(pos, sentido = pos.sentido) {
+    const ps = pos.linha.map(([lng, lat]) => L.latLng(lat, lng));
+    const a = ps[pos.i], b = ps[pos.i + 1];
+    const ini = L.latLng(a.lat + (b.lat - a.lat) * pos.t, a.lng + (b.lng - a.lng) * pos.t);
+    return [ini, ...(sentido === 1 ? ps.slice(pos.i + 1) : ps.slice(0, pos.i + 1).reverse())];
+  }
+  const comprimento = (cam) => cam.reduce((s, p, k) => (k ? s + cam[k - 1].distanceTo(p) : 0), 0);
+  function pontoEm(cam, m) {
+    for (let k = 1; k < cam.length; k++) {
+      const d = cam[k - 1].distanceTo(cam[k]);
+      if (m <= d) { const f = d ? m / d : 0; return { ll: L.latLng(cam[k - 1].lat + (cam[k].lat - cam[k - 1].lat) * f, cam[k - 1].lng + (cam[k].lng - cam[k - 1].lng) * f), passou: 0, ate: k }; }
+      m -= d;
+    }
+    return { ll: cam[cam.length - 1], passou: m, ate: cam.length };
+  }
+  const fmtKm = (km) => (km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(3).replace(".", ",")} km`);
+  const OTDR_COR = { inicio: "#222", emenda: "#f2c200", alta: "#e8890c", conector: "#1f5eff", fim: "#e03a3a" };
+  function desenharOtdr() {
+    otdrGrupo.clearLayers();
+    for (const m of otdrs) {
+      if (!m.pos || !ligado("otdr/" + m.id)) continue;
+      const cam = otdrCaminho(m.pos), fator = 1 + m.pos.sobra / 100;
+      const fim = pontoEm(cam, (m.med.km * 1000) / fator);
+      L.polyline([...cam.slice(0, fim.ate), fim.ll], { color: "#8e24aa", weight: 5, opacity: 0.7, dashArray: "8 6" }).addTo(otdrGrupo);
+      m.med.eventos.forEach((e, k) => {
+        const p = pontoEm(cam, (e.km * 1000) / fator);
+        const tipo = e.tipo === "emenda" && e.perda >= 0.5 ? "alta" : e.tipo;
+        const nomeT = { inicio: "Início da medição", emenda: "Emenda", alta: "Perda alta", conector: "Conector/reflexão", fim: "Fim da fibra" }[tipo];
+        L.circleMarker(p.ll, { radius: tipo === "fim" ? 9 : 6, color: "#fff", weight: 2, fillColor: OTDR_COR[tipo], fillOpacity: 1 })
+          .bindPopup(`<b>${nomeT}</b> <span class="muted">(evento ${k + 1})</span><div class="muted">${esc(m.nome)}${m.pos.cabo ? ` › ${esc(m.pos.cabo)}` : ""}</div>
+            <div>${fmtKm(e.km)} na fibra ≈ ${fmtKm(e.km / fator)} no mapa (sobra ${m.pos.sobra}%)</div>
+            ${e.tipo !== "inicio" && e.tipo !== "fim" ? `<div>Perda ${e.perda.toFixed(2).replace(".", ",")} dB${e.refl ? ` · reflexão ${e.refl.toFixed(1).replace(".", ",")} dB` : ""}</div>` : ""}
+            ${e.tipo === "fim" && m.med.total != null ? `<div>Perda total ${m.med.total.toFixed(2).replace(".", ",")} dB</div>` : ""}
+            ${p.passou > 1 ? `<div class="rst-erro">A medição passa ${Math.round(p.passou)} m do fim da linha do KMZ: o ponto ficou no fim da linha.</div>` : ""}
+            ${e.coment ? `<div>${esc(e.coment)}</div>` : ""}`)
+          .addTo(otdrGrupo);
+      });
+    }
+  }
+  // Clique no mapa: acha o cabo (linha visível do KMZ) mais perto, até 25 px
+  function acharCabo(ll) {
+    const alvo = map.latLngToLayerPoint(ll);
+    let melhor = null;
+    for (const c of camadas) {
+      if (!c.geo || !ligado(c.id)) continue;
+      c.geo.features.forEach((f, fi) => {
+        if (f.geometry.type !== "LineString" || (f.properties.pasta >= 0 && !pastaVisivel(c, f.properties.pasta))) return;
+        const ps = f.geometry.coordinates.map(([lng, lat]) => map.latLngToLayerPoint([lat, lng]));
+        for (let i = 0; i < ps.length - 1; i++) {
+          const q = L.LineUtil.closestPointOnSegment(alvo, ps[i], ps[i + 1]), d = q.distanceTo(alvo);
+          if (!melhor || d < melhor.d) { const seg = ps[i].distanceTo(ps[i + 1]); melhor = { d, camada: c.id, f: fi, i, t: seg ? ps[i].distanceTo(q) / seg : 0, linha: f.geometry.coordinates }; }
+        }
+      });
+    }
+    return melhor && melhor.d <= 25 ? melhor : null;
+  }
+  function pararMarcacao() {
+    marcando = null;
+    map.getContainer().classList.remove("mapa-marcando");
+    painelOtdr();
+  }
+  map.getContainer().addEventListener("click", async (ev) => {
+    if (!marcando) return;
+    ev.stopPropagation();
+    map.closePopup();
+    const cabo = acharCabo(map.mouseEventToLatLng(ev));
+    if (!cabo) return toast("Clique em cima de uma linha (cabo) do KMZ.", true);
+    const m = otdrs.find((x) => x.id === marcando);
+    // Sentido padrão: para o lado com mais cabo pela frente
+    const pos = { linha: cabo.linha, i: cabo.i, t: cabo.t };
+    const sentido = comprimento(otdrCaminho(pos, 1)) >= comprimento(otdrCaminho(pos, -1)) ? 1 : -1;
+    try {
+      Object.assign(m, await api(`/mapa/otdr/${m.id}/posicao`, { method: "POST", body: { camada: cabo.camada, f: cabo.f, i: cabo.i, t: cabo.t, sentido, sobra: m.pos ? m.pos.sobra : 8 }, loading: false }));
+      marcar("otdr/" + m.id, true);
+      pararMarcacao();
+      desenharOtdr();
+      toast("Medição marcada. Se os pontos foram para o lado errado, use \"Inverter\".");
+    } catch (e) { toast(e.message, true); }
+  }, true);
+  document.addEventListener("keydown", function escOtdr(ev) {
+    if (!location.hash.startsWith("#/mapa")) return document.removeEventListener("keydown", escOtdr);
+    if (ev.key === "Escape" && marcando) pararMarcacao();
+  });
+  function painelOtdr() {
+    $("#mapa-otdr").innerHTML = `<b>Medições OTDR</b>
+      <div class="muted" style="font-size:13px">Importe o .sor do OTDR e clique no cabo onde ele foi ligado: os eventos (emendas, perda alta, fim da fibra) aparecem ao longo do cabo.</div>
+      ${marcando ? `<div class="mapa-aviso">Clique no mapa, em cima do cabo, no ponto onde o OTDR foi ligado. <button class="btn sm ghost" id="otdr-cancelar">Cancelar</button></div>` : ""}
+      <ul class="mapa-arv">${otdrs.map((m) => `<li class="mapa-otdr-item"><div class="mapa-cam"><label><input type="checkbox" data-otdr="${m.id}" ${ligado("otdr/" + m.id) ? "checked" : ""}> <b>${esc(m.nome)}</b></label>
+        <span class="muted">${fmtKm(m.med.km)}</span>
+        ${m.pos ? `<button class="btn sm ghost" data-otdr-zoom="${m.id}" title="Aproximar">⌖</button>` : ""}
+        <button class="btn sm ghost" data-otdr-del="${m.id}" title="Apagar">✕</button></div>
+        <div class="muted" style="font-size:12px">${m.med.lambda} nm · ${m.med.eventos.length} eventos${m.med.total != null ? ` · perda total ${m.med.total.toFixed(2).replace(".", ",")} dB` : ""}${m.med.data ? ` · ${esc(fmtDate(m.med.data))}` : ""}</div>
+        ${m.pos ? `<div class="mapa-acoes" style="font-size:12px">${m.pos.cabo ? `<span class="muted">Cabo: ${esc(m.pos.cabo)}</span>` : ""}
+            <label>Sobra <input type="number" min="0" max="50" step="1" value="${m.pos.sobra}" data-otdr-sobra="${m.id}" style="width:52px"> %</label>
+            <button class="btn sm" data-otdr-inv="${m.id}">Inverter</button><button class="btn sm ghost" data-otdr-marcar="${m.id}">Remarcar</button></div>`
+          : `<div class="mapa-acoes"><button class="btn sm primary" data-otdr-marcar="${m.id}">Marcar início no mapa</button></div>`}</li>`).join("")}</ul>
+      <div class="mapa-acoes"><label class="btn sm">Importar .sor<input type="file" id="otdr-arq" accept=".sor" hidden></label></div>`;
+    const salvar = async (m, body) => {
+      try { Object.assign(m, await api(`/mapa/otdr/${m.id}/posicao`, { method: "POST", body, loading: false })); desenharOtdr(); painelOtdr(); } catch (e) { toast(e.message, true); }
+    };
+    const med = (id) => otdrs.find((x) => x.id === id);
+    $("#otdr-cancelar")?.addEventListener("click", pararMarcacao);
+    $("#mapa-otdr").querySelectorAll("[data-otdr]").forEach((x) => x.addEventListener("change", () => { marcar("otdr/" + x.dataset.otdr, x.checked); desenharOtdr(); }));
+    $("#mapa-otdr").querySelectorAll("[data-otdr-sobra]").forEach((x) => x.addEventListener("change", () => salvar(med(x.dataset.otdrSobra), { sobra: Number(x.value) })));
+    $("#mapa-otdr").querySelectorAll("[data-otdr-inv]").forEach((x) => x.addEventListener("click", () => { const m = med(x.dataset.otdrInv); salvar(m, { sentido: -m.pos.sentido }); }));
+    $("#mapa-otdr").querySelectorAll("[data-otdr-marcar]").forEach((x) => x.addEventListener("click", () => {
+      if (!camadas.some((c) => c.geo && ligado(c.id))) return toast("Ligue no mapa a camada do KMZ que tem o cabo.", true);
+      marcando = x.dataset.otdrMarcar;
+      map.getContainer().classList.add("mapa-marcando");
+      painelOtdr();
+    }));
+    $("#mapa-otdr").querySelectorAll("[data-otdr-zoom]").forEach((x) => x.addEventListener("click", () => {
+      const m = med(x.dataset.otdrZoom), cam = otdrCaminho(m.pos), fim = pontoEm(cam, (m.med.km * 1000) / (1 + m.pos.sobra / 100));
+      map.fitBounds(L.latLngBounds([...cam.slice(0, fim.ate), fim.ll]), { padding: [30, 30] });
+    }));
+    $("#mapa-otdr").querySelectorAll("[data-otdr-del]").forEach((x) => x.addEventListener("click", async () => {
+      const m = med(x.dataset.otdrDel);
+      if (!confirm(`Apagar a medição "${m.nome}" do mapa? O arquivo .sor original não é afetado.`)) return;
+      try { await api(`/mapa/otdr/${m.id}`, { method: "DELETE", loading: false }); otdrs.splice(otdrs.indexOf(m), 1); desenharOtdr(); painelOtdr(); } catch (e) { toast(e.message, true); }
+    }));
+    $("#otdr-arq").addEventListener("change", async (ev) => {
+      const f = ev.target.files[0];
+      ev.target.value = "";
+      if (!f) return;
+      try {
+        const res = await fetch("/api/mapa/otdr?" + new URLSearchParams({ nome: f.name }), { method: "POST", headers: { "X-Requested-With": "portal", "Content-Type": "application/octet-stream" }, body: f });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || res.statusText);
+        otdrs.push(d);
+        marcando = d.id;
+        map.getContainer().classList.add("mapa-marcando");
+        painelOtdr();
+        toast(`"${d.nome}": ${fmtKm(d.med.km)}, ${d.med.eventos.length} eventos. Agora clique no cabo onde o OTDR foi ligado.`);
+      } catch (e) { toast(e.message, true); }
+    });
+  }
+
   $("#mapa-arq").addEventListener("change", async (ev) => {
     const f = ev.target.files[0];
     ev.target.value = "";
@@ -3211,7 +3353,7 @@ async function pageMapa() {
     } catch (e) { hideLoading(); toast(e.message, true); }
   });
   $("#mapa-tudo").addEventListener("click", () => {
-    const gs = [...camadas.flatMap((c) => (c.grupos ? Object.values(c.grupos).filter((g) => map.hasLayer(g)) : [])), ...(map.hasLayer(cliGrupo) ? [cliGrupo] : [])];
+    const gs = [...camadas.flatMap((c) => (c.grupos ? Object.values(c.grupos).filter((g) => map.hasLayer(g)) : [])), ...(map.hasLayer(cliGrupo) ? [cliGrupo] : []), otdrGrupo];
     const b = L.featureGroup(gs).getBounds();
     if (b.isValid()) map.fitBounds(b, { padding: [20, 20] });
   });
@@ -3220,6 +3362,8 @@ async function pageMapa() {
   montarClientes();
   arvore();
   painelClientes();
+  desenharOtdr();
+  painelOtdr();
   if (cli.trabalho && !cli.trabalho.fim) acompanhar();
   $("#mapa-tudo").click();
 }

@@ -25,6 +25,7 @@ const onunomes = require("./lib/onunomes");
 const onurestaurar = require("./lib/onurestaurar");
 const alertas = require("./lib/alertas");
 const mapa = require("./lib/mapa");
+const otdr = require("./lib/otdr");
 if (!env.VERIFICAR) { oltcoleta.iniciar(() => devices.all()); onunomes.iniciar(); onurestaurar.iniciar(); alertas.iniciar(); }
 const assistente = require("./lib/assistente");
 const atualizacao = require("./lib/atualizacao");
@@ -427,6 +428,19 @@ api.post("/api/mapa/camadas/:id/nome", (req, res) => res.json(mapa.renomear(req.
 api.delete("/api/mapa/camadas/:id", (req, res) => {
   const c = mapa.apagar(req.params.id);
   console.log(new Date().toISOString(), `mapa: camada "${c.nome}" apagada por ${req.user.user}`);
+  res.json({ ok: true });
+});
+api.get("/api/mapa/otdr", (req, res) => res.json(otdr.lista()));
+api.post("/api/mapa/otdr", async (req, res) => {
+  const m = otdr.importar(await mapa.lerArquivo(req, otdr.MAX_SOR), new URL(req.url, "http://localhost").searchParams.get("nome"), req.user.user);
+  console.log(new Date().toISOString(), `mapa: medição OTDR "${m.nome}" importada (${m.med.km} km) por ${req.user.user}`);
+  res.json(m);
+});
+api.post("/api/mapa/otdr/:id/posicao", (req, res) => res.json(otdr.posicionar(req.params.id, req.body || {}, mapa.camada)));
+api.post("/api/mapa/otdr/:id/nome", (req, res) => res.json(otdr.renomear(req.params.id, (req.body || {}).nome)));
+api.delete("/api/mapa/otdr/:id", (req, res) => {
+  const m = otdr.apagar(req.params.id);
+  console.log(new Date().toISOString(), `mapa: medição OTDR "${m.nome}" apagada por ${req.user.user}`);
   res.json({ ok: true });
 });
 api.get("/api/mapa/clientes", async (req, res) => res.json(mapa.clientes(await devices.all())));

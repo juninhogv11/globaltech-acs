@@ -680,6 +680,9 @@ tr.olt-vazio td { opacity: .55; }
 .mapa-cam .btn { padding: 0 6px; min-height: 24px; line-height: 22px; }
 .mapa-bola { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.2); vertical-align: middle; }
 .mapa-desc { margin-top: 6px; max-height: 160px; overflow: auto; font-size: 12px; }
+.mapa-marcando, .mapa-marcando .leaflet-interactive { cursor: crosshair !important; }
+.mapa-aviso { background: #fff6d6; border: 1px solid #f2c200; border-radius: 8px; padding: 6px 8px; font-size: 13px; }
+.mapa-otdr-item { padding: 4px 0; border-bottom: 1px solid var(--line, #e5e7eb); }
 .leaflet-popup-content { font-size: 13px; line-height: 1.4; }
 @media (max-width: 860px) {
   .mapa-wrap { grid-template-columns: 1fr; height: auto; }

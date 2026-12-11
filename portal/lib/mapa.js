@@ -344,5 +344,5 @@ function clientes(aparelhos) {
 
 function apagarClientes() { try { fs.unlinkSync(CLIENTES); } catch {} }
 
-module.exports = { listar: indice, importar, camada, icone, renomear, apagar, importarClientes, clientes, apagarClientes,
+module.exports = { listar: indice, importar, camada, icone, renomear, apagar, importarClientes, clientes, apagarClientes, lerArquivo,
   _teste: { kmlParaGeo, abrirKmz, latLng, acharLatLng } };
