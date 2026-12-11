@@ -4,6 +4,10 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.11-2 — Correção do fundo "Ruas" no Mapa da Rede
+
+- **Mapa da Rede:** o fundo **Ruas (OpenStreetMap)** aparecia como "Access blocked". Agora carrega normalmente.
+
 ## v2026.12.11 — Mapa da Rede e alerta de OLT sem leitura
 
 - **Mapa da Rede (menu novo):** mapa com fundo de ruas (OpenStreetMap) ou satélite e camadas para marcar e desmarcar,
