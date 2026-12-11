@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.11-6 — Mapa da Rede: clientes por OLT
+
+- **Mapa da Rede:** os clientes agora vêm de todas as ONUs das OLTs (não só das ligadas a aparelhos do ACS). Em
+  "Clientes no mapa", importe uma OLT por vez; o portal procura cada ONU no SGP/Hubsoft pelo contrato, login, serial
+  ou MAC. Na lista de camadas dá para ligar/desligar cada OLT.
+- **Atenção:** a importação antiga (pelos aparelhos do ACS) continua no mapa como "Aparelhos do ACS (antiga)". Depois
+  de importar as OLTs, use "Tirar do mapa" nela.
+
 ## v2026.12.11-5 — Mapa da Rede: medições de OTDR
 
 - **Mapa da Rede:** nova seção "Medições OTDR". Importe o arquivo `.sor` do OTDR e clique no cabo (linha do KMZ) onde
