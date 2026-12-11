@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.11-4 — Mapa da Rede: ícones do KMZ
+
+- **Mapa da Rede:** os pontos agora aparecem com os ícones do KMZ (CTO, CEO, OLT...), tanto os que vêm dentro do arquivo
+  quanto os da internet (Google). Pontos sem ícone ficam como círculo com a cor do KMZ.
+- **Atenção:** KMZ importado antes desta versão não guardou os ícones de dentro do arquivo. Para eles aparecerem, apague a
+  camada e importe o KMZ de novo.
+
 ## v2026.12.11-3 — Mapa da Rede: pastas marcadas em cascata
 
 - **Mapa da Rede:** desmarcar uma camada ou pasta desmarca todas as pastas de dentro, e marcar marca todas. Marcar uma
