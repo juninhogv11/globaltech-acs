@@ -4,6 +4,19 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.11 — Mapa da Rede e alerta de OLT sem leitura
+
+- **Mapa da Rede (menu novo):** mapa com fundo de ruas (OpenStreetMap) ou satélite e camadas para marcar e desmarcar,
+  como no Google Earth.
+  - **Importar KMZ/KML** do projeto da rede: cada arquivo vira uma camada e cada pasta do KMZ tem a sua caixa. Dá para
+    aproximar, renomear e apagar a camada (o arquivo original não é afetado).
+  - **Clientes:** o botão **Importar clientes** busca no SGP a localização dos clientes ligados a aparelhos do ACS (um por
+    vez, leva alguns minutos). A cor do ponto mostra a ONU online, sem energia, com problema de fibra ou offline.
+    Só aparecem os clientes com localização cadastrada no SGP. No Hubsoft a busca da localização ainda não foi testada.
+- **Alertas → OLT sem leitura:** avisa quando o portal não consegue ler a OLT por Telnet nem por SNMP (OLT fora do ar,
+  sem rota, senha ou community errada) depois de 2 leituras seguidas com erro (dá para mudar). Fecha sozinho quando a
+  leitura volta. Vem ligado.
+
 ## v2026.12.08-7 — Configuração do ACS logo depois de reset de fábrica
 
 - **ACS:** depois de um reset de fábrica, o aparelho já recebe na primeira conexão (BOOTSTRAP) o usuário/senha do
