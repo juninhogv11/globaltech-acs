@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.11-7 — Mapa da Rede: escolher as OLTs na camada Clientes
+
+- **Mapa da Rede:** em Camadas › Clientes › OLTs, marque as OLTs que quer no mapa. A OLT marcada pela primeira vez é
+  importada (várias marcadas esperam na fila, uma por vez); depois, marcar/desmarcar só mostra/esconde, e o ↻ importa
+  de novo. A camada agora se chama só "Clientes".
+
 ## v2026.12.11-6 — Mapa da Rede: clientes por OLT
 
 - **Mapa da Rede:** os clientes agora vêm de todas as ONUs das OLTs (não só das ligadas a aparelhos do ACS). Em
