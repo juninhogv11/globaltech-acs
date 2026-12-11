@@ -2984,6 +2984,19 @@ function carregarLeaflet() {
   }));
 }
 const mapaTexto = (s) => esc(s).replace(/\n/g, "<br>");
+// Ícone do KMZ: tamanho pela escala do KML; ponta embaixo para alfinetes/"paddle" do Google, senão o hotSpot do KML
+// (fração, y a partir de baixo) ou o centro
+const mapaIcones = new Map();
+function mapaIcone(e) {
+  const k = `${e.icone}|${e.escala || 1}|${e.ancora || ""}`;
+  if (mapaIcones.has(k)) return mapaIcones.get(k);
+  const t = Math.round(26 * (e.escala || 1));
+  const [ax, ay] = e.ancora ? [e.ancora[0] * t, (1 - e.ancora[1]) * t]
+    : /\/(paddle|pushpin)\//.test(e.icone) ? [t / 2, t] : [t / 2, t / 2];
+  const ic = L.icon({ iconUrl: e.icone, iconSize: [t, t], iconAnchor: [ax, ay], popupAnchor: [0, -ay] });
+  mapaIcones.set(k, ic);
+  return ic;
+}
 
 async function pageMapa() {
   await carregarLeaflet();
@@ -3024,6 +3037,8 @@ async function pageMapa() {
   const pastaVisivel = (c, i) => { for (let p = i; p != null && p >= 0; p = c.geo.pastas[p].pai) if (!ligado(`${c.id}/${p}`)) return false; return true; };
   function estiloDe(c, f) {
     const e = c.geo.estilos[f.properties.estilo] || {};
+    // O Leaflet aplica este estilo também nos pontos (círculos): sem isto a cor do ponto do KML se perdia
+    if (f.geometry.type === "Point") return { color: "#fff", weight: 1, opacity: 1, fillColor: e.ponto || e.linha || "#1f5eff", fillOpacity: 0.95 };
     return { color: e.linha || e.area || "#1f5eff", opacity: e.linhaOp ?? 1, weight: e.largura || 2,
       fillColor: e.area || e.linha || "#1f5eff", fillOpacity: e.semArea ? 0 : e.areaOp ?? 0.25 };
   }
@@ -3036,7 +3051,12 @@ async function pageMapa() {
     for (const [p, fs] of Object.entries(porPasta)) {
       c.grupos[p] = L.geoJSON({ type: "FeatureCollection", features: fs }, {
         style: (f) => estiloDe(c, f),
-        pointToLayer: (f, ll) => { const e = c.geo.estilos[f.properties.estilo] || {}; return L.circleMarker(ll, { radius: 5, color: "#fff", weight: 1, fillColor: e.ponto || e.linha || "#1f5eff", fillOpacity: 0.95 }); },
+        pointToLayer: (f, ll) => {
+          const e = c.geo.estilos[f.properties.estilo] || {};
+          // Camada importada antes da v2026.12.11-4: o ícone de dentro do KMZ não foi guardado (fica o círculo até reimportar)
+          if (!/^(\/api\/mapa\/|https?:\/\/)/.test(e.icone || "")) return L.circleMarker(ll, { radius: 5, color: "#fff", weight: 1, fillColor: e.ponto || e.linha || "#1f5eff", fillOpacity: 0.95 });
+          return L.marker(ll, { icon: mapaIcone(e) });
+        },
         onEachFeature: (f, l) => {
           const pasta = f.properties.pasta >= 0 ? c.geo.pastas[f.properties.pasta].nome : c.nome;
           l.bindPopup(`<b>${esc(f.properties.nome || "(sem nome)")}</b><div class="muted">${esc(c.nome)} › ${esc(pasta)}</div>${f.properties.desc ? `<div class="mapa-desc">${mapaTexto(f.properties.desc)}</div>` : ""}`);

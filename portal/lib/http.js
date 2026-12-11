@@ -10,7 +10,10 @@ const MIME = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
   ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".bmp": "image/bmp",
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
 };

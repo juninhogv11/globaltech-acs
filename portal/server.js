@@ -415,6 +415,7 @@ api.delete("/api/devices/:id/pppoe", async (req, res) => {
 // ---------- Mapa da Rede ----------
 api.get("/api/mapa", (req, res) => res.json({ camadas: mapa.listar() }));
 api.get("/api/mapa/camadas/:id", (req, res) => sendFile(res, mapa.camada(req.params.id), 0));
+api.get("/api/mapa/camadas/:id/icones/:arq", (req, res) => sendFile(res, mapa.icone(req.params.id, req.params.arq), 86400));
 // Corpo binário (o .kmz/.kml); o nome do arquivo vem na URL
 api.post("/api/mapa/camadas", async (req, res) => {
   const nome = new URL(req.url, "http://localhost").searchParams.get("nome");

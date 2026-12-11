@@ -28,29 +28,68 @@ function gravar(f, obj) {
 }
 
 // ---------- KMZ (zip) ----------
-function abrirKmz(buf) {
+function entradasZip(buf) {
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw bad("KMZ inválido (não é um arquivo zip)");
-  const n = buf.readUInt16LE(eocd + 10);
+  const n = buf.readUInt16LE(eocd + 10), out = [];
   let p = buf.readUInt32LE(eocd + 16);
-  const kmls = [];
   for (let i = 0; i < n && p + 46 <= buf.length; i++) {
     if (buf.readUInt32LE(p) !== 0x02014b50) break;
-    const metodo = buf.readUInt16LE(p + 10), tam = buf.readUInt32LE(p + 20);
-    const ln = buf.readUInt16LE(p + 28), le = buf.readUInt16LE(p + 30), lc = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
-    const nome = buf.toString("utf8", p + 46, p + 46 + ln);
-    if (/\.kml$/i.test(nome)) kmls.push({ nome, metodo, tam, off });
+    const ln = buf.readUInt16LE(p + 28), le = buf.readUInt16LE(p + 30), lc = buf.readUInt16LE(p + 32);
+    out.push({ nome: buf.toString("utf8", p + 46, p + 46 + ln), metodo: buf.readUInt16LE(p + 10), tam: buf.readUInt32LE(p + 20),
+      aberto: buf.readUInt32LE(p + 24), off: buf.readUInt32LE(p + 42) });
     p += 46 + ln + le + lc;
   }
-  const e = kmls.find((k) => /(^|\/)doc\.kml$/i.test(k.nome)) || kmls[0];
-  if (!e) throw bad("O KMZ não tem nenhum arquivo .kml dentro");
+  return out;
+}
+function extrair(buf, e, max) {
+  if (e.aberto > max) throw bad(`${e.nome}: grande demais`);
   const ini = e.off + 30 + buf.readUInt16LE(e.off + 26) + buf.readUInt16LE(e.off + 28);
   const dados = buf.subarray(ini, ini + e.tam);
-  if (e.metodo === 0) return dados.toString("utf8");
+  if (e.metodo === 0) return Buffer.from(dados);
   if (e.metodo !== 8) throw bad("KMZ com compressão não suportada");
-  try { return zlib.inflateRawSync(dados, { maxOutputLength: MAX_KML }).toString("utf8"); }
-  catch { throw bad("Não consegui abrir o KML dentro do KMZ (arquivo corrompido ou grande demais)"); }
+  return zlib.inflateRawSync(dados, { maxOutputLength: max });
+}
+// -> { kml (texto), entradas (arquivos do zip, para os ícones) }
+function abrirKmz(buf) {
+  const entradas = entradasZip(buf);
+  const kmls = entradas.filter((x) => /\.kml$/i.test(x.nome));
+  const e = kmls.find((k) => /(^|\/)doc\.kml$/i.test(k.nome)) || kmls[0];
+  if (!e) throw bad("O KMZ não tem nenhum arquivo .kml dentro");
+  try { return { kml: extrair(buf, e, MAX_KML).toString("utf8"), entradas }; }
+  catch (x) { throw x.status ? x : bad("Não consegui abrir o KML dentro do KMZ (arquivo corrompido ou grande demais)"); }
+}
+
+// Ícones: os que vêm dentro do KMZ são guardados ao lado da camada (data/mapa/<id>-i<n>.<ext>, só imagens comuns;
+// SVG fica de fora porque pode ter script); os da internet ficam como link (o navegador busca direto).
+const ICONE_EXT = /\.(png|jpe?g|gif|bmp|webp)$/i;
+const MAX_ICONE = 512 * 1024, MAX_ICONES = 300;
+function guardarIcones(id, geo, buf, entradas) {
+  const porNome = new Map();
+  for (const e of entradas || []) if (ICONE_EXT.test(e.nome)) porNome.set(e.nome.toLowerCase(), e);
+  const feitos = new Map();
+  for (const est of geo.estilos) {
+    const href = String(est.icone || "").trim();
+    if (!href) continue;
+    if (/^https?:\/\//i.test(href)) { est.icone = href.replace(/^http:\/\/maps\.google\.com\//i, "https://maps.google.com/"); continue; }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href)) { delete est.icone; continue; } // data:, file:, etc.
+    const nome = href.replace(/^\.\//, "").replace(/\\/g, "/").toLowerCase();
+    if (feitos.has(nome)) { est.icone = feitos.get(nome); continue; }
+    const e = porNome.get(nome) || [...porNome.values()].find((x) => x.nome.toLowerCase().endsWith("/" + nome.split("/").pop()));
+    if (!e || !buf || feitos.size >= MAX_ICONES) { delete est.icone; continue; }
+    try {
+      const arq = `i${feitos.size}${e.nome.match(ICONE_EXT)[0].toLowerCase()}`;
+      fs.writeFileSync(path.join(DIR, `${id}-${arq}`), extrair(buf, e, MAX_ICONE), { mode: 0o644 });
+      est.icone = `/api/mapa/camadas/${id}/icones/${arq}`;
+      feitos.set(nome, est.icone);
+    } catch { delete est.icone; }
+  }
+}
+function icone(id, arq) {
+  if (!/^i\d{1,3}\.(png|jpe?g|gif|bmp|webp)$/.test(arq)) throw bad("Ícone não encontrado", 404);
+  camada(id);
+  return path.join(DIR, `${id}-${arq}`);
 }
 
 // ---------- XML -> árvore simples { n: nome sem prefixo, f: filhos, t: texto, a: atributos } ----------
@@ -99,6 +138,10 @@ function lerEstilo(st) {
   if (ci) r.ponto = ci.cor;
   const href = texto(filho(is, "Icon"), "href");
   if (href) r.icone = href;
+  const esc = Number(texto(is, "scale"));
+  if (esc > 0 && esc !== 1) r.escala = Math.min(Math.max(esc, 0.3), 3);
+  const hs = filho(is, "hotSpot");
+  if (hs && hs.a.xunits === "fraction" && hs.a.yunits === "fraction") r.ancora = [Number(hs.a.x) || 0.5, Number(hs.a.y) || 0];
   return r;
 }
 const coords = (s) => s.trim().split(/\s+/).map((c) => c.split(",").map(Number)).filter((c) => c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))
@@ -178,8 +221,11 @@ async function importar(req, nomeArq, usuario) {
   if (!buf.length) throw bad("Arquivo vazio");
   const ehZip = buf.readUInt32LE(0) === 0x04034b50;
   if (!ehZip && !/^\s*(<\?xml|<kml)/i.test(buf.toString("utf8", 0, 200).replace(/^﻿/, ""))) throw bad("Envie um arquivo .kmz ou .kml");
-  const geo = kmlParaGeo(ehZip ? abrirKmz(buf) : buf.toString("utf8"));
+  const kmz = ehZip ? abrirKmz(buf) : null;
+  const geo = kmlParaGeo(kmz ? kmz.kml : buf.toString("utf8"));
   const id = crypto.randomBytes(6).toString("hex");
+  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+  guardarIcones(id, geo, kmz && buf, kmz && kmz.entradas);
   const nome = String(nomeArq || "Rede").replace(/\.(kmz|kml)$/i, "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80) || "Rede";
   const c = { id, nome, tipo: "kml", em: new Date().toISOString(), por: usuario, itens: geo.features.length, pastas: geo.pastas.length };
   gravar(path.join(DIR, id + ".json"), geo);
@@ -201,6 +247,7 @@ function apagar(id) {
   const f = camada(id), c = indice().find((x) => x.id === id);
   gravar(INDICE, indice().filter((x) => x.id !== id));
   try { fs.unlinkSync(f); } catch {}
+  for (const x of fs.readdirSync(DIR)) if (x.startsWith(id + "-i")) try { fs.unlinkSync(path.join(DIR, x)); } catch {}
   return c;
 }
 
@@ -297,5 +344,5 @@ function clientes(aparelhos) {
 
 function apagarClientes() { try { fs.unlinkSync(CLIENTES); } catch {} }
 
-module.exports = { listar: indice, importar, camada, renomear, apagar, importarClientes, clientes, apagarClientes,
+module.exports = { listar: indice, importar, camada, icone, renomear, apagar, importarClientes, clientes, apagarClientes,
   _teste: { kmlParaGeo, abrirKmz, latLng, acharLatLng } };
