@@ -3069,6 +3069,23 @@ async function pageMapa() {
     if (!ligado("clientes") && map.hasLayer(cliGrupo)) map.removeLayer(cliGrupo);
   }
 
+  const descendentes = (c, i) => c.geo.pastas.flatMap((p, j) => (p.pai === i ? [j, ...descendentes(c, j)] : []));
+  // Caixas da árvore conforme o que está guardado; "meio marcada" quando alguma pasta de dentro está desligada
+  function sincronizar(c) {
+    const caixa = (k) => $(`#mapa-arvore [data-${k.includes("/") ? "pasta" : "cam"}="${k}"]`);
+    const raiz = caixa(c.id);
+    if (raiz) raiz.checked = ligado(c.id);
+    if (!c.geo) return;
+    const meio = (ks) => ks.some((k) => !ligado(k));
+    c.geo.pastas.forEach((_, i) => {
+      const el = caixa(`${c.id}/${i}`);
+      if (!el) return;
+      el.checked = ligado(`${c.id}/${i}`);
+      el.indeterminate = el.checked && meio(descendentes(c, i).map((j) => `${c.id}/${j}`));
+    });
+    if (raiz) raiz.indeterminate = raiz.checked && meio(c.geo.pastas.map((_, i) => `${c.id}/${i}`));
+  }
+
   function arvore() {
     const ramo = (c, pai) => c.geo.pastas.map((p, i) => [p, i]).filter(([p]) => p.pai === pai).map(([p, i]) =>
       `<li><label><input type="checkbox" data-pasta="${c.id}/${i}" ${ligado(`${c.id}/${i}`) ? "checked" : ""}> ${esc(p.nome)}</label>${ramo(c, i) ? `<ul>${ramo(c, i)}</ul>` : ""}</li>`).join("");
@@ -3085,16 +3102,25 @@ async function pageMapa() {
         <ul>${Object.keys(MAPA_ESTADOS).filter((e) => cont[e]).map((e) => `<li><label><input type="checkbox" data-cli="${e}" ${ligado("cli/" + e) ? "checked" : ""}>
           <i class="mapa-bola" style="background:${MAPA_CORES[e]}"></i> ${MAPA_ESTADOS[e]} <span class="muted">${cont[e]}</span></label></li>`).join("")}</ul></li>
     </ul>${camadas.length ? "" : `<div class="muted" style="font-size:13px">Nenhum KMZ importado ainda.</div>`}`;
+    // Marcar/desmarcar em cascata, como no Google Earth: a camada ou a pasta leva junto todas as pastas de dentro;
+    // marcar uma pasta marca também as de cima (senão ela continuaria escondida)
     $("#mapa-arvore").querySelectorAll("[data-cam]").forEach((x) => x.addEventListener("change", async () => {
       marcar(x.dataset.cam, x.checked);
       if (x.dataset.cam === "clientes") return montarClientes();
       const c = camadas.find((y) => y.id === x.dataset.cam);
+      if (c.geo) c.geo.pastas.forEach((_, i) => marcar(`${c.id}/${i}`, x.checked));
       if (x.checked && !c.grupos) { await montar(c); arvore(); }
+      sincronizar(c);
       aplicar(c);
     }));
     $("#mapa-arvore").querySelectorAll("[data-pasta]").forEach((x) => x.addEventListener("change", () => {
-      marcar(x.dataset.pasta, x.checked); aplicar(camadas.find((y) => y.id === x.dataset.pasta.split("/")[0]));
+      const [id, n] = x.dataset.pasta.split("/"), c = camadas.find((y) => y.id === id), i = Number(n);
+      for (const j of [i, ...descendentes(c, i)]) marcar(`${id}/${j}`, x.checked);
+      if (x.checked) { for (let p = c.geo.pastas[i].pai; p != null && p >= 0; p = c.geo.pastas[p].pai) marcar(`${id}/${p}`, true); marcar(id, true); }
+      sincronizar(c);
+      aplicar(c);
     }));
+    camadas.forEach(sincronizar);
     $("#mapa-arvore").querySelectorAll("[data-abrir]").forEach((x) => x.addEventListener("toggle", () => marcar("abrir/" + x.dataset.abrir, x.open)));
     $("#mapa-arvore").querySelectorAll("[data-cli]").forEach((x) => x.addEventListener("change", () => { marcar("cli/" + x.dataset.cli, x.checked); montarClientes(); }));
     $("#mapa-arvore").querySelectorAll("[data-zoom]").forEach((x) => x.addEventListener("click", async () => {
