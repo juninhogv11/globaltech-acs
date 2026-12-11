@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.11-3 — Mapa da Rede: pastas marcadas em cascata
+
+- **Mapa da Rede:** desmarcar uma camada ou pasta desmarca todas as pastas de dentro, e marcar marca todas. Marcar uma
+  pasta de dentro liga também as de cima. A caixa fica "meio marcada" quando alguma pasta de dentro está desligada.
+
 ## v2026.12.11-2 — Correção do fundo "Ruas" no Mapa da Rede
 
 - **Mapa da Rede:** o fundo **Ruas (OpenStreetMap)** aparecia como "Access blocked". Agora carrega normalmente.
