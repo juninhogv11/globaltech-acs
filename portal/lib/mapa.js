@@ -334,20 +334,32 @@ async function localOnu(x, key, contratoAcs) {
   return null;
 }
 
-// Importa os clientes de UMA OLT (para não pesar no SGP/Hubsoft): uma ONU por vez, com pausa.
-// aparelhos: lista do ACS (devices.all), para usar o contrato do aparelho ligado à ONU.
-function importarClientes(oltId, aparelhos, usuario) {
-  if (trabalho && !trabalho.fim) throw bad("Já tem uma importação de clientes em andamento", 409);
+// Importa os clientes por OLT, uma OLT por vez (fila), uma ONU por vez com pausa, para não pesar no SGP/Hubsoft.
+// aparelhosFn: lista do ACS (devices.all), lida quando a OLT começa, para usar o contrato do aparelho ligado à ONU.
+const fila = [];
+function importarClientes(oltId, aparelhosFn, usuario) {
   if (!hubsoft.ativo() && !sgpAtivo()) throw bad("Nem SGP nem Hubsoft configurado no portal");
   const o = olts.listar().find((x) => x.id === oltId);
   if (!o) throw bad("OLT não encontrada", 404);
-  const onus = oltcoleta.todasOnus().filter(([, x]) => x.olt === oltId);
-  if (!onus.length) throw bad("Essa OLT ainda não tem ONUs lidas (veja o menu OLTs)");
-  const contratoDe = new Map(aparelhos.filter((d) => d.sgpContrato).map((d) => [d.id, d]));
-  const t = (trabalho = { olt: oltId, oltNome: o.descricao, inicio: new Date().toISOString(), por: usuario, sistema: hubsoft.ativo() ? "Hubsoft" : "SGP",
-    total: onus.length, feitos: 0, comLocal: 0, erros: 0, fim: null, erro: null });
-  console.log(t.inicio, `mapa: importação dos clientes da OLT ${o.descricao} (${t.total} ONUs, ${t.sistema}) por ${usuario}`);
-  (async () => {
+  if (!oltcoleta.todasOnus().some(([, x]) => x.olt === oltId)) throw bad(`A OLT ${o.descricao} ainda não tem ONUs lidas (veja o menu OLTs)`);
+  if ((trabalho && !trabalho.fim && trabalho.olt === oltId) || fila.some((f) => f.olt === oltId)) return estadoFila();
+  fila.push({ olt: oltId, nome: o.descricao, usuario });
+  if (!trabalho || trabalho.fim) proxima(aparelhosFn);
+  return estadoFila();
+}
+const estadoFila = () => (trabalho ? { ...trabalho, fila: fila.map((f) => ({ olt: f.olt, nome: f.nome })) } : { fila: fila.map((f) => ({ olt: f.olt, nome: f.nome })) });
+async function proxima(aparelhosFn) {
+  const f = fila.shift();
+  if (!f) return;
+  const t = (trabalho = { olt: f.olt, oltNome: f.nome, inicio: new Date().toISOString(), por: f.usuario, sistema: hubsoft.ativo() ? "Hubsoft" : "SGP",
+    total: 0, feitos: 0, comLocal: 0, erros: 0, fim: null, erro: null });
+  try {
+    const onus = oltcoleta.todasOnus().filter(([, x]) => x.olt === f.olt);
+    t.total = onus.length;
+    let aparelhos = [];
+    try { aparelhos = await aparelhosFn(); } catch (e) { console.error("mapa: lista de aparelhos:", e.message); }
+    const contratoDe = new Map(aparelhos.filter((d) => d.sgpContrato).map((d) => [d.id, d]));
+    console.log(t.inicio, `mapa: importação dos clientes da OLT ${f.nome} (${t.total} ONUs, ${t.sistema}) por ${f.usuario}`);
     const itens = [], vistos = new Set();
     let seguidos = 0;
     for (const [key, x] of onus) {
@@ -368,11 +380,13 @@ function importarClientes(oltId, aparelhos, usuario) {
       t.feitos++;
       await pausa(150);
     }
-    if (!t.erro || itens.length) gravar(arqOlt(oltId), { olt: oltId, oltNome: o.descricao, em: new Date().toISOString(), por: usuario, sistema: t.sistema, onus: t.total, itens });
-    t.fim = new Date().toISOString();
-    console.log(t.fim, `mapa: clientes da OLT ${o.descricao}: ${t.comLocal} com localização de ${t.total} ONUs${t.erro ? ` (parou: ${t.erro})` : ""}`);
-  })();
-  return t;
+    if (!t.erro || itens.length) gravar(arqOlt(f.olt), { olt: f.olt, oltNome: f.nome, em: new Date().toISOString(), por: f.usuario, sistema: t.sistema, onus: t.total, itens });
+  } catch (e) { t.erro = e.message; }
+  t.fim = new Date().toISOString();
+  console.log(t.fim, `mapa: clientes da OLT ${f.nome}: ${t.comLocal} com localização de ${t.total} ONUs${t.erro ? ` (parou: ${t.erro})` : ""}`);
+  // SGP fora do ar: não adianta seguir com as outras OLTs da fila
+  if (t.erro && /seguidas/.test(t.erro)) fila.length = 0;
+  proxima(aparelhosFn);
 }
 
 const estadoOnu = (onu) => (onu.online ? "online" : onu.causa === "energia" ? "energia" : onu.causa === "fibra" ? "fibra" : "offline");
@@ -404,7 +418,7 @@ function clientes(aparelhos) {
   const imp = Object.fromEntries(grupos.map((g) => [g.olt, { em: g.em, por: g.por, sistema: g.sistema, onus: g.onus, comLocal: g.itens.length, nome: g.oltNome }]));
   const lista = cad.filter((o) => o.ativo || imp[o.id]).map((o) => ({ id: o.id, nome: o.descricao, onus: nOnus[o.id] || 0, importado: imp[o.id] || null }));
   for (const [id, g] of Object.entries(imp)) if (!lista.some((o) => o.id === id)) lista.push({ id, nome: g.nome || id, onus: 0, importado: g });
-  return { olts: lista, antigo: antigo ? { em: antigo.em, por: antigo.por, sistema: antigo.sistema, contratos: antigo.contratos } : null, itens, trabalho };
+  return { olts: lista, antigo: antigo ? { em: antigo.em, por: antigo.por, sistema: antigo.sistema, contratos: antigo.contratos } : null, itens, trabalho: estadoFila() };
 }
 
 function apagarClientes(oltId) {

@@ -3090,6 +3090,8 @@ async function pageMapa() {
     if (!ligado("clientes") && map.hasLayer(cliGrupo)) map.removeLayer(cliGrupo);
   }
 
+  const cliRodando = () => { const t = cli.trabalho || {}; return !!((t.olt && !t.fim) || (t.fila || []).length); };
+  const cliNaFila = (id) => { const t = cli.trabalho || {}; return (t.olt === id && !t.fim) || (t.fila || []).some((f) => f.olt === id); };
   const descendentes = (c, i) => c.geo.pastas.flatMap((p, j) => (p.pai === i ? [j, ...descendentes(c, j)] : []));
   // Caixas da árvore conforme o que está guardado; "meio marcada" quando alguma pasta de dentro está desligada
   function sincronizar(c) {
@@ -3112,7 +3114,15 @@ async function pageMapa() {
       `<li><label><input type="checkbox" data-pasta="${c.id}/${i}" ${ligado(`${c.id}/${i}`) ? "checked" : ""}> ${esc(p.nome)}</label>${ramo(c, i) ? `<ul>${ramo(c, i)}</ul>` : ""}</li>`).join("");
     const cont = {}, porGrupo = {};
     for (const x of cli.itens) { cont[x.estado] = (cont[x.estado] || 0) + 1; porGrupo[x.grupo] = (porGrupo[x.grupo] || 0) + 1; }
-    const nomeGrupo = (g) => (g === "acs" ? "Aparelhos do ACS (antiga)" : (cli.olts.find((o) => o.id === g) || {}).nome || g);
+    const t = cli.trabalho || {};
+    // Uma caixa por OLT: marcar uma OLT ainda não importada importa (fila no servidor); desmarcar só esconde
+    const oltItem = (o) => {
+      const naFila = cliNaFila(o.id), on = naFila || (o.importado && ligado("cliOlt/" + o.id));
+      const st = t.olt === o.id && !t.fim ? `importando ${t.feitos}/${t.total}` : naFila ? "na fila" : o.importado ? `${porGrupo[o.id] || 0}` : "não importada";
+      return `<li><div class="mapa-cam"><label><input type="checkbox" data-cliolt="${esc(o.id)}" ${on ? "checked" : ""} ${naFila ? "disabled" : ""}> ${esc(o.nome)}</label>
+        <span class="muted">${esc(st)}</span>
+        ${o.importado && !naFila ? `<button class="btn sm ghost" data-cli-atu="${esc(o.id)}" title="Importar de novo (${o.importado.comLocal} de ${o.importado.onus} ONUs com localização em ${esc(fmtDate(o.importado.em))})">↻</button>` : ""}</div></li>`;
+    };
     $("#mapa-arvore").innerHTML = `<ul class="mapa-arv">
       ${camadas.map((c) => `<li><div class="mapa-cam"><label><input type="checkbox" data-cam="${c.id}" ${ligado(c.id) ? "checked" : ""}> <b>${esc(c.nome)}</b></label>
         <span class="muted">${c.itens}</span>
@@ -3120,10 +3130,13 @@ async function pageMapa() {
         <button class="btn sm ghost" data-ren="${c.id}" title="Renomear">✎</button>
         <button class="btn sm ghost" data-del="${c.id}" title="Apagar">✕</button></div>
         ${c.geo && c.geo.pastas.length ? `<details ${ligado("abrir/" + c.id, false) ? "open" : ""} data-abrir="${c.id}"><summary class="muted">pastas</summary><ul>${ramo(c, null)}</ul></details>` : ""}</li>`).join("")}
-      <li><div class="mapa-cam"><label><input type="checkbox" data-cam="clientes" ${ligado("clientes") ? "checked" : ""}> <b>Clientes (${esc(SISTEMA)})</b></label><span class="muted">${cli.itens.length}</span></div>
+      <li><div class="mapa-cam"><label><input type="checkbox" data-cam="clientes" ${ligado("clientes") ? "checked" : ""}> <b>Clientes</b></label><span class="muted">${cli.itens.length}</span></div>
         <ul>${Object.keys(MAPA_ESTADOS).filter((e) => cont[e]).map((e) => `<li><label><input type="checkbox" data-cli="${e}" ${ligado("cli/" + e) ? "checked" : ""}>
           <i class="mapa-bola" style="background:${MAPA_CORES[e]}"></i> ${MAPA_ESTADOS[e]} <span class="muted">${cont[e]}</span></label></li>`).join("")}
-          ${Object.keys(porGrupo).length > 1 ? Object.keys(porGrupo).map((g) => `<li><label><input type="checkbox" data-cliolt="${esc(g)}" ${ligado("cliOlt/" + g) ? "checked" : ""}> ${esc(nomeGrupo(g))} <span class="muted">${porGrupo[g]}</span></label></li>`).join("") : ""}</ul></li>
+          <li class="muted" style="font-size:12px;margin-top:6px">OLTs</li>
+          ${cli.olts.map(oltItem).join("")}
+          ${cli.antigo ? `<li><div class="mapa-cam"><label><input type="checkbox" data-cliolt="acs" ${ligado("cliOlt/acs") ? "checked" : ""}> Aparelhos do ACS (antiga)</label>
+            <span class="muted">${porGrupo.acs || 0}</span><button class="btn sm ghost" data-cli-antiga title="Tirar do mapa a importação antiga">✕</button></div></li>` : ""}</ul></li>
     </ul>${camadas.length ? "" : `<div class="muted" style="font-size:13px">Nenhum KMZ importado ainda.</div>`}`;
     // Marcar/desmarcar em cascata, como no Google Earth: a camada ou a pasta leva junto todas as pastas de dentro;
     // marcar uma pasta marca também as de cima (senão ela continuaria escondida)
@@ -3146,7 +3159,27 @@ async function pageMapa() {
     camadas.forEach(sincronizar);
     $("#mapa-arvore").querySelectorAll("[data-abrir]").forEach((x) => x.addEventListener("toggle", () => marcar("abrir/" + x.dataset.abrir, x.open)));
     $("#mapa-arvore").querySelectorAll("[data-cli]").forEach((x) => x.addEventListener("change", () => { marcar("cli/" + x.dataset.cli, x.checked); montarClientes(); }));
-    $("#mapa-arvore").querySelectorAll("[data-cliolt]").forEach((x) => x.addEventListener("change", () => { marcar("cliOlt/" + x.dataset.cliolt, x.checked); montarClientes(); }));
+    const importarOlt = async (o, de_novo) => {
+      if (!confirm(`${de_novo ? "Importar de novo" : "Importar"} os clientes das ${o.onus} ONUs da OLT ${o.nome}? O portal consulta o ${SISTEMA} uma ONU por vez (alguns minutos); outras OLTs marcadas esperam na fila.`)) return false;
+      try {
+        cli.trabalho = await api("/mapa/clientes/importar", { method: "POST", body: { olt: o.id }, loading: false });
+        marcar("cliOlt/" + o.id, true); marcar("clientes", true);
+        arvore(); painelClientes(); acompanhar();
+        return true;
+      } catch (e) { toast(e.message, true); return false; }
+    };
+    $("#mapa-arvore").querySelectorAll("[data-cliolt]").forEach((x) => x.addEventListener("change", async () => {
+      const id = x.dataset.cliolt, o = cli.olts.find((y) => y.id === id);
+      if (x.checked && o && !o.importado) { if (!(await importarOlt(o))) x.checked = false; return; }
+      marcar("cliOlt/" + id, x.checked);
+      if (x.checked) marcar("clientes", true);
+      arvore(); montarClientes();
+    }));
+    $("#mapa-arvore").querySelectorAll("[data-cli-atu]").forEach((x) => x.addEventListener("click", () => importarOlt(cli.olts.find((y) => y.id === x.dataset.cliAtu), true)));
+    $("#mapa-arvore").querySelector("[data-cli-antiga]")?.addEventListener("click", async () => {
+      if (!confirm("Tirar do mapa a importação antiga (pelos aparelhos do ACS)? As OLTs importadas continuam.")) return;
+      try { await api("/mapa/clientes", { method: "DELETE", loading: false }); Object.assign(cli, await api("/mapa/clientes")); montarClientes(); arvore(); painelClientes(); } catch (e) { toast(e.message, true); }
+    });
     $("#mapa-arvore").querySelectorAll("[data-zoom]").forEach((x) => x.addEventListener("click", async () => {
       const c = camadas.find((y) => y.id === x.dataset.zoom);
       await montar(c);
@@ -3166,44 +3199,27 @@ async function pageMapa() {
     }));
   }
 
-  // Clientes por OLT: localização no SGP/Hubsoft de cada ONU da OLT (uma OLT por vez, para não pesar no sistema)
+  // Clientes: as OLTs são escolhidas na lista de camadas (Clientes › OLTs); aqui só o andamento
   function painelClientes() {
-    const t = cli.trabalho, rodando = t && !t.fim;
+    const t = cli.trabalho || {};
     $("#mapa-cli").innerHTML = `<b>Clientes no mapa</b>
-      <div class="muted" style="font-size:13px">Localização no ${esc(SISTEMA)} dos clientes das ONUs de cada OLT (pelo contrato, login, serial ou MAC). Cor = situação da ONU na OLT. Importe uma OLT por vez.</div>
-      ${rodando ? `<div class="mapa-aviso">Importando ${esc(t.oltNome || "")}… ${t.feitos}/${t.total} ONUs (${t.comLocal} com localização)</div>` : ""}
-      ${t && t.fim && t.erro ? `<div class="rst-erro">A última importação (${esc(t.oltNome || "")}) parou: ${esc(t.erro)}</div>` : ""}
-      <ul class="mapa-arv">${cli.olts.map((o) => `<li class="mapa-otdr-item"><div class="mapa-cam"><label><b>${esc(o.nome)}</b></label><span class="muted">${o.onus} ONUs</span></div>
-        ${o.importado ? `<div class="muted" style="font-size:12px">${o.importado.comLocal} de ${o.importado.onus} com localização · ${esc(fmtDate(o.importado.em))} por ${esc(o.importado.por)}</div>` : ""}
-        <div class="mapa-acoes"><button class="btn sm" data-cli-imp="${esc(o.id)}" ${rodando || !o.onus ? "disabled" : ""}>${o.importado ? "Atualizar" : "Importar"}</button>
-        ${o.importado ? `<button class="btn sm ghost" data-cli-del="${esc(o.id)}">Tirar do mapa</button>` : ""}</div></li>`).join("")}
-      ${cli.antigo ? `<li class="mapa-otdr-item"><div class="mapa-cam"><label><b>Aparelhos do ACS (importação antiga)</b></label></div>
-        <div class="muted" style="font-size:12px">${esc(fmtDate(cli.antigo.em))} por ${esc(cli.antigo.por)} · contratos que já vieram por uma OLT não se repetem</div>
-        <div class="mapa-acoes"><button class="btn sm ghost" data-cli-del="">Tirar do mapa</button></div></li>` : ""}</ul>
-      ${cli.olts.length ? "" : `<div class="muted" style="font-size:13px">Nenhuma OLT com consulta ligada.</div>`}`;
-    $("#mapa-cli").querySelectorAll("[data-cli-imp]").forEach((x) => x.addEventListener("click", async () => {
-      const o = cli.olts.find((y) => y.id === x.dataset.cliImp);
-      if (!confirm(`Consultar no ${SISTEMA} a localização dos clientes das ${o.onus} ONUs da OLT ${o.nome}? Leva alguns minutos (uma ONU por vez).`)) return;
-      try { cli.trabalho = await api("/mapa/clientes/importar", { method: "POST", body: { olt: o.id }, loading: false }); marcar("clientes", true); painelClientes(); acompanhar(); } catch (e) { toast(e.message, true); }
-    }));
-    $("#mapa-cli").querySelectorAll("[data-cli-del]").forEach((x) => x.addEventListener("click", async () => {
-      const o = cli.olts.find((y) => y.id === x.dataset.cliDel);
-      if (!confirm(`Tirar do mapa os clientes ${o ? `da OLT ${o.nome}` : "da importação antiga"}? Dá para importar de novo depois.`)) return;
-      try {
-        await api("/mapa/clientes" + (o ? "?" + new URLSearchParams({ olt: o.id }) : ""), { method: "DELETE", loading: false });
-        Object.assign(cli, await api("/mapa/clientes"));
-        montarClientes(); arvore(); painelClientes();
-      } catch (e) { toast(e.message, true); }
-    }));
+      <div class="muted" style="font-size:13px">Em Camadas › Clientes, marque as OLTs: cada OLT marcada pela primeira vez é importada (localização no ${esc(SISTEMA)} pelo contrato, login, serial ou MAC da ONU), uma OLT por vez. Cor = situação da ONU na OLT.</div>
+      ${t.olt && !t.fim ? `<div class="mapa-aviso">Importando ${esc(t.oltNome || "")}… ${t.feitos}/${t.total} ONUs (${t.comLocal} com localização)${(t.fila || []).length ? `<br>Na fila: ${(t.fila || []).map((f) => esc(f.nome)).join(", ")}` : ""}</div>` : ""}
+      ${t.fim && t.erro ? `<div class="rst-erro">A importação da OLT ${esc(t.oltNome || "")} parou: ${esc(t.erro)}</div>` : ""}`;
   }
   function acompanhar() {
     clearInterval(pageTimer);
     pageTimer = setInterval(async () => {
       if (!location.hash.startsWith("#/mapa")) return clearInterval(pageTimer);
       try {
+        const antes = cli.trabalho && cli.trabalho.olt;
         Object.assign(cli, await api("/mapa/clientes"));
+        const t = cli.trabalho || {};
         painelClientes();
-        if (cli.trabalho && cli.trabalho.fim) { clearInterval(pageTimer); montarClientes(); arvore(); toast(`${cli.trabalho.oltNome}: ${cli.trabalho.comLocal} de ${cli.trabalho.total} ONUs com localização.`); }
+        // Terminou uma OLT (passou para a próxima da fila ou acabou): redesenha os clientes
+        if (t.olt !== antes || t.fim) { montarClientes(); arvore(); }
+        else { const st = $(`#mapa-arvore [data-cliolt="${CSS.escape(t.olt || "")}"]`)?.closest(".mapa-cam")?.querySelector(".muted"); if (st) st.textContent = `importando ${t.feitos}/${t.total}`; }
+        if (!cliRodando()) { clearInterval(pageTimer); toast(`${t.oltNome}: ${t.comLocal} de ${t.total} ONUs com localização.`); }
       } catch {}
     }, 3000);
   }
@@ -3377,7 +3393,7 @@ async function pageMapa() {
   painelClientes();
   desenharOtdr();
   painelOtdr();
-  if (cli.trabalho && !cli.trabalho.fim) acompanhar();
+  if (cliRodando()) acompanhar();
   $("#mapa-tudo").click();
 }
 
