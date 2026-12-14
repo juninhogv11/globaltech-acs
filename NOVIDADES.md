@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.14-2 — Configurações e usuários Administrador/Suporte
+
+- **Menu Configurações:** reúne **Usuários**, **Personalização** e **Conferir instalação**.
+- **Usuários:** o administrador cria, altera e remove usuários pelo portal, com dois perfis:
+  - **Administrador:** pode tudo.
+  - **Suporte:** vê tudo; pode autorizar, mover e fazer resync de ONU, reiniciar e reprovisionar aparelhos e trocar
+    Wi-Fi, canal e PPPoE do roteador; não pode remover nada nem mudar configurações.
+- Todos podem trocar a própria senha em Configurações › Usuários › Minha senha.
+- Os usuários que já existiam continuam como Administrador.
+
 ## v2026.12.14 — Gráfico "Clientes nas OLTs" sem quedas falsas
 
 - **Dashboard:** o gráfico "Clientes nas OLTs" não mostra mais uma queda falsa quando a leitura de uma OLT falha uma
