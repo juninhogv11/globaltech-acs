@@ -657,7 +657,10 @@ async function naoAutorizadas(forcar = false, ids = null) {
   const res = await Promise.all(lista.map(async (o) => {
     const base = { olt: o.id, oltNome: o.descricao, tipo: o.tipo, tipoNome: o.tipoNome, suportado: sup(o) };
     if (!base.suportado) return base;
-    if (o.tipo === "cianet_epon") return { ...base, porMac: true, onus: [] };
+    if (o.tipo === "cianet_epon") {
+      try { return { ...base, porMac: true, ...(await listaCianet(o) ? await guardado(`${o.id}:autofind`, 60000, forcar, () => pendentesCianet(o)) : { onus: [] }) }; }
+      catch (e) { return { ...base, porMac: true, onus: [], erro: e.message }; }
+    }
     if (o.tipo === "cdata_epon") {
       try { return { ...base, porMac: true, ...(await guardado(`${o.id}:autofind`, 60000, forcar, () => pendentesCdata(o))) }; }
       catch (e) { return { ...base, erro: e.message }; }
@@ -902,6 +905,67 @@ const PON_MAC_RE = /\bpon-?(\d+)\s+([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})\b/i;
 const lerListaCianet = (txt) => String(txt || "").replace(/\x08/g, "").split("\n").map((l) => l.match(PON_MAC_RE)).filter(Boolean)
   .map((m) => ({ pon: Number(m[1]), mac: normId(m[2]) }));
 const macTraco = (m) => macFmt(String(m).toLowerCase().replace(/[^0-9a-f]/g, "")).replace(/:/g, "-");
+// Lista branca (CLI) quando a tabela de faixas por SNMP está vazia e há senha do Telnet
+const listaCianet = async (o) => o.tipo === "cianet_epon" && !!o.temSenha && !(await tabelaCianet(o)).linhas.length;
+const PONS_CIANET = [1, 2, 3, 4];
+async function pendentesCianet(o) {
+  const e = await estadoCianet(o);
+  return { em: new Date().toISOString(), onus: e.autofind.map((x) => ({ ...x, sn: x.sn.toUpperCase() })), pons: PONS_CIANET.map((p) => ({ fsp: String(p), vlan: null })) };
+}
+// online = MACs online lidos ANTES da sessão (SNMP e Telnet usam a mesma fila da OLT: ler SNMP dentro da sessão trava)
+async function planoCianetLista(d, s, online) {
+  const o = oltDe(d.olt);
+  const mac = String(d.mac || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+  if (!/^[0-9a-f]{12}$/.test(mac) || /^0+$|^f+$/.test(mac) || parseInt(mac.slice(0, 2), 16) & 1) throw bad("MAC inválido (12 dígitos hexadecimais, ex.: AA:BB:CC:DD:EE:FF).");
+  const lista = lerListaCianet(await rodar(s, "show auth whitelist", { ms: 60000 }));
+  const ja = lista.find((x) => x.mac === mac);
+  const etapa = { olt: o.id, oltNome: o.descricao, marca: "cianet_lista" }, avisos = [];
+  if (d.acao === "autorizar_mac") {
+    if (ja) throw bad(`O MAC ${macFmt(mac)} já está autorizado na OLT ${o.descricao} (PON ${ja.pon}).`);
+    const reg = registradasPorSn().get(mac);
+    if (reg) throw bad(`O MAC ${macFmt(mac)} já está registrado na OLT ${reg.oltNome} (${reg.index}): remova de lá primeiro.`);
+    const p = Number(String(d.fsp || "").split("/").pop());
+    if (!PONS_CIANET.includes(p)) throw bad("Escolha a porta PON.");
+    avisos.push("Confira o MAC na etiqueta da ONU. Depois do cadastro, o portal grava a configuração da OLT (system save).");
+    Object.assign(etapa, { titulo: `Autorizar a ONU ${macFmt(mac)} na OLT ${o.descricao} (PON ${p})`, pon: p,
+      comandos: [`auth whitelist add ${p} onu ${macTraco(mac)}`, "system save"] });
+  } else {
+    if (!ja) throw bad(`O MAC ${macFmt(mac)} não está autorizado na OLT ${o.descricao}.`);
+    if (online.has(mac)) throw bad(`A ONU ${macFmt(mac)} está online na OLT ${o.descricao}: só é removida offline.`);
+    Object.assign(etapa, { titulo: `Remover a ONU ${macFmt(mac)} da OLT ${o.descricao} (PON ${ja.pon})`, pon: ja.pon,
+      comandos: [`auth whitelist delete ${ja.pon} onu ${macTraco(mac)}`, "system save"], backup: [`auth whitelist add ${ja.pon} onu ${macTraco(mac)}`] });
+    avisos.push("O comando para cadastrar de novo fica guardado no servidor antes de apagar.");
+  }
+  return { acao: d.acao, etapas: [etapa], avisos, onu: { mac } };
+}
+async function executarCianetLista(d, usuario) {
+  const o = oltDe(d.olt);
+  let pl = null, motivo = null;
+  const passos = [];
+  const { online } = await tabelaCianet(o);
+  await olts.sessaoCli(o.id, async (s) => {
+    pl = await planoCianetLista(d, s, online);
+    const e = pl.etapas[0];
+    if (pl.acao === "remover_mac") guardarBackup({ em: new Date().toISOString(), usuario, acao: pl.acao, olt: o.id, oltNome: o.descricao, fsp: String(e.pon), id: null, sn: pl.onu.mac, config: e.backup });
+    for (const c of e.comandos) {
+      const saida = await rodar(s, c, { ms: 120000, sim: c === "system save" });
+      const erro = erroDe(saida) || (/^\s*(Error|Failure)\b.*$/im.exec(saida) || [null])[0];
+      passos.push({ comando: c, saida: saida.trim(), erro });
+      if (erro) { motivo = `A OLT recusou "${c}": ${erro}`; break; }
+    }
+    if (!motivo) {
+      const tem = lerListaCianet(await rodar(s, "show auth whitelist", { ms: 60000 })).some((x) => x.mac === pl.onu.mac);
+      const certo = pl.acao === "autorizar_mac" ? tem : !tem;
+      passos.push({ comando: "conferir na OLT (show auth whitelist)", saida: tem ? "MAC está na lista" : "MAC não está na lista", erro: certo ? null : "resultado diferente do esperado" });
+      if (!certo) motivo = "A OLT aceitou os comandos, mas a lista de MACs não mudou.";
+    }
+  }).catch((err) => { motivo = motivo || err.message; });
+  const ok = !motivo;
+  const titulo = pl ? pl.etapas[0].titulo : `${d.acao} ${d.mac}`;
+  if (ok && pl.acao === "autorizar_mac") onudesde.registrar(o.id, [pl.onu.mac], usuario);
+  console.log(new Date().toISOString(), `Registrar ONU (${d.acao}) por ${usuario}: ${titulo} — ${ok ? "ok" : "falhou: " + motivo}`);
+  return { acao: d.acao, ok, etapas: [{ titulo, oltNome: o.descricao, ok, motivo, passos }] };
+}
 async function estadoCianet(o) {
   if ((await tabelaCianet(o)).linhas.length) throw bad(`A OLT ${o.descricao} autoriza por faixas de MAC (SNMP): Restaurar ONUs ainda não é feito para ela.`);
   return olts.sessaoCli(o.id, async (s) => {
@@ -1114,6 +1178,7 @@ async function planoVsolG(p, o, est, forcar) {
 
 async function plano(d, forcar = false) {
   if (d && ACOES_MAC.has(d.acao) && oltDe(d.olt).tipo === "cdata_epon") { const r = await olts.sessaoCli(d.olt, (s) => planoCdata(d, s)); r.etapas = r.etapas.map(({ backup, ...e }) => e); return r; }
+  if (d && ACOES_MAC.has(d.acao) && await listaCianet(oltDe(d.olt))) { const { online } = await tabelaCianet(oltDe(d.olt)); const r = await olts.sessaoCli(d.olt, (s) => planoCianetLista(d, s, online)); r.etapas = r.etapas.map(({ backup, ...e }) => e); return r; }
   if (d && ACOES_MAC.has(d.acao)) { const { _o, _mac, _tab, ...r } = await planoCianet(d); return r; }
   const p = validarPedido(d);
   const o = oltDe(p.olt);
@@ -1442,6 +1507,7 @@ async function rodarEtapa(e, usuario) {
 
 async function executar(d, usuario) {
   if (d && ACOES_MAC.has(d.acao) && oltDe(d.olt).tipo === "cdata_epon") return executarCdata(d, usuario);
+  if (d && ACOES_MAC.has(d.acao) && await listaCianet(oltDe(d.olt))) return executarCianetLista(d, usuario);
   if (d && ACOES_MAC.has(d.acao)) return executarCianet(d, usuario);
   // Plano refeito com a OLT lida AGORA (autofind, configuração e perfis atuais)
   const pl = await plano(d, true);

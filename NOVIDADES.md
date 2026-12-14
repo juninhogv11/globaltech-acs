@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.14-7 — Registrar ONU na Cianet EPON (lista branca)
+
+- **Registrar ONU** na **Cianet EPON com lista branca de MAC** (firmware 2.4.06): mostra as ONUs **recusadas pela OLT**
+  (clique para preencher), autoriza na PON escolhida (`auth whitelist add`) e grava (`system save`), conferindo a lista
+  depois. **Remover** na lista de ONUs (só offline) guarda antes o comando para cadastrar de novo. A Cianet que
+  autoriza por faixas de MAC (SNMP) continua como antes.
+
 ## v2026.12.14-6 — Restaurar ONUs na Cianet EPON (lista branca)
 
 - **Restaurar ONUs** agora funciona na **Cianet EPON** que autoriza por **lista branca de MAC por PON** (firmware

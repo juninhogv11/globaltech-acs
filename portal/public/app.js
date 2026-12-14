@@ -1978,11 +1978,11 @@ async function pageRegistrar(params) {
       <button class="btn sm" data-ler="${esc(id)}" title="Ler de novo só esta OLT"${o.lendo ? " disabled" : ""}>Atualizar</button></div>
     ${o.lendo ? `<div class="empty"><span class="ov-spinner olt-spin"></span> Lendo as ONUs não autorizadas (Telnet)…</div>`
       : o.erro ? `<div class="error-box">Erro ao ler a OLT: ${esc(o.erro)}</div>`
-      : o.porMac && o.pons ? `${o.onus.length ? `<div style="padding:12px 16px 0"><span class="muted">Esperando autorização (clique para preencher):</span> ${o.onus.map((x) => `<button type="button" class="btn sm" data-cdmac="${esc(x.sn)}" data-cdpon="${esc(x.fsp)}"><code>${esc(x.sn)}</code> · PON ${esc(x.fsp.split("/").pop())}</button>`).join(" ")}</div>` : `<p class="reg-vazio" style="margin-bottom:0">Nenhuma ONU esperando autorização. Também dá para digitar o MAC da etiqueta.</p>`}
+      : o.porMac && o.pons ? `${o.onus.length ? `<div style="padding:12px 16px 0"><span class="muted">${o.tipo === "cianet_epon" ? "Recusadas pela OLT (clique para preencher):" : "Esperando autorização (clique para preencher):"}</span> ${o.onus.map((x) => `<button type="button" class="btn sm" data-cdmac="${esc(x.sn)}" data-cdpon="${esc(x.fsp)}"><code>${esc(x.sn)}</code> · PON ${esc(x.fsp.split("/").pop())}</button>`).join(" ")}</div>` : `<p class="reg-vazio" style="margin-bottom:0">Nenhuma ONU esperando autorização. Também dá para digitar o MAC da etiqueta.</p>`}
         <form class="reg-mac" data-mac="${esc(id)}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px">
           <input name="mac" required placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" style="width:190px">
           <select name="fsp" required title="Porta PON">${o.pons.map((p) => `<option value="${esc(p.fsp)}">PON ${esc(p.fsp.split("/").pop())}</option>`).join("")}</select>
-          <input name="vlan" type="number" min="1" max="4094" placeholder="VLAN (opcional)" title="Vazio = a ONU entra sem VLAN na porta (padrão). Preencha só se a ONU precisar de VLAN." style="width:130px">
+          ${o.tipo === "cianet_epon" ? "" : `<input name="vlan" type="number" min="1" max="4094" placeholder="VLAN (opcional)" title="Vazio = a ONU entra sem VLAN na porta (padrão). Preencha só se a ONU precisar de VLAN." style="width:130px">`}
           <button class="btn sm primary">Autorizar</button></form>`
       : o.porMac ? `<form class="reg-mac" data-mac="${esc(id)}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px">
           <span class="muted">A Cianet não mostra ONUs esperando autorização: digite o MAC da etiqueta da ONU.</span>
@@ -2018,7 +2018,7 @@ async function pageRegistrar(params) {
     const f = e.target.closest("[data-mac]");
     if (!f) return;
     e.preventDefault();
-    regPlano({ acao: "autorizar_mac", olt: f.dataset.mac, mac: f.mac.value.trim(), ...(f.fsp ? { fsp: f.fsp.value, vlan: f.vlan.value.trim() } : {}) }, () => ler([f.dataset.mac], true));
+    regPlano({ acao: "autorizar_mac", olt: f.dataset.mac, mac: f.mac.value.trim(), ...(f.fsp ? { fsp: f.fsp.value, vlan: f.vlan ? f.vlan.value.trim() : "" } : {}) }, () => ler([f.dataset.mac], true));
   });
   // C-DATA: ONU do autofind preenche MAC e PON
   $("#reg-lista").addEventListener("click", (e) => {
@@ -2107,7 +2107,7 @@ async function regPlano(body, depois) {
     ${pl.modelo ? `<p class="muted" style="margin:0 0 8px">${pl.reenviar ? "Comparada com a ONT" : "Configuração copiada da ONU"} <code>${esc(pl.modelo.fsp)}${pl.reenviar ? "/" : ":"}${pl.modelo.id}</code>${pl.modelo.desc ? ` (${esc(pl.modelo.desc.slice(0, 60))})` : ""}. ${pl.reenviar ? "" : "<code>{ID}</code> = ID que a OLT der à ONU."}</p>` : ""}
     ${(pl.avisos || []).map((a) => `<p class="reg-aviso">${esc(a)}</p>`).join("")}
     ${pl.etapas.map((e, i) => `<h3 class="reg-etapa">${pl.etapas.length > 1 ? `${i + 1}. ` : ""}${esc(e.titulo)}</h3><pre class="script">${e.comandos.map(esc).join("\n")}</pre>`).join("")}
-    <p class="muted" style="font-size:12.5px">${pl.acao === "autorizar_mac" ? (pl.etapas[0] && pl.etapas[0].marca === "cdata_epon" ? "Os comandos acima vão pela CLI (Telnet); antes de enviar, o portal lê a OLT de novo." : "O MAC entra na lista de autorização da OLT (por SNMP).") : pl.acao === "remover_mac" ? (pl.etapas[0] && pl.etapas[0].marca === "cdata_epon" ? "A ONU é apagada da OLT pela CLI (só offline); a configuração dela fica guardada no servidor." : "O MAC sai da lista de autorização da OLT (por SNMP); a ONU só é removida offline.") : pl.reenviar ? "Só as linhas acima são enviadas; a ONT não é apagada nem reiniciada." : pl.reinicia ? "A ONU não é apagada: ela reinicia e o cliente fica sem conexão até ela voltar." : pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
+    <p class="muted" style="font-size:12.5px">${pl.acao === "autorizar_mac" ? (pl.etapas[0] && /^(cdata_epon|cianet_lista)$/.test(pl.etapas[0].marca) ? "Os comandos acima vão pela CLI (Telnet); antes de enviar, o portal lê a OLT de novo." : "O MAC entra na lista de autorização da OLT (por SNMP).") : pl.acao === "remover_mac" ? (pl.etapas[0] && /^(cdata_epon|cianet_lista)$/.test(pl.etapas[0].marca) ? "A ONU é apagada da OLT pela CLI (só offline); a configuração dela fica guardada no servidor." : "O MAC sai da lista de autorização da OLT (por SNMP); a ONU só é removida offline.") : pl.reenviar ? "Só as linhas acima são enviadas; a ONT não é apagada nem reiniciada." : pl.reinicia ? "A ONU não é apagada: ela reinicia e o cliente fica sem conexão até ela voltar." : pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
       A configuração apagada fica guardada no servidor (data/onu-backups.json).</p>
     <div class="fw-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Executar na OLT</button></div></form>`;
   document.body.appendChild(dlg);
