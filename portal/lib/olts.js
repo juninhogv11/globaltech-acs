@@ -62,7 +62,7 @@ function save(list) {
 const INTERVALOS = [5, 10, 20];
 // Quem tem leitura do RX da ONU pelo Telnet: V-SOL (show onu opm-diag; sempre foi assim) e FiberHome AN5516
 // (show optic_module, só das ONUs ligadas a aparelhos do ACS e só quando o SNMP não trouxe o RX)
-const RX_TELNET = { vsol: true, vsol_gpon: true, fh_an5516: false };
+const RX_TELNET = { vsol: true, vsol_gpon: true, fh_an5516: false, cdata_epon: true };
 // Tipo de conexão dos clientes nesta OLT: só mostra nos aparelhos o que serve (ex.: quadro "WAN PPPoE").
 // Lista vazia (cadastro antigo) = não informado: mostra tudo como antes.
 const CONEXOES = ["pppoe", "ipoe"];

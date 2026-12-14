@@ -629,7 +629,7 @@ async function lerEstado(o, forcar, vazia = o.tipo === "vsol") {
 const chaveColeta = (x) => normId(x.sn && x.oltTipo === "nokia" && /^[A-Z0-9]{12}$/i.test(x.sn) ? `${x.sn.slice(0, 4)}:${x.sn.slice(4)}` : x.sn || x.mac);
 // ONU XPON que trocou de tecnologia: a OLT GPON mostra o serial e a EPON o MAC, com os mesmos 8 dígitos finais (Global Tech,
 // 04/12/2026: 8 ONUs assim e nenhuma coincidência em 900 x 787). Com mais de uma candidata, não escolhe nenhuma.
-const EPON = new Set(["vsol", "cianet_epon"]);
+const EPON = new Set(["vsol", "cianet_epon", "cdata_epon"]);
 const final8 = (sn) => (normId(sn).toUpperCase().match(/[0-9A-F]{8}$/) || [""])[0];
 function registradaPorFinal(o, sn) {
   const f = final8(sn);
@@ -651,13 +651,17 @@ async function naoAutorizadas(forcar = false, ids = null) {
   const nomes = Object.fromEntries(olts.listar().map((o) => [o.id, o.descricao]));
   const ativas = olts.listar().filter((o) => o.ativo);
   // Cianet: sem lista de pendentes (autoriza pelo MAC digitado, ver planoCianet)
-  const sup = (o) => suportada(o) || o.tipo === "cianet_epon";
+  const sup = (o) => suportada(o) || o.tipo === "cianet_epon" || o.tipo === "cdata_epon";
   const todas = ativas.map((o) => ({ olt: o.id, oltNome: o.descricao, tipo: o.tipo, tipoNome: o.tipoNome, suportado: sup(o) }));
   const lista = ids ? ativas.filter((o) => ids.includes(o.id)) : ativas;
   const res = await Promise.all(lista.map(async (o) => {
     const base = { olt: o.id, oltNome: o.descricao, tipo: o.tipo, tipoNome: o.tipoNome, suportado: sup(o) };
     if (!base.suportado) return base;
     if (o.tipo === "cianet_epon") return { ...base, porMac: true, onus: [] };
+    if (o.tipo === "cdata_epon") {
+      try { return { ...base, porMac: true, ...(await guardado(`${o.id}:autofind`, 60000, forcar, () => pendentesCdata(o))) }; }
+      catch (e) { return { ...base, erro: e.message }; }
+    }
     try {
       const r = await guardado(`${o.id}:autofind`, 60000, forcar, () => olts.sessaoCli(o.id, async (s) => ({ em: new Date().toISOString(),
         onus: !ehOutra(o) ? lerAutofind(await rodar(s, "display ont autofind all", { ms: 60000 }))
@@ -890,6 +894,117 @@ async function executarCianet(d, usuario) {
   return { acao: pl.acao, ok, etapas: [{ titulo: e.titulo, oltNome: e.oltNome, ok, motivo, passos }] };
 }
 
+// ---------- C-DATA EPON (FD1204, firmware V1.4.1): autorizar/remover ONU pelo MAC (Telnet) ----------
+// Infonet, 14/12/2026: autenticação por MAC ("ont authmode P mac"); cada ONU na configuração (interface epon 0/0):
+//   ont add P ID mac-auth AA:BB:CC:DD:EE:FF
+//     ont port vlan P ID eth 1 translation V 0 user-vlan V      (V = VLAN da PON: 401 na PON 1 ... 404 na PON 4)
+//     ont port native-vlan P ID eth 1 vlan V priority 0
+// Remover: "ont delete P ID" (só offline). A OLT grava sozinha a cada 2 min ("show autosave configuration": on).
+// ONUs esperando: "show ont autofind P all" ("Error: The automatically found ONTs does not exist." quando vazia).
+// Sintaxe conferida na ajuda da CLI ("ont add ?", "ont delete 1 ?"); o envio ainda não foi testado numa OLT real.
+const CDATA_ONU_RE = /(?<![\d/])(\d+\/\d+)\s+(\d+)\s+(\d+)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){5})\s+\S+\s+(online|offline)\b/i;
+async function lerCdataOlt(o, s, { config = false } = {}) {
+  await rodar(s, "config");
+  const est = await rodar(s, "show ont register-statistics all");
+  const pons = [...est.matchAll(/^\s*\d+\/\d+\s+(\d+)\s+\d+\s+\d+\s+\d+\s*$/gm)].map((m) => Number(m[1]));
+  if (!pons.length) throw new Error("a OLT não listou as PONs (show ont register-statistics all)");
+  const onts = [];
+  for (const p of pons) for (const l of (await rodar(s, `show ont info 0/0 ${p} all`, { ms: 60000 })).split("\n")) {
+    const m = l.match(CDATA_ONU_RE);
+    if (m) onts.push({ pon: Number(m[2]), id: Number(m[3]), mac: normId(m[4]), online: /^online$/i.test(m[5]) });
+  }
+  // VLAN própria de cada PON: marcada (tagged) só nela
+  const vlanPon = {};
+  for (const b of (await rodar(s, "show vlan all", { ms: 60000 })).split(/Vlan-ID:/i).slice(1)) {
+    const v = Number(b.match(/^\s*(\d+)/)?.[1]);
+    const ps = [...b.matchAll(/\bpon\d+\/\d+\/(\d+)/gi)].map((m) => Number(m[1]));
+    if (v > 1 && ps.length === 1) (vlanPon[ps[0]] = vlanPon[ps[0]] || []).push(v);
+  }
+  const r = { pons, onts, vlanPon };
+  if (config) r.config = await rodar(s, "show current-config", { ms: 120000 });
+  return r;
+}
+async function pendentesCdata(o) {
+  return olts.sessaoCli(o.id, async (s) => {
+    const r = await lerCdataOlt(o, s);
+    await rodar(s, "interface epon 0/0");
+    const onus = [];
+    for (const p of r.pons) for (const l of (await rodar(s, `show ont autofind ${p} all`)).split("\n")) {
+      const m = l.match(MAC_RE);
+      if (m) onus.push({ fsp: `0/0/${p}`, sn: normId(m[1]).toUpperCase(), quando: (l.match(DATA_RE) || [""])[0] });
+    }
+    await rodar(s, "exit");
+    return { em: new Date().toISOString(), onus, pons: r.pons.map((p) => ({ fsp: `0/0/${p}`, vlan: (r.vlanPon[p] || [])[0] || null })) };
+  });
+}
+function cmdsAutorizarCdata(p, id, mac, vlan) {
+  return ["interface epon 0/0", `ont add ${p} ${id} mac-auth ${macFmt(mac)}`,
+    ...(vlan ? [`ont port vlan ${p} ${id} eth 1 translation ${vlan} 0 user-vlan ${vlan}`, `ont port native-vlan ${p} ${id} eth 1 vlan ${vlan} priority 0`] : []), "exit"];
+}
+async function planoCdata(d, s) {
+  const o = oltDe(d.olt);
+  const mac = String(d.mac || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+  if (!/^[0-9a-f]{12}$/.test(mac) || /^0+$|^f+$/.test(mac) || parseInt(mac.slice(0, 2), 16) & 1) throw bad("MAC inválido (12 dígitos hexadecimais, ex.: AA:BB:CC:DD:EE:FF).");
+  const r = await lerCdataOlt(o, s, { config: d.acao === "remover_mac" });
+  const ja = r.onts.find((x) => x.mac === mac);
+  const etapa = { olt: o.id, oltNome: o.descricao, marca: "cdata_epon" }, avisos = [];
+  if (d.acao === "autorizar_mac") {
+    if (ja) throw bad(`O MAC ${macFmt(mac)} já está autorizado na OLT ${o.descricao} (PON ${ja.pon}, ONU ${ja.id}).`);
+    const reg = registradasPorSn().get(mac);
+    if (reg) throw bad(`O MAC ${macFmt(mac)} já está registrado na OLT ${reg.oltNome} (${reg.index}): remova de lá primeiro.`);
+    const p = Number(String(d.fsp || "").split("/").pop());
+    if (!r.pons.includes(p)) throw bad("Escolha a porta PON.");
+    const usados = new Set(r.onts.filter((x) => x.pon === p).map((x) => x.id));
+    const id = Array.from({ length: 64 }, (_, i) => i + 1).find((i) => !usados.has(i));
+    if (!id) throw bad(`A PON ${p} já tem 64 ONUs.`);
+    const sug = (r.vlanPon[p] || [])[0] || null;
+    // Padrão: sem VLAN na ONU (a Infonet não põe VLAN nas portas PON); a VLAN só vai se for digitada
+    const vlan = d.vlan == null || d.vlan === "" ? null : Number(d.vlan);
+    if (vlan != null && !(Number.isInteger(vlan) && vlan >= 1 && vlan <= 4094)) throw bad("VLAN deve ser de 1 a 4094.");
+    if (!vlan) avisos.push("Sem VLAN: a ONU entra só com \"ont add\" (sem \"ont port vlan\").");
+    else if (sug && vlan !== sug) avisos.push(`A VLAN da PON ${p} na OLT é ${sug}; você escolheu ${vlan}.`);
+    avisos.push("Confira o MAC na etiqueta da ONU. A OLT grava a configuração sozinha em até 2 minutos.");
+    Object.assign(etapa, { titulo: `Autorizar a ONU ${macFmt(mac)} na OLT ${o.descricao} (PON ${p}, ONU ${id}${vlan ? `, VLAN ${vlan}` : ""})`,
+      comandos: cmdsAutorizarCdata(p, id, mac, vlan), pon: p, id, vlan });
+  } else {
+    if (!ja) throw bad(`O MAC ${macFmt(mac)} não está autorizado na OLT ${o.descricao}.`);
+    if (ja.online) throw bad(`A ONU ${macFmt(mac)} está online na OLT ${o.descricao}: só é removida offline.`);
+    const linhas = String(r.config || "").split("\n").map((l) => l.trim()).filter((l) => new RegExp(`^ont (add|port [\\w-]+) ${ja.pon} ${ja.id}( |$)`).test(l));
+    Object.assign(etapa, { titulo: `Remover a ONU ${macFmt(mac)} da OLT ${o.descricao} (PON ${ja.pon}, ONU ${ja.id})`,
+      comandos: ["interface epon 0/0", `ont delete ${ja.pon} ${ja.id}`, "exit"], pon: ja.pon, id: ja.id, backup: linhas });
+    avisos.push(`Configuração guardada no servidor antes de apagar (${linhas.length} linha(s)).`);
+  }
+  return { acao: d.acao, etapas: [etapa], avisos, onu: { mac } };
+}
+async function executarCdata(d, usuario) {
+  const o = oltDe(d.olt);
+  let pl = null, motivo = null;
+  const passos = [];
+  await olts.sessaoCli(o.id, async (s) => {
+    // Plano refeito com a OLT lida AGORA
+    pl = await planoCdata(d, s);
+    const e = pl.etapas[0];
+    if (pl.acao === "remover_mac") guardarBackup({ em: new Date().toISOString(), usuario, acao: pl.acao, olt: o.id, oltNome: o.descricao, fsp: `0/0/${e.pon}`, id: e.id, sn: pl.onu.mac, config: e.backup });
+    for (const c of e.comandos) {
+      const saida = await rodar(s, c);
+      const erro = erroDe(saida) || (/^\s*(Error|Failure)\b.*$/im.exec(saida) || [null])[0];
+      passos.push({ comando: c, saida: saida.trim(), erro });
+      if (erro) { motivo = `A OLT recusou "${c}": ${erro}`; if (c !== "exit") { await rodar(s, "exit").catch(() => {}); } break; }
+    }
+    if (!motivo) {
+      const tem = (await lerCdataOlt(o, s)).onts.some((x) => x.mac === pl.onu.mac);
+      const certo = pl.acao === "autorizar_mac" ? tem : !tem;
+      passos.push({ comando: "conferir na OLT (show ont info)", saida: tem ? "MAC está autorizado" : "MAC não está autorizado", erro: certo ? null : "resultado diferente do esperado" });
+      if (!certo) motivo = "A OLT aceitou os comandos, mas a lista de ONUs não mudou.";
+    }
+  }).catch((err) => { motivo = motivo || err.message; });
+  const ok = !motivo;
+  const titulo = pl ? pl.etapas[0].titulo : `${d.acao} ${d.mac}`;
+  if (ok && pl.acao === "autorizar_mac") onudesde.registrar(o.id, [pl.onu.mac], usuario);
+  console.log(new Date().toISOString(), `Registrar ONU (${d.acao}) por ${usuario}: ${titulo} — ${ok ? "ok" : "falhou: " + motivo}`);
+  return { acao: d.acao, ok, etapas: [{ titulo, oltNome: o.descricao, ok, motivo, passos }] };
+}
+
 // Mover: apaga a ONU na OLT/PON antiga, só se estiver offline na hora
 async function etapaRemover(oa, t) {
   // Nokia: o "no interface" apaga também a QoS da ONT — entra na cópia guardada (onu-backups.json)
@@ -950,6 +1065,7 @@ async function planoVsolG(p, o, est, forcar) {
 }
 
 async function plano(d, forcar = false) {
+  if (d && ACOES_MAC.has(d.acao) && oltDe(d.olt).tipo === "cdata_epon") { const r = await olts.sessaoCli(d.olt, (s) => planoCdata(d, s)); r.etapas = r.etapas.map(({ backup, ...e }) => e); return r; }
   if (d && ACOES_MAC.has(d.acao)) { const { _o, _mac, _tab, ...r } = await planoCianet(d); return r; }
   const p = validarPedido(d);
   const o = oltDe(p.olt);
@@ -1277,6 +1393,7 @@ async function rodarEtapa(e, usuario) {
 }
 
 async function executar(d, usuario) {
+  if (d && ACOES_MAC.has(d.acao) && oltDe(d.olt).tipo === "cdata_epon") return executarCdata(d, usuario);
   if (d && ACOES_MAC.has(d.acao)) return executarCianet(d, usuario);
   // Plano refeito com a OLT lida AGORA (autofind, configuração e perfis atuais)
   const pl = await plano(d, true);

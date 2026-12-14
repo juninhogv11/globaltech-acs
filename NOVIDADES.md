@@ -4,6 +4,18 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.14-4 — C-DATA EPON completa
+
+- **OLT C-DATA EPON (firmware V1.4):** agora lida pelo **SNMP** (mais rápido; o Telnet fica de reserva), com o
+  **sinal (RX) de cada ONU**, a **distância** e o **motivo das quedas** (falta de energia ou fibra, com o horário certo
+  mesmo com o relógio da OLT errado). Conferido numa OLT real (FD1204, 143 ONUs).
+- Página da OLT: **Placas**, **Portas PON** (estado, TX e temperatura), **Uplink** (estado, velocidade, VLANs e
+  descrição) e **VLANs**.
+- **Registrar ONU** na C-DATA pelo MAC: escolha a PON (VLAN opcional; padrão sem VLAN). As ONUs que a OLT encontrou
+  esperando autorização aparecem para clicar. Na lista de ONUs, botão **Remover** nas offline (a configuração apagada
+  fica guardada no servidor). Antes de enviar, o portal mostra os comandos.
+- **Atenção:** para ler pelo SNMP, cadastre a community de leitura da OLT; sem ela o portal lê pelo Telnet.
+
 ## v2026.12.14-3 — OLT C-DATA EPON
 
 - **OLTs:** novo tipo **C-DATA EPON (firmware V1.4)**, para as C-DATA EPON que não são lidas pelo tipo Cianet.

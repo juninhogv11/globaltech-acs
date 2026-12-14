@@ -7,7 +7,7 @@
 //   FiberHome AN5516/AN6000: só SNMP (5875.800.3.10.1.1, tabela de ONUs autorizadas)
 //   Huawei MA5608T / MA5800-X2/X15/X17: só SNMP (HUAWEI-XPON-MIB 2011.6.128.1.1.2), conferido em OLTs reais
 //   Cianet EPON 4 PON: só SNMP (enterprise 34592: lista de MACs autorizados + ONUs registradas), conferido em OLT real
-//   C-DATA EPON (firmware V1.4.1): só Telnet (show ont info por PON: MAC e online/offline), conferido em OLT real
+//   C-DATA EPON (firmware V1.4.1): SNMP (17409.2.3.4) com Telnet de reserva; motivo da queda pelo Telnet; conferido em OLT real
 //   Os 3 últimos foram feitos SEM OLT real (25/11/2026): ver HISTORICO.md o que falta conferir.
 // Guarda em data/olt-onus.json: estado atual de cada ONU e histórico de quedas (45 dias).
 const fs = require("fs");
@@ -474,15 +474,27 @@ async function coletarCianetSnmp(o) {
   return onus;
 }
 
-// ---------- C-DATA EPON (firmware V1.4.1_190422, HW V2.0) ----------
-// Conferido em OLT real (Infonet, 14/12/2026). Login ">>User name:" -> "OLT>" -> enable (sem senha) -> "config":
+// ---------- C-DATA EPON (firmware V1.4.1_190422, HW V2.0; SNMP "EasyPath Ethernet-PON", sysObjectID 17409) ----------
+// Conferido em OLT real (Infonet, 14/12/2026).
+// SNMP (primeiro): tabela de ONUs 17409.2.3.4.1.1.<col>.<ifIndex>, ifIndex = 0x01000000 + (PON + 6)·256 + ONU
+//   (PON 1 ONU 1 = 16779009): .7 MAC (hex), .8 estado (1 online, 2 offline), .2 nome, .15 distância (m, = "ONT distance" do "show ont info <PON> <ONU>").
+//   Óptica 17409.2.3.4.2.1.<col>.<ifIndex>.0.0 (só online): .4 RX na ONU (centésimos de dBm, = "Rx optical power"
+//   do "show ont optical-info"), .5 TX, .8 temperatura. Nada disso fica na MIB 34592 da Cianet (por isso "erro na leitura").
+// Telnet (reserva e motivo da queda). Login ">>User name:" -> "OLT>" -> enable (sem senha) -> "config":
 //   show ont register-statistics all   "  0/0  1   0   24   21"  (F/S, PON, autofind, autorizadas, online)
 //   show ont info 0/0 <PON> all        "  0/0  1  6   00:11:22:33:44:55 active    offline  initial  initial"
 //                                      (paginação "--More ( Press 'Q' to quit )--"; "show ont info all" não existe)
-// Sem motivo da queda nem sinal (RX) nessas telas.
+//   interface epon 0/0:
+//     show ont optical-info <PON> all  "  0/0  1  1  00-11-22-33-44-55  3.26  1.68  -18.36  11.40  30.16" (RX na ONU)
+//     show ont offline-list <PON> all  "The current time : 2000-04-26 05:30:29" e, por ONU, "Ont  id : 1  Mac : ..."
+//                                      + 10 últimas (Seq 1 = a mais nova) "2  2000-04-24 10:50:44  2000-04-25 15:13:53  dying-gasp"
+//   Relógio da OLT errado (ano 2000): as datas das quedas são corrigidas pela diferença com "The current time".
 const CDATA_PONS = /^\s*(\d+\/\d+)\s+(\d+)\s+\d+\s+(\d+)\s+\d+\s*$/gm;
 // Sem "^": a 1ª linha depois do --More-- chega com restos do apagar da paginação (faltava 1 ONU por página)
 const CDATA_ONU = /(?<![\d\/])(\d+\/\d+)\s+(\d+)\s+(\d+)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){5})\s+(\S+)\s+(online|offline)\b/i;
+const CDATA_OPT = /(?<![\d\/])(\d+\/\d+)\s+(\d+)\s+(\d+)\s+[0-9a-f]{2}(?:-[0-9a-f]{2}){5}\s+[\d.]+\s+-?[\d.]+\s+(-?[\d.]+)\s/i;
+const CDATA_TAB = "1.3.6.1.4.1.17409.2.3.4.1.1", CDATA_RX = "1.3.6.1.4.1.17409.2.3.4.2.1.4";
+const cdataIdx = (n) => ((n >> 8) & 0xff) - 6 > 0 ? `0/0/${((n >> 8) & 0xff) - 6}:${n & 0xff}` : null;
 function lerOnusCdata(txt) {
   const onus = [];
   for (const l of String(txt).split("\n")) {
@@ -492,14 +504,107 @@ function lerOnusCdata(txt) {
   }
   return onus;
 }
+// RX na ONU (dBm) por índice "0/0/P:ID"
+function lerOpticoCdata(txt) {
+  const rx = {};
+  for (const l of String(txt).split("\n")) {
+    const m = l.match(CDATA_OPT);
+    if (m && +m[4] < 0 && +m[4] > -50) rx[`${m[1]}/${m[2]}:${m[3]}`] = +m[4];
+  }
+  return rx;
+}
+// Última queda de cada ONU da PON: { id: { caiu (ISO, relógio corrigido), motivo } }
+function lerQuedasCdata(txt) {
+  const out = {};
+  const agoraOlt = (String(txt).match(/current time\s*:\s*(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)/i) || [])[1];
+  const t = (s) => Date.parse(s.replace(" ", "T") + "Z");
+  const ajuste = agoraOlt ? Date.now() - t(agoraOlt) : null;
+  let id = null;
+  for (const l of String(txt).split("\n")) {
+    const o = l.match(/ont\s+id\s*:\s*(\d+)/i);
+    if (o) { id = o[1]; continue; }
+    const m = l.match(/(?<![\d-])\d+\s+\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s+(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(\S+)/);
+    if (id && m && !out[id] && ajuste != null) out[id] = { caiu: new Date(t(m[1]) + ajuste).toISOString(), motivo: m[2] };
+  }
+  return out;
+}
+// Motivo da queda das ONUs offline (Telnet). Só lê as PONs com ONU que caiu agora ou ainda sem motivo; as outras
+// repetem o da coleta anterior (o offline-list é longo: 10 linhas por ONU).
+async function causasCdata(o, onus, s) {
+  const ant = load().onus;
+  const pons = new Set();
+  for (const x of onus) {
+    if (x.online) continue;
+    const a = ant[`${o.id}|${x.index}`];
+    if (a && !a.online && a.motivo) Object.assign(x, { causa: a.causa, motivo: a.motivo });
+    else pons.add(x.index.split(":")[0].split("/").pop());
+  }
+  if (!pons.size) return 0;
+  const ler = (sess) => telnet.executar(sess, ["config", "interface epon 0/0", ...[...pons].map((p) => `show ont offline-list ${p} all`), "exit"], 90000);
+  const r = s ? await telnet.executar(s, ["interface epon 0/0", ...[...pons].map((p) => `show ont offline-list ${p} all`), "exit"], 90000) : await olts.sessaoCli(o.id, ler);
+  let n = 0;
+  for (const x of r) {
+    const p = (x.comando.match(/offline-list (\d+)/) || [])[1];
+    if (!p) continue;
+    const q = lerQuedasCdata(x.saida);
+    for (const y of onus) {
+      const [pon, id] = y.index.split(":");
+      if (y.online || pon.split("/").pop() !== p || !q[id]) continue;
+      Object.assign(y, { motivo: q[id].motivo, causa: causaDe(q[id].motivo) || "outro", ultimaQueda: q[id].caiu });
+      n++;
+    }
+  }
+  return n;
+}
+function sinalCdata(onus, rx) {
+  const agora = new Date().toISOString();
+  for (const x of onus) if (x.online && rx[x.index] != null) {
+    x.medida = { ...(x.medida || {}), rx: rx[x.index], lado: "onu" };
+    Object.assign(x, { sinal: rx[x.index], sinalLado: "onu", sinalEm: agora });
+  }
+}
+async function coletarCdataSnmp(o) {
+  const cols = { nome: `${CDATA_TAB}.2`, mac: `${CDATA_TAB}.7`, estado: `${CDATA_TAB}.8`, dist: `${CDATA_TAB}.15` };
+  const t = await olts.snmpColunas(o.id, [...Object.values(cols), CDATA_RX]);
+  const por = new Map();
+  const reg = (n) => { const index = cdataIdx(n); if (!index) return null; if (!por.has(index)) por.set(index, { index, sn: "" }); return por.get(index); };
+  for (const [k, oid] of Object.entries(cols)) for (const vb of t[oid]) {
+    const x = reg(Number(vb.oid.slice(oid.length + 1)));
+    if (x) x[k] = vb.value;
+  }
+  const rx = {};
+  for (const vb of t[CDATA_RX]) {
+    const index = cdataIdx(Number(vb.oid.slice(CDATA_RX.length + 1).split(".")[0]));
+    if (index && typeof vb.value === "number" && vb.value < 0 && vb.value > -5000) rx[index] = vb.value / 100;
+  }
+  const onus = [];
+  for (const x of por.values()) {
+    const mac = normMac(x.mac);
+    if (mac.length !== 12) continue;
+    const online = x.estado === 1;
+    const dist = Number(x.dist);
+    onus.push({ index: x.index, mac, sn: "", online, estadoOlt: online ? "online" : "offline", causa: online ? null : "outro",
+      distancia: online && dist > 0 && dist < 100000 ? dist : null, ...(String(x.nome || "").trim() ? { descricao: String(x.nome).trim().slice(0, 80) } : {}) });
+  }
+  sinalCdata(onus, rx);
+  if (onus.length && o.temSenha) { try { await causasCdata(o, onus); } catch (e) { console.error(new Date().toISOString(), `quedas ${o.descricao}: ${e.message}`); } }
+  return onus;
+}
 async function coletarCdata(o) {
   return olts.sessaoCli(o.id, async (s) => {
     const [, est] = await telnet.executar(s, ["config", "show ont register-statistics all"], 60000);
     // Só PONs com ONU autorizada
-    const pons = [...est.saida.matchAll(CDATA_PONS)].filter((m) => +m[3] > 0).map((m) => `${m[1]} ${m[2]}`);
+    const pons = [...est.saida.matchAll(CDATA_PONS)].filter((m) => +m[3] > 0).map((m) => [m[1], m[2]]);
     if (!pons.length) throw new Error(`a OLT não listou as PONs (show ont register-statistics all): "${est.saida.trim().slice(0, 80)}"`);
-    const r = await telnet.executar(s, pons.map((p) => `show ont info ${p} all`), 60000);
-    return r.flatMap((x) => lerOnusCdata(x.saida));
+    const r = await telnet.executar(s, pons.map(([fs, p]) => `show ont info ${fs} ${p} all`), 60000);
+    const onus = r.flatMap((x) => lerOnusCdata(x.saida));
+    // RX pelo Telnet: opção da OLT (ligada por padrão)
+    if (o.rxTelnet !== false) {
+      const op = await telnet.executar(s, ["interface epon 0/0", ...pons.map(([, p]) => `show ont optical-info ${p} all`), "exit"], 60000);
+      sinalCdata(onus, Object.assign({}, ...op.map((x) => lerOpticoCdata(x.saida))));
+    }
+    try { await causasCdata(o, onus, s); } catch (e) { console.error(new Date().toISOString(), `quedas ${o.descricao}: ${e.message}`); }
+    return onus;
   });
 }
 async function statusCdata(o) {
@@ -924,7 +1029,7 @@ async function lerStatus(o, c) {
 }
 
 // Leitura por SNMP de cada tipo (os outros só por Telnet)
-const COLETA_SNMP = { zte: coletarZteSnmp, nokia: coletarNokiaSnmp, zte_c220: coletarZteC220Snmp, fh_an5516: coletarFhSnmp, fh_an6000: coletarFhSnmp, cianet_epon: coletarCianetSnmp };
+const COLETA_SNMP = { zte: coletarZteSnmp, nokia: coletarNokiaSnmp, zte_c220: coletarZteC220Snmp, fh_an5516: coletarFhSnmp, fh_an6000: coletarFhSnmp, cianet_epon: coletarCianetSnmp, cdata_epon: coletarCdataSnmp };
 for (const t of Object.keys(olts.TIPOS)) if (olts.ehHuawei(t)) COLETA_SNMP[t] = coletarHuaweiSnmp;
 // Quem informa tráfego por ONU (gráfico da página do dispositivo)
 const COM_TRAFEGO = new Set(["zte", "vsol", "vsol_gpon"]);

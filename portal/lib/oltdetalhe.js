@@ -45,7 +45,7 @@ const OPER = { 1: "up", 2: "down", 3: "teste", 5: "inativa", 6: "sem módulo", 7
 // Interfaces de ONU, VLAN, loopback, gerência etc. ficam fora das abas.
 // V-SOL: a interface da ONU tem o nome "EPON02ONU32" (ONU colado no número)
 const IGNORAR_IF = /(:\d|\bonu\b|onu_|onu ?\d|\bont ?\d|gpon-onu|epon-onu|\bont\b|vlan|loop|null|meth|mgmt|manage|console|aux|tunnel|virtual|nve|cpu|inband|bridge|sub-?if|\.\d+$)/i;
-const EH_PON = /(xgs-?pon|xg-?pon|gpon|epon|\bpon\b)/i;
+const EH_PON = /(xgs-?pon|xg-?pon|gpon|epon|\bpon\b|^pon\d+\/)/i; // C-DATA: "pon0/0/1"
 const EH_ETH = /(ether|\bge\b|xge|gei|xgei|10ge|40ge|100ge|giga|uplink|\beth\b|eth\d|^ge\d|^xg\d)/i;
 
 // Nome curto da porta: "Huawei-MA5600-V800R015-GPON_UNI 0/1/3" -> "GPON_UNI 0/1/3"
@@ -477,6 +477,7 @@ async function slotsZteNokia(o, forcar) {
 async function slots(id, forcar) {
   const o = oltPublica(id);
   if ((o.tipo === "zte" || o.tipo === "nokia") && o.temSenha) return slotsZteNokia(o, forcar);
+  if (o.tipo === "cdata_epon" && o.temSenha) return slotsCdata(o, forcar);
   if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `A leitura das placas ainda não foi feita para ${o.tipoNome}.` };
   if (!o.temSenha) return { suportado: false, motivo: "Cadastre usuário e senha Telnet da OLT para ler as placas." };
   const hw = (await huaweiLer(o, ["placas"], forcar)).placas;
@@ -547,6 +548,16 @@ async function pons(id, forcar) {
         for (const x of r.pons) Object.assign(x, g[normFsp(x.fsp)] || {});
       }
     } catch (e) { r.avisos.push("Telnet (configuração das PONs): " + e.message); }
+  } else if (o.tipo === "cdata_epon" && o.temSenha) {
+    // C-DATA: TX e temperatura do módulo de cada PON ("show ddm-info all")
+    try {
+      const d = lerCdataDdm((await cdataLer(o, forcar)).ddm);
+      for (const [k, v] of Object.entries(d)) {
+        let alvo = r.pons.find((x) => normFsp(x.fsp) === k);
+        if (!alvo) { alvo = { fsp: k, nome: `pon${k}`, descricao: "", admin: null, status: null, onus: achar(k) }; r.pons.push(alvo); }
+        Object.assign(alvo, { tx: v.tx, temp: v.temp });
+      }
+    } catch (e) { r.avisos.push("Telnet (óptica das PONs): " + e.message); }
   } else if (!olts.ehHuawei(o.tipo)) r.avisos.push(`TX das PONs: ainda não lido para ${o.tipoNome}.`);
   r.pons.sort((a, b) => (a.semPon ? 1 : 0) - (b.semPon ? 1 : 0) || cmpFsp(a.fsp, b.fsp));
   return r;
@@ -557,6 +568,7 @@ async function uplinks(id, forcar) {
   const r = { em: new Date().toISOString(), avisos: [], uplinks: [] };
   if (ehVsol(o)) return uplinksVsol(o, r, forcar);
   if (o.tipo === "zte" || o.tipo === "nokia") return uplinksZteNokia(o, r, forcar);
+  if (o.tipo === "cdata_epon") return uplinksCdata(o, r, forcar);
   let ifs = [];
   if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
   else r.avisos.push("Sem community SNMP: estado, MTU e velocidade das portas não são lidos.");
@@ -759,9 +771,112 @@ async function vlansCianet(o, forcar) {
   };
 }
 
+// ---------- C-DATA EPON FD1204 (firmware V1.4.1; Infonet, conferido em 14/12/2026) ----------
+// Telnet (modo config): "show board" (Slot-ID Name Plugged-Time Status), "show ddm-info all" (óptica das PONs:
+// "0/0 pon1  53.1  3.28  14  6.00  -"), "show vlan all" (blocos "Vlan-ID: 150 ..." com Untagged-/Tagged-Ports,
+// portas ge0/0/1, xge0/0/1, pon0/0/1, lag1) e, em "interface ge 0/0" / "interface xge 0/0", "show port state all"
+// ("ge0/0/1 absence 1 enable 1000 full off enable enable on 1526": Pvid, Speed, Enable, Link, Frame Max).
+// SNMP IF-MIB: ifName das uplinks é a descrição dada pelo provedor ("LINK", "LIVRE"), na ordem ge0/0/1..4, xge0/0/1..2.
+function lerCdataBoard(txt) {
+  const out = [];
+  for (const l of String(txt).split("\n")) {
+    const m = l.match(/^\s*(\d+)\s+(\S+)\s+(\d+:\d+:\d+:\d+|--)\s+(\S+)/);
+    if (m) out.push({ slot: Number(m[1]), placa: m[2], ligada: m[3], status: m[4] });
+  }
+  return out;
+}
+function lerCdataDdm(txt) {
+  const out = {};
+  for (const l of String(txt).split("\n")) {
+    const m = l.match(/(\d+\/\d+)\s+pon(\d+)\s+(-?[\d.]+)\s+[\d.]+\s+[\d.]+\s+(-?[\d.]+)/i);
+    if (m) out[`${m[1]}/${m[2]}`] = { temp: Number(m[3]), tx: Number(m[4]) };
+  }
+  return out;
+}
+function lerCdataVlans(txt) {
+  const vlans = [];
+  let cur = null, modo = null;
+  for (const l of String(txt).split("\n")) {
+    let m;
+    if ((m = l.match(/Vlan-ID:\s*(\d+)(?:\s+Vlan-Name:\s*(\S+))?/i))) { cur = { vlan: Number(m[1]), nome: m[2] || "", portas: [] }; vlans.push(cur); modo = null; continue; }
+    if (!cur) continue;
+    if (/Untagged-Ports/i.test(l)) modo = "untag"; else if (/Tagged-Ports/i.test(l)) modo = "tag";
+    if (modo) for (const p of l.replace(/^.*Ports:/i, "").match(/\b(?:x?ge|pon)\d+\/\d+\/\d+|\blag\w+/gi) || []) cur.portas.push({ porta: p.toLowerCase(), modo });
+  }
+  return vlans;
+}
+function lerCdataPortas(txt) {
+  const out = [];
+  for (const l of String(txt).split("\n")) {
+    const m = l.match(/\b((?:x?ge)\d+\/\d+\/\d+)\s+(\S+)\s+(\d+)\s+\S+\s+(\d+|auto|-+)\s+\S+\s+\S+\s+\S+\s+(enable|disable)\s+(on|off)\s+(\d+)/i);
+    if (m) out.push({ porta: m[1].toLowerCase(), optica: m[2], pvid: Number(m[3]), mbps: /^\d+$/.test(m[4]) ? Number(m[4]) : null,
+      admin: m[5] === "enable" ? "ligada" : "desligada", status: m[6] === "on" ? "up" : "down", mtu: Number(m[7]) });
+  }
+  return out;
+}
+const cdataLer = (o, forcar) => guardado(`${o.id}:cdata`, 120000, forcar, () => olts.sessaoCli(o.id, async (s) => {
+  const r = {};
+  await rodar(s, "config");
+  r.board = await rodar(s, "show board");
+  r.ddm = await rodar(s, "show ddm-info all");
+  r.vlans = await rodar(s, "show vlan all", { ms: 60000 });
+  r.portas = "";
+  for (const i of ["ge", "xge"]) {
+    const e = await rodar(s, `interface ${i} 0/0`);
+    if (erroDe(e)) continue;
+    r.portas += "\n" + await rodar(s, "show port state all");
+    await rodar(s, "exit");
+  }
+  return r;
+}));
+async function slotsCdata(o, forcar) {
+  const r = await cdataLer(o, forcar);
+  const placas = lerCdataBoard(r.board);
+  return { suportado: true, em: new Date().toISOString(), versao: null, avisos: placas.length ? [] : ["\"show board\" sem placas reconhecidas."],
+    slots: placas.map((p) => ({ slot: p.slot, placa: p.placa, status: p.status, sub: "", papel: "Principal", funcao: "Controladora + PON (EPON) + uplink",
+      portas: null, sw: null, pon: true, podeReiniciar: false })) };
+}
+async function uplinksCdata(o, r, forcar) {
+  if (!o.temSenha) { r.avisos.push("Cadastre usuário e senha Telnet da OLT para ler as portas."); return r; }
+  let c;
+  try { c = await cdataLer(o, forcar); } catch (e) { r.avisos.push("Telnet: " + e.message); return r; }
+  const portas = lerCdataPortas(c.portas), vlans = lerCdataVlans(c.vlans);
+  // Descrição pelo IF-MIB (ifName = texto do provedor), na mesma ordem das portas
+  let nomes = [];
+  try { if (o.temCommunity) nomes = (await olts.snmpColunas(o.id, [IF.nome], 100))[IF.nome].filter((vb) => !/^pon/i.test(String(vb.value))).map((vb) => String(vb.value).trim()); } catch {}
+  const usaNomes = nomes.length === portas.length;
+  portas.forEach((p, i) => {
+    const lista = vlans.flatMap((v) => v.portas.filter((x) => x.porta === p.porta).map((x) => ({ vlan: v.vlan, modo: x.modo })));
+    const tag = lista.filter((x) => x.modo === "tag").map((x) => x.vlan);
+    r.uplinks.push({ fsp: p.porta, nome: p.porta, descricao: usaNomes ? nomes[i] : "", admin: p.admin, status: p.status,
+      mtu: p.mtu, mbps: p.status === "up" ? p.mbps : null, hardware: /^absence$/i.test(p.optica) ? null : p.optica,
+      modo: modoPorta(tag, p.pvid), nativa: p.pvid, vlans: lista.sort((a, b) => a.vlan - b.vlan), vlansTxt: faixas(tag) });
+  });
+  if (!portas.length) r.avisos.push("\"show port state all\" sem portas reconhecidas.");
+  return r;
+}
+async function vlansCdata(o, forcar) {
+  const c = await cdataLer(o, forcar);
+  const lista = lerCdataVlans(c.vlans);
+  // ge antes de xge; dentro de cada uma, pelo número
+  const ordem = (a, b) => (/^xge/.test(a) ? 1 : 0) - (/^xge/.test(b) ? 1 : 0) || cmpFsp(a, b);
+  const ups = [...new Set(lista.flatMap((v) => v.portas.map((p) => p.porta)).filter((p) => /^x?ge/.test(p)))].sort(ordem);
+  return {
+    suportado: true, podeCriar: false, formulario: "cdata", em: new Date().toISOString(), fonte: "show vlan all",
+    avisos: lista.length ? [] : ["\"show vlan all\" sem VLANs reconhecidas."],
+    uplinks: ups.map((p) => ({ fsp: p, nome: p, status: null })),
+    vlans: lista.map((v) => {
+      const pons = v.portas.filter((p) => /^pon/.test(p.porta));
+      return { vlan: v.vlan, descricao: v.nome && v.nome !== `vlan${v.vlan}` ? v.nome : "", tipo: pons.length ? `PON: ${pons.map((p) => p.porta.replace(/^pon/, "")).join(", ")}` : "",
+        atributo: "", servicePorts: null, uplinks: v.portas.filter((p) => /^x?ge/.test(p.porta)).sort((a, b) => ordem(a.porta, b.porta)).map((p) => `${p.porta}${p.modo === "tag" ? " (tag)" : ""}`) };
+    }),
+  };
+}
+
 async function vlans(id, forcar) {
   const o = oltPublica(id);
   if (o.tipo === "cianet_epon" && o.temSenha) return vlansCianet(o, forcar);
+  if (o.tipo === "cdata_epon" && o.temSenha) return vlansCdata(o, forcar);
   if (ehVsol(o) && o.temSenha) return vlansVsol(o, forcar);
   if ((o.tipo === "zte" || o.tipo === "nokia") && o.temSenha) return vlansZteNokia(o, forcar);
   if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `As VLANs ainda não são lidas para ${o.tipoNome}.` };
