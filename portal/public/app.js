@@ -2329,6 +2329,7 @@ function oltAbaDetalhes(o, r, box) {
         ${(s.pontos || []).length ? `<div class="muted" style="font-size:12px">${s.pontos.map((p) => `${esc(p.nome)}: ${Math.round(p.temp)}°C`).join("<br>")}</div>` : ""}</div>
       <div class="card olt-mini"><div><small>Última leitura</small><b style="font-size:16px">${c ? timeAgo(c.em) : "nunca"}</b></div>
         <div class="muted" style="font-size:12px">${c && c.via ? `via ${c.via === "snmp" ? "SNMP" : "Telnet"}` : ""}${c && c.segundos != null ? ` em ${c.segundos} s` : ""}</div>
+        ${c && (c.falhas || []).length ? `<div class="olt-err" style="font-size:12px" title="${esc(c.falhas.map((t) => fmtDate(t)).join("\n"))}">${c.falhas.length} leitura(s) com falha em 24 h</div>` : ""}
         <button class="btn sm" data-acao="coletar" style="margin-top:8px">Ler ONUs agora</button></div>
     </div></div>`;
   box.querySelectorAll("[data-acao]").forEach((b) => b.addEventListener("click", () => oltAcao(b.dataset.acao, o, r.tipos, extra)));

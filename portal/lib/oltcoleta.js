@@ -710,8 +710,9 @@ function loadT() {
 function registrarTotais(agora) {
   loadT();
   const t = [agora, 0, 0, 0, 0, 0];
-  for (const c of Object.values(db.coletas)) {
-    if (!c.ok || Date.now() - Date.parse(c.em) > 90 * 60000) continue;
+  for (const x of Object.values(db.coletas)) {
+    const c = x.ok ? x : x.ultimaBoa;
+    if (!c || Date.now() - Date.parse(c.em) > 90 * 60000) continue;
     t[1] += c.online; t[2] += c.energia; t[3] += c.fibra; t[4] += c.onus - c.online - c.energia - c.fibra; t[5]++;
   }
   if (!t[5]) return;
@@ -1039,6 +1040,16 @@ async function coletar(forcar = false, ids = null) {
         Object.assign(c, { ok: true, onus: onus.length, online: onus.filter((x) => x.online).length,
           energia: onus.filter((x) => x.causa === "energia").length, fibra: onus.filter((x) => x.causa === "fibra").length, ...extra });
       } catch (e) { c.erro = e.message; }
+      const ant = db.coletas[o.id];
+      // Falhas de leitura das últimas 24 h (uma falha isolada não abre alerta, mas fica visível no card da OLT)
+      c.falhas = ((ant && ant.falhas) || []).filter((t) => Date.now() - Date.parse(t) < 86400000);
+      if (!c.ok) {
+        c.falhas.push(agora);
+        // Mantém os números da última leitura boa: o gráfico "Clientes nas OLTs" não perde a OLT por uma falha isolada
+        const boa = ant && (ant.ok ? ant : ant.ultimaBoa);
+        if (boa) c.ultimaBoa = { em: boa.em, onus: boa.onus, online: boa.online, energia: boa.energia, fibra: boa.fibra };
+        console.error(new Date().toISOString(), `coleta OLT ${o.descricao}: ${c.erro || "erro desconhecido"} (${Math.round((Date.now() - Date.parse(agora)) / 100) / 10} s, ${c.falhas.length} falha(s) em 24 h)`);
+      }
       db.coletas[o.id] = c;
       for (const fn of ouvintesRes) { try { fn(o, c); } catch (e) { console.error("coleta OLT: alertas:", e.message); } }
       // Temperatura e tempo ligada: a cada STATUS_MIN (são poucas leituras, mas abrem uma sessão Telnet a mais)
