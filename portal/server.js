@@ -50,10 +50,34 @@ function countBy(list, key) {
 }
 
 api.get("/api/me", (req, res) => res.json({
-  ...req.user,
+  user: req.user.user, name: req.user.name, perfil: req.user.perfil,
   sistema: env.SISTEMA_NOME,
   clienteUrl: env.CLIENTE_URL || (env.SGP_URL ? `${env.SGP_URL}/admin/cliente/{id}/contratos/` : ""),
 }));
+
+// ---------- Usuários do portal (só admin; o suporte só troca a própria senha) ----------
+api.get("/api/usuarios", (req, res) => res.json(auth.listarUsuarios()));
+api.post("/api/usuarios", (req, res) => {
+  const u = auth.criarUsuario(req.body || {}, req.user.user);
+  console.log(new Date().toISOString(), `usuário ${u.usuario} (${u.perfil}) criado por ${req.user.user}`);
+  res.json(u);
+});
+api.post("/api/usuarios/:u", (req, res) => {
+  const b = req.body || {};
+  const u = auth.alterarUsuario(req.params.u, b, req.user.user);
+  console.log(new Date().toISOString(), `usuário ${u.usuario} alterado (${[b.nome !== undefined && "nome", b.perfil !== undefined && "perfil " + u.perfil, b.senha && "senha"].filter(Boolean).join(", ")}) por ${req.user.user}`);
+  res.json(u);
+});
+api.delete("/api/usuarios/:u", (req, res) => {
+  auth.removerUsuario(req.params.u, req.user.user);
+  console.log(new Date().toISOString(), `usuário ${req.params.u} removido por ${req.user.user}`);
+  res.json({ ok: true });
+});
+api.post("/api/me/senha", (req, res) => {
+  auth.trocarMinhaSenha(req, req.body || {});
+  console.log(new Date().toISOString(), `senha trocada pelo próprio usuário ${req.user.user}`);
+  res.json({ ok: true });
+});
 
 api.get("/api/summary", async (req, res) => {
   const [list, faults] = await Promise.all([devices.all(), nbi.faults()]);
@@ -788,6 +812,9 @@ const server = http.createServer(async (req, res) => {
     let authed = false;
     auth.requireAuth(req, res, () => (authed = true));
     if (!authed) return;
+    if (!auth.permitido(req.user.perfil, req.method, pathname)) {
+      return res.status(403).json({ error: "Seu usuário é do perfil Suporte e não tem permissão para isso. Peça a um administrador." });
+    }
 
     const route = api.match(req.method, pathname);
     if (!route) return res.status(404).json({ error: "Rota não encontrada" });

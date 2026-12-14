@@ -88,6 +88,8 @@ const statusBadge = (d) =>
 
 // Nome do sistema de gestão de clientes (SGP, Hubsoft...), vem de /api/me. As tags continuam SGP_*/ERRO_SGP.
 let SISTEMA = "SGP";
+let PERFIL = "admin", USUARIO = "";
+const CONFIG_SUB = ["usuarios", "personalizacao", "conferir"];
 
 // Situação do provisionamento IPoE (tags Provisioned / ERRO_SGP)
 const PROV_ICONS = {
@@ -2916,6 +2918,87 @@ function aplicarMarca(m) {
   document.title = MARCA.nome ? `${MARCA.nome} · Globaltech ACS` : "Globaltech ACS";
 }
 
+// ---------- Configurações › Usuários: admin (tudo) e suporte (vê tudo; autoriza/move/resync ONU, reinicia,
+// reprovisiona, Wi-Fi/canal/PPPoE; não remove nada). O servidor é quem confere (lib/auth.js); aqui só a tela.
+const PERFIS = { admin: "Administrador", suporte: "Suporte" };
+async function pageUsuarios() {
+  const admin = PERFIL === "admin";
+  const lista = admin ? await api("/usuarios") : [];
+  const campoSenha = (id, rot, auto = "new-password") => `<label>${rot}<input type="password" id="${id}" autocomplete="${auto}" minlength="8" maxlength="200"></label>`;
+  view.innerHTML = `
+    <div class="page-head"><h1>Usuários</h1>${admin ? `<button class="btn primary" id="usr-novo">Novo usuário</button>` : ""}</div>
+    <p class="muted" style="margin:-6px 0 14px"><b>Administrador:</b> pode tudo (cadastrar, alterar e remover). <b>Suporte:</b> vê todas as informações; pode autorizar, mover e fazer resync de ONU, reiniciar e reprovisionar aparelhos e trocar Wi-Fi, canal e PPPoE do roteador; não pode remover nada nem mudar configurações.</p>
+    ${admin ? `<div class="card" id="usr-form-card" hidden><div class="card-head"><h2 id="usr-form-tit">Novo usuário</h2></div>
+      <form id="usr-form" class="olt-form" style="max-width:520px" autocomplete="off">
+        <label>Usuário (para entrar)<input id="usr-login" maxlength="32" pattern="[A-Za-z0-9_.\-]{2,32}" placeholder="ex.: joao.suporte"></label>
+        <label>Nome<input id="usr-nome" maxlength="80" placeholder="Nome completo"></label>
+        <label>Perfil<select id="usr-perfil"><option value="suporte">Suporte</option><option value="admin">Administrador</option></select></label>
+        ${campoSenha("usr-senha", "Senha (mínimo 8 caracteres)")}
+        ${campoSenha("usr-senha2", "Repita a senha")}
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" type="submit">Salvar</button><button class="btn" type="button" id="usr-cancelar">Cancelar</button></div>
+      </form></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Último login</th><th></th></tr></thead><tbody>
+      ${lista.map((u) => `<tr><td>${esc(u.nome)}${u.usuario === USUARIO ? ` <span class="muted">(você)</span>` : ""}</td><td>${esc(u.usuario)}</td>
+        <td><span class="badge ${u.perfil === "admin" ? "good" : "warn"} usr-perfil">${PERFIS[u.perfil]}</span></td>
+        <td>${u.ultimoLogin ? esc(fmtDate(u.ultimoLogin)) : `<span class="muted">—</span>`}${u.conectado ? ` <span class="muted">· conectado</span>` : ""}</td>
+        <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-usr-edit="${esc(u.usuario)}">Alterar</button>
+          ${u.usuario !== USUARIO ? `<button class="btn sm danger" data-usr-del="${esc(u.usuario)}">Remover</button>` : ""}</td></tr>`).join("")}
+    </tbody></table></div></div>` : ""}
+    <div class="card"><div class="card-head"><h2>Minha senha</h2></div>
+      <form id="minha-senha" class="olt-form" style="max-width:520px">
+        ${campoSenha("ms-atual", "Senha atual", "current-password")}
+        ${campoSenha("ms-nova", "Nova senha (mínimo 8 caracteres)")}
+        ${campoSenha("ms-nova2", "Repita a nova senha")}
+        <div style="margin-top:12px"><button class="btn primary" type="submit">Trocar minha senha</button></div>
+      </form><p class="muted" style="font-size:13px">Ao trocar, as outras sessões abertas com o seu usuário são encerradas.</p></div>`;
+
+  $("#minha-senha").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if ($("#ms-nova").value !== $("#ms-nova2").value) return toast("As senhas novas não conferem.", true);
+    try {
+      await api("/me/senha", { method: "POST", body: { atual: $("#ms-atual").value, nova: $("#ms-nova").value }, loading: "Salvando…" });
+      e.target.reset();
+      toast("Senha trocada.");
+    } catch (ex) { toast(ex.message, true); }
+  });
+  if (!admin) return;
+
+  let editando = null;
+  const abrir = (u) => {
+    editando = u ? u.usuario : null;
+    $("#usr-form-tit").textContent = u ? `Alterar ${u.usuario}` : "Novo usuário";
+    $("#usr-login").value = u ? u.usuario : ""; $("#usr-login").disabled = !!u;
+    $("#usr-nome").value = u ? u.nome : "";
+    $("#usr-perfil").value = u ? u.perfil : "suporte";
+    $("#usr-senha").value = ""; $("#usr-senha2").value = "";
+    $("#usr-senha").closest("label").firstChild.textContent = u ? "Nova senha (deixe em branco para não trocar)" : "Senha (mínimo 8 caracteres)";
+    $("#usr-form-card").hidden = false;
+    $("#usr-form-card").scrollIntoView({ behavior: "smooth", block: "start" });
+    (u ? $("#usr-nome") : $("#usr-login")).focus();
+  };
+  $("#usr-novo").addEventListener("click", () => abrir(null));
+  $("#usr-cancelar").addEventListener("click", () => { $("#usr-form-card").hidden = true; });
+  view.querySelectorAll("[data-usr-edit]").forEach((b) => b.addEventListener("click", () => abrir(lista.find((u) => u.usuario === b.dataset.usrEdit))));
+  view.querySelectorAll("[data-usr-del]").forEach((b) => b.addEventListener("click", async () => {
+    const u = lista.find((x) => x.usuario === b.dataset.usrDel);
+    if (!confirm(`Remover o usuário ${u.usuario} (${u.nome})? Ele não consegue mais entrar e as sessões abertas dele são encerradas.`)) return;
+    try { await api(`/usuarios/${enc(u.usuario)}`, { method: "DELETE", loading: "Removendo…" }); toast("Usuário removido."); route(true); } catch (ex) { toast(ex.message, true); }
+  }));
+  $("#usr-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const senha = $("#usr-senha").value;
+    if (senha !== $("#usr-senha2").value) return toast("As senhas não conferem.", true);
+    if (!editando && senha.length < 8) return toast("A senha precisa ter pelo menos 8 caracteres.", true);
+    const body = { nome: $("#usr-nome").value, perfil: $("#usr-perfil").value, ...(senha ? { senha } : {}) };
+    try {
+      if (editando) await api(`/usuarios/${enc(editando)}`, { method: "POST", body, loading: "Salvando…" });
+      else await api("/usuarios", { method: "POST", body: { ...body, usuario: $("#usr-login").value.trim() }, loading: "Salvando…" });
+      toast(editando ? "Usuário alterado." : "Usuário criado.");
+      route(true);
+    } catch (ex) { toast(ex.message, true); }
+  });
+}
+
 async function pagePersonalizacao() {
   const m = await fetch("/marca.json").then((r) => r.json());
   aplicarMarca(m);
@@ -3399,6 +3482,7 @@ async function pageMapa() {
 }
 
 const ROUTES = {
+  usuarios: ["usuarios", "Usuários", pageUsuarios],
   mapa: ["mapa", "Mapa da Rede", pageMapa],
   personalizacao: ["personalizacao", "Personalização", pagePersonalizacao],
   alertas: ["alertas", "Alertas", pageAlertas],
@@ -3436,6 +3520,10 @@ async function route(silent = false) {
     [navKey, title, run] = ROUTES[name] || ROUTES[""];
   }
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === navKey));
+  // Submenu Configurações: aberto quando uma página dele está na tela
+  const emConfig = CONFIG_SUB.includes(navKey);
+  $("#nav-config").classList.toggle("pai-ativo", emConfig);
+  if (emConfig) { $("#nav-config-sub").classList.add("aberto"); $("#nav-config").classList.add("aberto"); }
   $("#page-title").textContent = title;
   $("#sidebar").classList.remove("open");
   if (!navKey.startsWith("dash")) $("#updated").textContent = "";
@@ -3474,6 +3562,16 @@ function sgpClienteLink(id) {
   CLIENTE_URL = me.clienteUrl || "";
   SISTEMA = me.sistema || "SGP";
   $("#username").textContent = me.name;
+  PERFIL = me.perfil || "admin";
+  USUARIO = me.user || "";
+  $("#perfil").textContent = PERFIL === "suporte" ? "Suporte" : "Administrador";
+  document.body.classList.toggle("perfil-suporte", PERFIL === "suporte");
+  $("#nav-config").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    const sub = $("#nav-config-sub"), abrir = !sub.classList.contains("aberto");
+    sub.classList.toggle("aberto", abrir);
+    $("#nav-config").classList.toggle("aberto", abrir);
+  });
   $("#avatar").textContent = (me.name || "?")[0].toUpperCase();
   fetch("/marca.json").then((r) => r.json()).then(aplicarMarca).catch(() => {});
   window.addEventListener("hashchange", () => route());

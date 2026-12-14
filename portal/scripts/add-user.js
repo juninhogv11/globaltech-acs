@@ -1,5 +1,6 @@
 "use strict";
-// Cria ou altera um usuário do portal: node scripts/add-user.js <usuario> ["Nome Completo"]
+// Cria (como administrador) ou troca a senha de um usuário do portal: node scripts/add-user.js <usuario> ["Nome Completo"]
+// Pelo portal: Configurações › Usuários.
 const readline = require("readline");
 const { loadUsers, saveUsers, hashPassword } = require("../lib/auth");
 
@@ -36,7 +37,8 @@ function ask(question) {
   }
   const users = loadUsers();
   const existed = !!users[username];
-  users[username] = { name, hash: hashPassword(p1) };
+  // Usuário que já existe: mantém o perfil (admin/suporte) e o resto; novo pela linha de comando = admin
+  users[username] = { ...(users[username] || { perfil: "admin", criadoEm: new Date().toISOString(), criadoPor: "linha de comando" }), name, hash: hashPassword(p1) };
   saveUsers(users);
   console.log(existed ? `Senha de "${username}" alterada.` : `Usuário "${username}" criado.`);
 })();
