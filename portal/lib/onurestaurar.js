@@ -14,7 +14,7 @@ const onunomes = require("./onunomes");
 const vg = require("./vsolgpon");
 const { rodar, erroDe } = require("./oltdetalhe");
 const reg = require("./oltregistro");
-const { oltDe, suportada: suportadaReg, estadoCdata, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO } = reg.base;
+const { oltDe, suportada: suportadaReg, estadoCdata, estadoCianet, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO } = reg.base;
 
 const DIR = path.join(path.dirname(USERS_FILE), "onu-config");
 const DIA = 86400000;
@@ -25,9 +25,10 @@ const LOTES = [10, 20];
 const PAUSA = 20000;            // entre lotes
 const MAX_ONU = 128;
 // C-DATA EPON: cópia e restauração pela CLI (estadoCdata); o Registrar ONU dela é à parte (pelo MAC)
-const cdata = (o) => o.tipo === "cdata_epon";
-const suportada = (o) => suportadaReg(o) || cdata(o);
-const estadoDe = (o) => (cdata(o) ? estadoCdata(o) : lerEstado(o, true, true));
+// Cianet: lista branca de MAC por PON pela CLI (estadoCianet); sem número de ONU na OLT (o id é só a posição na lista)
+const cdata = (o) => o.tipo === "cdata_epon", cianet = (o) => o.tipo === "cianet_epon";
+const suportada = (o) => suportadaReg(o) || cdata(o) || (cianet(o) && o.temSenha);
+const estadoDe = (o) => (cdata(o) ? estadoCdata(o) : cianet(o) ? estadoCianet(o) : lerEstado(o, true, true));
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const agora = () => new Date().toISOString();
 
@@ -149,6 +150,7 @@ const onusDoTipo = (tipo, menos) => olts.listar().filter((o) => o.tipo === tipo 
 const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Blocos { entra, linhas, opc }: opc = linhas que a OLT pode recusar sem estragar o cadastro (nome e afins)
 function blocos(o, x, id, usadosSp) {
+  if (cianet(o)) return { antes: [{ linhas: [x.add] }] };
   if (cdata(o)) {
     const pt = x.fsp.split("/").pop();
     return { antes: [{ entra: "interface epon 0/0", linhas: [x.add.replace(/^ont add \d+ \d+ /, `ont add ${pt} ${id} `),
@@ -199,7 +201,7 @@ async function analisar(id) {
     if (!perdeu(p, x)) continue;
     if (cad.has(k) && !p.completar && !p.antiga) continue;
     if (onus.some((y) => y.sn === k)) continue;
-    const vs = cdata(o) ? [...new Set([...(x.linhas || []).join("\n").matchAll(/\b(?:user-vlan|eth \d+ vlan) (\d+)/g)].map((m) => Number(m[1])))]
+    const vs = cdata(o) || cianet(o) ? [...new Set([...(x.linhas || []).join("\n").matchAll(/\b(?:user-vlan|eth \d+ vlan) (\d+)/g)].map((m) => Number(m[1])))]
       : ehVsolG(o) ? [] : x.servicePorts ? x.servicePorts.map((sp) => sp.vlan) : [vlanDe(o, o.tipo === "zte" ? { servicePorts: x.vports.flatMap((v) => v.linhas) } : x)].filter((v) => v != null);
     const semVlan = vs.find((v) => !vlans.has(v));
     const falta = (l, n) => (l.some((y) => y.id === n) ? "" : n);
@@ -256,7 +258,9 @@ async function vigiar() {
     if (min < 30 || (min < 360 && !u.massa && some <= u.some)) continue;
     const v = { em: Date.now(), some, massa: false };
     olhada.set(o.id, v);
-    const r = (await reg.naoAutorizadas(true, [o.id])).olts[0];
+    // Cianet: o Registrar ONU não lista as recusadas; lê direto da lista da OLT
+    const r = cianet(o) ? await estadoCianet(o).then((e) => ({ onus: e.autofind }), (e) => ({ erro: e.message }))
+      : (await reg.naoAutorizadas(true, [o.id])).olts[0];
     if (!r || r.erro) continue;
     const p = perda(o.id, r.onus);
     v.massa = p.massa;
@@ -275,14 +279,14 @@ async function rodarLote(o, lote, incompletas) {
   return olts.sessaoCli(o.id, async (s) => {
     const cmd = async (c, opt) => {
       const t = await rodar(s, c, { ms: 60000, ...opt });
-      return { t, erro: erroDe(t) || (cdata(o) && (/^\s*(Error|Failure)\b.*$/im.exec(t) || [])[0]) || null };
+      return { t, erro: erroDe(t) || ((cdata(o) || cianet(o)) && (/^\s*(Error|Failure)\b.*$/im.exec(t) || [])[0]) || null };
     };
     if (nokia) {
       if (s.promptRe) s.promptRe = new RegExp(s.promptRe.source.replace("{0,40}", "{0,160}"));
       await cmd("environment inhibit-alarms mode batch");
     }
-    const entrar = async () => { if (!nokia) await cmd(hw || cdata(o) ? "config" : "configure terminal"); };
-    const sair = async () => { if (nokia) await cmd("exit all"); else { await cmd(sai); await cmd(sai); } };
+    const entrar = async () => { if (!nokia && !cianet(o)) await cmd(hw || cdata(o) ? "config" : "configure terminal"); };
+    const sair = async () => { if (cianet(o)) return; if (nokia) await cmd("exit all"); else { await cmd(sai); await cmd(sai); } };
     const enviar = async (y, lista) => {
       let principal = lista === y.blocos.antes && !y.x.completar;
       for (const b of lista) {
@@ -347,7 +351,7 @@ async function rodarLote(o, lote, incompletas) {
     await sair();
     // C-DATA grava sozinha (autosave a cada 2 min)
     if (cdata(o)) return { gravou: true, erroGravar: null };
-    const g = await cmd(hw ? "save" : nokia ? "admin save" : "write", { sim: true, ms: 180000 });
+    const g = await cmd(hw ? "save" : cianet(o) ? "system save" : nokia ? "admin save" : "write", { sim: true, ms: 180000 });
     return { gravou: !g.erro, erroGravar: g.erro };
   });
 }

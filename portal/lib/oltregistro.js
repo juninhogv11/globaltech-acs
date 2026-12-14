@@ -894,6 +894,25 @@ async function executarCianet(d, usuario) {
   return { acao: pl.acao, ok, etapas: [{ titulo: e.titulo, oltNome: e.oltNome, ok, motivo, passos }] };
 }
 
+// Cianet EPON com lista branca por PON (Infonet, 14/12/2026: HW V4.0, SW 2.4.06; "show auth mode" = ctc-mode mac).
+// A tabela de faixas acima fica vazia; a autorização é a lista "show auth whitelist" ("pon-N  aa-bb-cc-dd-ee-ff").
+// Recusadas: "show auth illegal-onu". Cadastrar: "auth whitelist add N onu AA-BB-CC-DD-EE-FF" (sintaxe da ajuda da CLI);
+// gravar: "system save". Comando com erro de parâmetro deixa a linha preenchida no prompt: só mandar comandos completos.
+const PON_MAC_RE = /\bpon-?(\d+)\s+([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})\b/i;
+const lerListaCianet = (txt) => String(txt || "").replace(/\x08/g, "").split("\n").map((l) => l.match(PON_MAC_RE)).filter(Boolean)
+  .map((m) => ({ pon: Number(m[1]), mac: normId(m[2]) }));
+const macTraco = (m) => macFmt(String(m).toLowerCase().replace(/[^0-9a-f]/g, "")).replace(/:/g, "-");
+async function estadoCianet(o) {
+  if ((await tabelaCianet(o)).linhas.length) throw bad(`A OLT ${o.descricao} autoriza por faixas de MAC (SNMP): Restaurar ONUs ainda não é feito para ela.`);
+  return olts.sessaoCli(o.id, async (s) => {
+    const lista = lerListaCianet(await rodar(s, "show auth whitelist", { ms: 60000 }));
+    const recusadas = lerListaCianet(await rodar(s, "show auth illegal-onu", { ms: 60000 }));
+    const n = {};
+    const onts = lista.map((x) => ({ fsp: String(x.pon), id: (n[x.pon] = (n[x.pon] || 0) + 1), sn: x.mac, add: `auth whitelist add ${x.pon} onu ${macTraco(x.mac)}`, linhas: [] }));
+    return { onts, autofind: recusadas.map((x) => ({ fsp: String(x.pon), sn: x.mac })), vlans: [], linhas: [], servicos: [] };
+  });
+}
+
 // ---------- C-DATA EPON (FD1204, firmware V1.4.1): autorizar/remover ONU pelo MAC (Telnet) ----------
 // Infonet, 14/12/2026: autenticação por MAC ("ont authmode P mac"); cada ONU na configuração (interface epon 0/0):
 //   ont add P ID mac-auth AA:BB:CC:DD:EE:FF
@@ -1448,6 +1467,6 @@ async function executar(d, usuario) {
 
 module.exports = {
   // Peças usadas pelo Restaurar ONUs (onurestaurar.js)
-  base: { oltDe, suportada, estadoCdata, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
+  base: { oltDe, suportada, estadoCdata, estadoCianet, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
   naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => planoPublico(await plano(d)), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

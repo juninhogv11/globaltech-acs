@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.14-6 — Restaurar ONUs na Cianet EPON (lista branca)
+
+- **Restaurar ONUs** agora funciona na **Cianet EPON** que autoriza por **lista branca de MAC por PON** (firmware
+  2.4.06, "show auth whitelist"): cópia diária dos MACs de cada PON e, se a lista for apagada, o portal mostra o
+  comando de cada ONU recusada (`auth whitelist add`) e grava com `system save`. Nada é enviado sem confirmação.
+- **Atenção:** precisa do usuário e da senha do Telnet no cadastro da OLT. Depois de instalar, use **Copiar agora**.
+
 ## v2026.12.14-5 — Restaurar ONUs na C-DATA EPON
 
 - **Restaurar ONUs** agora funciona na **C-DATA EPON (firmware V1.4)**: cópia diária das ONUs (cadastro pelo MAC, VLAN
