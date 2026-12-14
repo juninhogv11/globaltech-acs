@@ -914,13 +914,14 @@ async function lerCdataOlt(o, s, { config = false } = {}) {
     if (m) onts.push({ pon: Number(m[2]), id: Number(m[3]), mac: normId(m[4]), online: /^online$/i.test(m[5]) });
   }
   // VLAN própria de cada PON: marcada (tagged) só nela
-  const vlanPon = {};
+  const vlanPon = {}, vlans = [];
   for (const b of (await rodar(s, "show vlan all", { ms: 60000 })).split(/Vlan-ID:/i).slice(1)) {
     const v = Number(b.match(/^\s*(\d+)/)?.[1]);
+    if (v) vlans.push({ vlan: v });
     const ps = [...b.matchAll(/\bpon\d+\/\d+\/(\d+)/gi)].map((m) => Number(m[1]));
     if (v > 1 && ps.length === 1) (vlanPon[ps[0]] = vlanPon[ps[0]] || []).push(v);
   }
-  const r = { pons, onts, vlanPon };
+  const r = { pons, onts, vlanPon, vlans };
   if (config) r.config = await rodar(s, "show current-config", { ms: 120000 });
   return r;
 }
@@ -928,13 +929,41 @@ async function pendentesCdata(o) {
   return olts.sessaoCli(o.id, async (s) => {
     const r = await lerCdataOlt(o, s);
     await rodar(s, "interface epon 0/0");
-    const onus = [];
-    for (const p of r.pons) for (const l of (await rodar(s, `show ont autofind ${p} all`)).split("\n")) {
-      const m = l.match(MAC_RE);
-      if (m) onus.push({ fsp: `0/0/${p}`, sn: normId(m[1]).toUpperCase(), quando: (l.match(DATA_RE) || [""])[0] });
-    }
+    const onus = (await autofindCdata(s, r.pons)).map((x) => ({ ...x, sn: x.sn.toUpperCase() }));
     await rodar(s, "exit");
     return { em: new Date().toISOString(), onus, pons: r.pons.map((p) => ({ fsp: `0/0/${p}`, vlan: (r.vlanPon[p] || [])[0] || null })) };
+  });
+}
+// Autofind de cada PON (já dentro de "interface epon 0/0")
+async function autofindCdata(s, pons) {
+  const onus = [];
+  for (const p of pons) for (const l of (await rodar(s, `show ont autofind ${p} all`)).split("\n")) {
+    const m = l.match(MAC_RE);
+    if (m) onus.push({ fsp: `0/0/${p}`, sn: normId(m[1]), quando: (l.match(DATA_RE) || [""])[0] });
+  }
+  return onus;
+}
+// Estado para o Restaurar ONUs: cadastros com as linhas de cada ONU (da configuração), autofind e VLANs.
+// Da configuração só ficam as linhas "ont ... P ID" do bloco "interface epon" (o resto, com senhas, é descartado aqui).
+async function estadoCdata(o) {
+  return olts.sessaoCli(o.id, async (s) => {
+    const r = await lerCdataOlt(o, s, { config: true });
+    const onts = [], porId = new Map();
+    let dentro = false;
+    for (const l of r.config.replace(/\x08/g, "").split("\n").map((x) => x.trim())) {
+      if (/^interface epon /.test(l)) { dentro = true; continue; }
+      if (/^(interface |!$|exit$)/.test(l)) { dentro = /^interface epon /.test(l); continue; }
+      if (!dentro) continue;
+      let m;
+      if ((m = l.match(/^ont add (\d+) (\d+) mac-auth (\S+)/))) {
+        const t = { fsp: `0/0/${m[1]}`, id: Number(m[2]), sn: normId(m[3]), add: l, linhas: [] };
+        onts.push(t); porId.set(`${m[1]}:${m[2]}`, t);
+      } else if ((m = l.match(/^ont (?:[a-z][\w-]* )+(\d+) (\d+)(?: |$)/))) { const t = porId.get(`${m[1]}:${m[2]}`); if (t) { t.linhas.push(l); const d = l.match(/^ont description \d+ \d+ (.+)$/); if (d) t.desc = d[1].trim(); } }
+    }
+    await rodar(s, "interface epon 0/0");
+    const autofind = await autofindCdata(s, r.pons);
+    await rodar(s, "exit");
+    return { onts, autofind, vlans: r.vlans, linhas: [], servicos: [] };
   });
 }
 function cmdsAutorizarCdata(p, id, mac, vlan) {
@@ -1419,6 +1448,6 @@ async function executar(d, usuario) {
 
 module.exports = {
   // Peças usadas pelo Restaurar ONUs (onurestaurar.js)
-  base: { oltDe, suportada, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
+  base: { oltDe, suportada, estadoCdata, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
   naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => planoPublico(await plano(d)), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

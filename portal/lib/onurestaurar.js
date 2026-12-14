@@ -14,7 +14,7 @@ const onunomes = require("./onunomes");
 const vg = require("./vsolgpon");
 const { rodar, erroDe } = require("./oltdetalhe");
 const reg = require("./oltregistro");
-const { oltDe, suportada, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO } = reg.base;
+const { oltDe, suportada: suportadaReg, estadoCdata, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO } = reg.base;
 
 const DIR = path.join(path.dirname(USERS_FILE), "onu-config");
 const DIA = 86400000;
@@ -24,6 +24,10 @@ const GUARDAR_DIAS = 30, ENCOLHIDA_DIAS = 7;
 const LOTES = [10, 20];
 const PAUSA = 20000;            // entre lotes
 const MAX_ONU = 128;
+// C-DATA EPON: cópia e restauração pela CLI (estadoCdata); o Registrar ONU dela é à parte (pelo MAC)
+const cdata = (o) => o.tipo === "cdata_epon";
+const suportada = (o) => suportadaReg(o) || cdata(o);
+const estadoDe = (o) => (cdata(o) ? estadoCdata(o) : lerEstado(o, true, true));
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const agora = () => new Date().toISOString();
 
@@ -93,7 +97,7 @@ async function copiar(id) {
   const o = oltDe(id), c = lerCopia(id);
   if (!suportada(o)) throw bad(`A cópia das ONUs ainda não é feita para ${o.tipoNome}.`);
   try {
-    const est = await lerEstado(o, true, true);
+    const est = await estadoDe(o);
     if (o.tipo === "nokia") {
       const porOnt = new Map();
       const q = await olts.sessaoCli(id, (s) => rodar(s, "info configure qos interface flat", { ms: 300000 }));
@@ -145,6 +149,11 @@ const onusDoTipo = (tipo, menos) => olts.listar().filter((o) => o.tipo === tipo 
 const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Blocos { entra, linhas, opc }: opc = linhas que a OLT pode recusar sem estragar o cadastro (nome e afins)
 function blocos(o, x, id, usadosSp) {
+  if (cdata(o)) {
+    const pt = x.fsp.split("/").pop();
+    return { antes: [{ entra: "interface epon 0/0", linhas: [x.add.replace(/^ont add \d+ \d+ /, `ont add ${pt} ${id} `),
+      ...x.linhas.map((c) => c.replace(/^(ont (?:[a-z][\w-]* )+)\d+ \d+/, `$1${pt} ${id}`))] }] };
+  }
   if (o.tipo === "vsol") return { antes: [{ entra: `interface epon ${x.fsp}`, linhas: [x.confirm.replace(/\bonuid \d+/, `onuid ${id}`)] }],
     depois: [{ entra: `interface epon ${x.fsp}`, linhas: linhasDe(x, id) }] };
   if (ehVsolG(o)) return { antes: [{ entra: `interface gpon ${x.fsp}`, linhas: [...(x.completar ? [] : [x.add.replace(/^onu add \d+ /, `onu add ${id} `)]), ...linhasDe(x, id)] }] };
@@ -178,7 +187,7 @@ async function analisar(id) {
   if (!suportada(o)) throw bad(`Restaurar ONUs ainda não é feito para ${o.tipoNome}.`);
   const c = lerCopia(id), achar = procurador(c);
   if (!onusDa(c).length) throw bad(`Ainda não há cópia das ONUs da OLT ${o.descricao}.`);
-  const est = await lerEstado(o, true, true);
+  const est = await estadoDe(o);
   const fora = emOutraOlt(id), cad = new Set(est.onts.map(chave));
   const vlans = new Set(est.vlans.map((v) => v.vlan)), usados = new Set(est.onts.map((x) => `${x.fsp}:${x.id}`));
   const usadosSp = new Set(est.onts.flatMap((x) => (Array.isArray(x.servicePorts) ? x.servicePorts : []).map((sp) => sp.index)));
@@ -190,7 +199,8 @@ async function analisar(id) {
     if (!perdeu(p, x)) continue;
     if (cad.has(k) && !p.completar && !p.antiga) continue;
     if (onus.some((y) => y.sn === k)) continue;
-    const vs = ehVsolG(o) ? [] : x.servicePorts ? x.servicePorts.map((sp) => sp.vlan) : [vlanDe(o, o.tipo === "zte" ? { servicePorts: x.vports.flatMap((v) => v.linhas) } : x)].filter((v) => v != null);
+    const vs = cdata(o) ? [...new Set([...(x.linhas || []).join("\n").matchAll(/\b(?:user-vlan|eth \d+ vlan) (\d+)/g)].map((m) => Number(m[1])))]
+      : ehVsolG(o) ? [] : x.servicePorts ? x.servicePorts.map((sp) => sp.vlan) : [vlanDe(o, o.tipo === "zte" ? { servicePorts: x.vports.flatMap((v) => v.linhas) } : x)].filter((v) => v != null);
     const semVlan = vs.find((v) => !vlans.has(v));
     const falta = (l, n) => (l.some((y) => y.id === n) ? "" : n);
     const motivo = x.fsp !== p.fsp ? `apareceu na PON ${p.fsp}; na cópia está na ${x.fsp}. Use Registrar ONU`
@@ -263,12 +273,15 @@ const trabalhos = new Map(); // olt -> trabalho (um por OLT; em memória)
 async function rodarLote(o, lote, incompletas) {
   const nokia = o.tipo === "nokia", hw = olts.ehHuawei(o.tipo), sai = hw ? "quit" : "exit";
   return olts.sessaoCli(o.id, async (s) => {
-    const cmd = async (c, opt) => { const t = await rodar(s, c, { ms: 60000, ...opt }); return { t, erro: erroDe(t) }; };
+    const cmd = async (c, opt) => {
+      const t = await rodar(s, c, { ms: 60000, ...opt });
+      return { t, erro: erroDe(t) || (cdata(o) && (/^\s*(Error|Failure)\b.*$/im.exec(t) || [])[0]) || null };
+    };
     if (nokia) {
       if (s.promptRe) s.promptRe = new RegExp(s.promptRe.source.replace("{0,40}", "{0,160}"));
       await cmd("environment inhibit-alarms mode batch");
     }
-    const entrar = async () => { if (!nokia) await cmd(hw ? "config" : "configure terminal"); };
+    const entrar = async () => { if (!nokia) await cmd(hw || cdata(o) ? "config" : "configure terminal"); };
     const sair = async () => { if (nokia) await cmd("exit all"); else { await cmd(sai); await cmd(sai); } };
     const enviar = async (y, lista) => {
       let principal = lista === y.blocos.antes && !y.x.completar;
@@ -332,6 +345,8 @@ async function rodarLote(o, lote, incompletas) {
       }
     }
     await sair();
+    // C-DATA grava sozinha (autosave a cada 2 min)
+    if (cdata(o)) return { gravou: true, erroGravar: null };
     const g = await cmd(hw ? "save" : nokia ? "admin save" : "write", { sim: true, ms: 180000 });
     return { gravou: !g.erro, erroGravar: g.erro };
   });

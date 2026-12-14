@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.14-5 — Restaurar ONUs na C-DATA EPON
+
+- **Restaurar ONUs** agora funciona na **C-DATA EPON (firmware V1.4)**: cópia diária das ONUs (cadastro pelo MAC, VLAN
+  e nome, por PON) e, se a OLT perder os cadastros, o portal mostra os comandos para recadastrar cada ONU com o mesmo
+  número e a mesma VLAN. Nada é enviado sem confirmação. Depois de instalar, use **Copiar agora** para ter a primeira cópia.
+
 ## v2026.12.14-4 — C-DATA EPON completa
 
 - **OLT C-DATA EPON (firmware V1.4):** agora lida pelo **SNMP** (mais rápido; o Telnet fica de reserva), com o
