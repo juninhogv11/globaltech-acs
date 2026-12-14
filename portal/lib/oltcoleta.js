@@ -7,6 +7,7 @@
 //   FiberHome AN5516/AN6000: só SNMP (5875.800.3.10.1.1, tabela de ONUs autorizadas)
 //   Huawei MA5608T / MA5800-X2/X15/X17: só SNMP (HUAWEI-XPON-MIB 2011.6.128.1.1.2), conferido em OLTs reais
 //   Cianet EPON 4 PON: só SNMP (enterprise 34592: lista de MACs autorizados + ONUs registradas), conferido em OLT real
+//   C-DATA EPON (firmware V1.4.1): só Telnet (show ont info por PON: MAC e online/offline), conferido em OLT real
 //   Os 3 últimos foram feitos SEM OLT real (25/11/2026): ver HISTORICO.md o que falta conferir.
 // Guarda em data/olt-onus.json: estado atual de cada ONU e histórico de quedas (45 dias).
 const fs = require("fs");
@@ -473,6 +474,44 @@ async function coletarCianetSnmp(o) {
   return onus;
 }
 
+// ---------- C-DATA EPON (firmware V1.4.1_190422, HW V2.0) ----------
+// Conferido em OLT real (Infonet, 14/12/2026). Login ">>User name:" -> "OLT>" -> enable (sem senha) -> "config":
+//   show ont register-statistics all   "  0/0  1   0   24   21"  (F/S, PON, autofind, autorizadas, online)
+//   show ont info 0/0 <PON> all        "  0/0  1  6   00:11:22:33:44:55 active    offline  initial  initial"
+//                                      (paginação "--More ( Press 'Q' to quit )--"; "show ont info all" não existe)
+// Sem motivo da queda nem sinal (RX) nessas telas.
+const CDATA_PONS = /^\s*(\d+\/\d+)\s+(\d+)\s+\d+\s+(\d+)\s+\d+\s*$/gm;
+// Sem "^": a 1ª linha depois do --More-- chega com restos do apagar da paginação (faltava 1 ONU por página)
+const CDATA_ONU = /(?<![\d\/])(\d+\/\d+)\s+(\d+)\s+(\d+)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){5})\s+(\S+)\s+(online|offline)\b/i;
+function lerOnusCdata(txt) {
+  const onus = [];
+  for (const l of String(txt).split("\n")) {
+    const m = l.match(CDATA_ONU);
+    if (m) onus.push({ index: `${m[1]}/${m[2]}:${m[3]}`, mac: normMac(m[4]), sn: "", online: /^online$/i.test(m[6]), estadoOlt: m[6].toLowerCase(),
+      causa: /^online$/i.test(m[6]) ? null : "outro" });
+  }
+  return onus;
+}
+async function coletarCdata(o) {
+  return olts.sessaoCli(o.id, async (s) => {
+    const [, est] = await telnet.executar(s, ["config", "show ont register-statistics all"], 60000);
+    // Só PONs com ONU autorizada
+    const pons = [...est.saida.matchAll(CDATA_PONS)].filter((m) => +m[3] > 0).map((m) => `${m[1]} ${m[2]}`);
+    if (!pons.length) throw new Error(`a OLT não listou as PONs (show ont register-statistics all): "${est.saida.trim().slice(0, 80)}"`);
+    const r = await telnet.executar(s, pons.map((p) => `show ont info ${p} all`), 60000);
+    return r.flatMap((x) => lerOnusCdata(x.saida));
+  });
+}
+async function statusCdata(o) {
+  const r = await olts.lerComandos(o.id, ["show uptime", "show temperature"]);
+  const out = { nivel: "ok" };
+  const up = r.saidas[0].saida.match(/up time\s*:\s*(.+)/i);
+  if (up) out.ligadoSeg = durTxt(up[1]);
+  const tm = r.saidas[1].saida.match(/temperature[^:]*:\s*(-?[\d.]+)/i);
+  if (tm) { out.temp = Number(tm[1]); out.nivel = nivelTemp(out.temp); }
+  return out;
+}
+
 // ---------- Huawei MA5608T / MA5800-X2/X15/X17 (HUAWEI-XPON-MIB, enterprise 2011) ----------
 // Conferido na MIB (mibs.observium.org) e em OLTs reais em 25/11/2026 (MA5608T V800R015, MA5800-X2 V100R019, X15 V100R020,
 // X17): serial, estado, causa, RX na ONT e na OLT batem com "display ont info" / "display ont optical-info". Tabelas indexadas por .<ifIndex da PON>.<id da ONT>:
@@ -871,6 +910,7 @@ async function lerStatus(o, c) {
     else if (o.tipo === "nokia" && o.temCommunity) s = await statusNokia(o);
     else if (o.tipo === "vsol" || o.tipo === "vsol_gpon") s = await statusVsol(o);
     else if (o.tipo === "zte_c220") s = await statusZteC220(o);
+    else if (o.tipo === "cdata_epon") s = await statusCdata(o);
     else if ((o.tipo === "fh_an5516" || o.tipo === "fh_an6000") && o.temCommunity) s = await statusFh(o);
     else if (olts.ehHuawei(o.tipo) && o.temCommunity) s = await statusHuawei(o);
     else return;
@@ -983,6 +1023,7 @@ async function coletar(forcar = false, ids = null) {
           else if (o.tipo === "vsol_gpon") ({ onus, ...extra } = await coletarVsolGpon(o, vinc));
           else if (o.tipo === "nokia") onus = await coletarNokia(o);
           else if (o.tipo === "zte_c220") onus = await coletarZteC220(o);
+          else if (o.tipo === "cdata_epon") onus = await coletarCdata(o);
           else if (o.tipo === "fh_an5516" || o.tipo === "fh_an6000") throw new Error(o.temCommunity ? `SNMP falhou (${extra.snmpErro}); a FiberHome é lida só por SNMP` : "a FiberHome é lida só por SNMP: cadastre a community");
           else if (olts.ehHuawei(o.tipo)) throw new Error(o.temCommunity ? `SNMP falhou (${extra.snmpErro}); a Huawei é lida só por SNMP` : "a Huawei é lida só por SNMP: cadastre a community");
           else if (o.tipo === "cianet_epon") throw new Error(o.temCommunity ? `SNMP falhou (${extra.snmpErro}); a Cianet é lida só por SNMP` : "a Cianet é lida só por SNMP: cadastre a community");

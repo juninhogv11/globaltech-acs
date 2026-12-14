@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.14-3 — OLT C-DATA EPON
+
+- **OLTs:** novo tipo **C-DATA EPON (firmware V1.4)**, para as C-DATA EPON que não são lidas pelo tipo Cianet.
+  O portal lê pelo Telnet a lista de ONUs de cada PON (MAC e online/offline), a temperatura e o tempo ligada.
+  Conferido numa OLT real (4 PON, 143 ONUs). Essa OLT não informa o sinal (RX) nem o motivo da queda nessas telas.
+- **Atenção:** quem tem OLT C-DATA cadastrada como "Cianet EPON" com "erro na leitura": edite a OLT, troque o tipo
+  para **C-DATA EPON (firmware V1.4)** e preencha o usuário e a senha do Telnet.
+- Telnet: reconhece a paginação "--More ( Press 'Q' to quit )--".
+
 ## v2026.12.14-2 — Configurações e usuários Administrador/Suporte
 
 - **Menu Configurações:** reúne **Usuários**, **Personalização** e **Conferir instalação**.

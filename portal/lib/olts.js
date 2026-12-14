@@ -20,6 +20,7 @@ const TIPOS = {
   fh_an5516: "FiberHome AN5516",
   fh_an6000: "FiberHome AN6000",
   cianet_epon: "Cianet EPON (4 PON)",
+  cdata_epon: "C-DATA EPON (firmware V1.4)",
   huawei_ma5608t: "Huawei MA5608T",
   huawei_ma5800_x2: "Huawei MA5800-X2",
   huawei_ma5800_x15: "Huawei MA5800-X15",
@@ -28,7 +29,7 @@ const TIPOS = {
 // Huawei MA5600T/MA5800: todos os modelos usam a mesma MIB (HUAWEI-XPON-MIB) e a mesma CLI
 const ehHuawei = (tipo) => String(tipo || "").startsWith("huawei_");
 // Tipos que entram com prompt de usuário (">") e pedem "enable" com a senha admin (a Huawei entra sem senha)
-const COM_ENABLE = new Set(["vsol", "vsol_gpon", "fh_an5516", "fh_an6000", "cianet_epon", ...Object.keys(TIPOS).filter(ehHuawei)]);
+const COM_ENABLE = new Set(["vsol", "vsol_gpon", "fh_an5516", "fh_an6000", "cianet_epon", "cdata_epon", ...Object.keys(TIPOS).filter(ehHuawei)]);
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
 function chave() {
