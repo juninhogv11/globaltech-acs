@@ -77,7 +77,7 @@ O assistente pergunta, em ordem:
 |---|---|
 | Opções do ACS | Backup, Firewall da NBI, arquivo do teste de velocidade |
 | GenieACS | nome/IP do ACS usado pelos roteadores, porta CWMP, usuário/senha do Connection Request, NTP, memória do MongoDB |
-| Sistema de gestão | **SGP** (host, APP e TOKEN), **Hubsoft** (URL da API, client_id, client_secret, usuário e senha da API — o login é testado na hora) ou nenhum |
+| Sistema de gestão | **SGP** (host, APP e TOKEN; gravados no ACS e no portal — só o portal: ele pergunta também), **Hubsoft** (URL da API, client_id, client_secret, usuário e senha da API — o login é testado na hora) ou nenhum |
 | Portal | porta, IP visto pelos roteadores, IP do GenieACS (se estiver em outro servidor), HTTPS, usuário e senha do administrador |
 | Backup | destino FTP/FTPS/SFTP, usuário, senha e senha de criptografia |
 | Firewall | IPs que podem acessar a API NBI (7557) e a API de backup (7570) |

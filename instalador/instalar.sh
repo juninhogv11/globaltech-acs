@@ -421,7 +421,18 @@ if [ $I_PORTAL = 1 ]; then
     CLIENTE_URL=$(perguntar "Link para abrir o cliente no Hubsoft (opcional).\nAbra um cliente no Hubsoft, copie o endereço do navegador e troque\no número do cliente (id_cliente) por {id}. Vazio = sem link." "${CLIENTE_URL:-}" opcional)
   elif [ "$SISTEMA" = sgp ]; then
     CLIENTE_URL=""
-    SGP_URL=$(perguntar "Endereço do SGP para abrir a ficha do cliente (opcional):" "${SGP_URL:-https://${SGP_HOST:-suaempresa.sgp.net.br}}" opcional)
+    # Só o portal (ACS em outro servidor): o APP e o TOKEN ainda não foram perguntados (com o ACS junto, já foram acima)
+    if [ $I_ACS = 0 ]; then
+      SGP_TOKEN=""
+      if sim_nao "Ligar o portal à API do SGP?\n\nSem isso NÃO funcionam no portal: o nome do cliente nas ONUs e a\nimportação de clientes no Mapa da Rede.\n\nPrecisa do APP e do TOKEN da API do SGP (os mesmos do servidor ACS:\n/opt/genieacs/sgp.env)." 15; then
+        SGP_APP=$(perguntar "SGP — nome do APP (app):" "${SGP_APP:-}")
+        SGP_TOKEN=$(senha "SGP — TOKEN da API:")
+      fi
+    fi
+    # Com a API ligada o endereço é obrigatório: a consulta de clientes usa SGP_URL
+    SGP_URL=$(perguntar "Endereço do SGP (ficha do cliente e consulta de clientes):" "${SGP_URL:-https://${SGP_HOST:-suaempresa.sgp.net.br}}" "$([ -n "${SGP_TOKEN:-}" ] || echo opcional)")
+    SGP_URL=${SGP_URL%/}
+    [ -z "$SGP_URL" ] || [[ "$SGP_URL" =~ ^https?:// ]] || SGP_URL="https://$SGP_URL"
   else
     SGP_URL=""; CLIENTE_URL=""
   fi
@@ -505,6 +516,7 @@ fi
 if [ $I_PORTAL = 1 ]; then
   RESUMO+="PORTAL em http://$PORTAL_IP:$PORTAL_PORTA  (usuário $ADMIN_USER)\n"
   RESUMO+="  NBI: $NBI_URL_PORTAL\n  Download do teste: $SPEED_DL\n  HTTPS: $([ $COOKIE_SECURE = 1 ] && echo sim || echo não)\n"
+  [ "$SISTEMA" = sgp ] && RESUMO+="  Consulta de clientes no SGP: $([ -n "${SGP_TOKEN:-}" ] && echo "sim (app $SGP_APP)" || echo não)\n"
   [ $I_ACS = 0 ] && RESUMO+="  Backup do ACS no portal: $([ -n "${BACKUP_TOKEN_EXT:-}" ] && echo sim || echo não)\n"
   RESUMO+="\n"
 fi
@@ -765,6 +777,11 @@ if [ $I_PORTAL = 1 ]; then
   set_env "$PENV" SGP_URL "$SGP_URL"
   set_env "$PENV" SISTEMA_NOME "$SISTEMA_NOME"
   set_env "$PENV" CLIENTE_URL "${CLIENTE_URL:-}"
+  # SGP: nome do cliente nas ONUs e importação de clientes no Mapa (sem token digitado, mantém o que já estava)
+  if [ "$SISTEMA" = sgp ] && [ -n "${SGP_TOKEN:-}" ]; then
+    set_env "$PENV" SGP_APP "${SGP_APP:-}"
+    set_env "$PENV" SGP_TOKEN "$SGP_TOKEN"
+  fi
   # Hubsoft: o portal grava o Wi-Fi alterado na Documentação de Senhas do serviço
   if [ "$SISTEMA" = hubsoft ] && [ -n "${HUBSOFT_URL:-}" ]; then
     set_env "$PENV" HUBSOFT_URL "$HUBSOFT_URL"
