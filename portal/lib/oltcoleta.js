@@ -1039,6 +1039,9 @@ let aparelhosFn = null;
 
 // ---------- Coleta geral ----------
 let rodando = false;
+// OLT que respondia e ficou muda: lida de novo no fim da coleta, pelo menos este tempo depois. Algumas param a gerência por
+// ~20 s sem afetar os clientes (Cianet FD1104SN-R1, 12/2026). Só se a leitura anterior foi boa: OLT desligada não atrasa todas.
+const REPETIR_MS = 40000;
 
 // Apaga o que ficou guardado de OLTs que saíram do cadastro: ONUs, quedas, última leitura, temperatura e séries de sinal.
 // Roda ao apagar uma OLT e no começo de cada coleta (limpa também as sobras de versões antigas, que não apagavam nada).
@@ -1109,7 +1112,10 @@ async function coletar(forcar = false, ids = null) {
     catch (e) { aparelhosOk = false; console.error("coleta OLT: lista de aparelhos:", e.message); }
   }
   try {
-    for (const o of naHora) {
+    const fila = [...naHora], mudas = new Map(); // mudas: id -> hora da 1ª tentativa
+    for (const o of fila) {
+      const muda = mudas.get(o.id);
+      if (muda) await new Promise((ok) => setTimeout(ok, Math.max(0, muda + REPETIR_MS - Date.now())));
       const c = { em: agora, ok: false };
       try {
         let onus, extra = {};
@@ -1187,6 +1193,12 @@ async function coletar(forcar = false, ids = null) {
           energia: onus.filter((x) => x.causa === "energia").length, fibra: onus.filter((x) => x.causa === "fibra").length, ...extra });
       } catch (e) { c.erro = e.message; }
       const ant = db.coletas[o.id];
+      if (!c.ok && !muda && ant && ant.ok && /sem resposta de/.test(c.erro || "")) {
+        mudas.set(o.id, Date.now());
+        fila.push(o);
+        continue;
+      }
+      if (c.ok && muda) console.log(new Date().toISOString(), `coleta OLT ${o.descricao}: sem resposta na 1ª tentativa, respondeu na 2ª`);
       // Falhas de leitura das últimas 24 h (uma falha isolada não abre alerta, mas fica visível no card da OLT)
       c.falhas = ((ant && ant.falhas) || []).filter((t) => Date.now() - Date.parse(t) < 86400000);
       if (!c.ok) {

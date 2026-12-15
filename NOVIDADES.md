@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.15-3 — OLT que para de responder por alguns segundos
+
+- **Menos falhas falsas na leitura das OLTs:** se uma OLT que vinha respondendo ficar sem responder, o portal lê as outras
+  e tenta essa de novo depois de 40 segundos. Só registra falha (e conta para o alerta) se as duas tentativas falharem.
+- Vale para todas as marcas. Nesse caso, a leitura (inclusive o **Ler ONUs agora**) demora cerca de 40 segundos a mais.
+
 ## v2026.12.15-2 — Backup guardado no portal (baixar, enviar e restaurar)
 
 - Página **Backups**: nova parte **Guardados no portal**, além do backup do ACS/FTP e sem depender dele. Cópia automática
