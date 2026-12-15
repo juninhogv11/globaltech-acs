@@ -2,10 +2,10 @@
 // Cliente da API NBI do GenieACS (porta 7557)
 const { NBI_URL } = require("./env");
 
-async function request(path, { method = "GET", body, timeout = 15000 } = {}) {
+async function request(path, { method = "GET", body, timeout = 15000, tipo = "application/json" } = {}) {
   const res = await fetch(NBI_URL + path, {
     method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers: body !== undefined ? { "Content-Type": tipo } : undefined,
     body: body !== undefined ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined,
     signal: AbortSignal.timeout(timeout),
   });
@@ -69,6 +69,10 @@ module.exports = {
   },
   async list(collection) {
     return (await request(`/${collection}/`)).data || [];
+  },
+  // Grava provision/virtual parameter (texto do script) ou preset (JSON)
+  async gravar(collection, id, body, json) {
+    return request(`/${collection}/${enc(id)}`, { method: "PUT", body, tipo: json ? "application/json" : "text/plain; charset=utf-8" });
   },
   async deleteFile(name) {
     return request(`/files/${enc(name)}`, { method: "DELETE" });

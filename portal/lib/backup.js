@@ -9,6 +9,9 @@ const { USERS_FILE } = require("./env");
 const AGENT = (process.env.BACKUP_AGENT_URL || "").replace(/\/+$/, "");
 const TOKEN = process.env.BACKUP_TOKEN || "";
 const DATA = path.dirname(USERS_FILE);
+// Ficam fora dos backups: as cópias locais (senão um backup conteria os outros) e as sessões abertas
+const DIR_LOCAIS = "backups-locais";
+const foraDoBackup = (rel) => rel === "sessions.json" || rel.startsWith(DIR_LOCAIS + "/");
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
@@ -54,7 +57,7 @@ function walk(dir, base = dir) {
 
 function portalBundle() {
   const arquivos = {};
-  for (const rel of walk(DATA)) arquivos[rel] = fs.readFileSync(path.join(DATA, rel)).toString("base64");
+  for (const rel of walk(DATA).filter((r) => !foraDoBackup(r))) arquivos[rel] = fs.readFileSync(path.join(DATA, rel)).toString("base64");
   return { versao: 1, criado: new Date().toISOString(), arquivos };
 }
 
@@ -63,7 +66,7 @@ function restorePortal(bundle, { incluirUsuarios = false } = {}) {
   if (!bundle || bundle.versao !== 1 || typeof bundle.arquivos !== "object") throw bad("Dados do portal inválidos no backup.");
   const gravados = [];
   for (const [rel, b64] of Object.entries(bundle.arquivos)) {
-    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)?$/.test(rel) || rel.includes("..")) continue;
+    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)?$/.test(rel) || rel.includes("..") || foraDoBackup(rel)) continue;
     if (rel === "users.json" && !incluirUsuarios) continue;
     const dest = path.join(DATA, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -74,4 +77,4 @@ function restorePortal(bundle, { incluirUsuarios = false } = {}) {
   return gravados;
 }
 
-module.exports = { configured, tokenOk, agent, portalBundle, restorePortal };
+module.exports = { configured, tokenOk, agent, portalBundle, restorePortal, DIR_LOCAIS };

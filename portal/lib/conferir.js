@@ -9,6 +9,7 @@ const { execFile } = require("child_process");
 const env = require("./env");
 const nbi = require("./nbi");
 const backup = require("./backup");
+const backuplocal = require("./backuplocal");
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const atualizacao = require("./atualizacao");
@@ -132,6 +133,11 @@ async function atualizador(out) {
 
 async function integracoes(out) {
   const g = "Integrações";
+  const loc = backuplocal.listar(), ultLocal = loc.backups.find((b) => b.tipo === "diario");
+  const minLocal = ultLocal ? idade(ultLocal.data.replace(" ", "T")) : Infinity;
+  out.push({ grupo: g, nome: "Backup no portal", nivel: loc.erroDiario || minLocal > 36 * 60 ? "warn" : "ok",
+    detalhe: loc.erroDiario || `último ${txtIdade(minLocal)}`,
+    dica: loc.erroDiario ? "A cópia diária falhou: confira o espaço em disco." : minLocal > 36 * 60 ? "Feito todo dia às 3h. Logo depois de atualizar o portal, a primeira cópia sai em uns 5 minutos." : "" });
   if (backup.configured()) {
     try {
       const l = await backup.agent("GET", "/backups", undefined, 15000);

@@ -1552,15 +1552,29 @@ const BK_TIPOS = { diario: "Diário", manual: "Manual", "pre-restauracao": "Ante
 
 async function pageBackups() {
   const r = await api("/backups");
-  if (!r.configurado) {
-    view.innerHTML = `<div class="page-head"><h1>Backups</h1></div>
-      <div class="card"><div class="empty">Backup não configurado no portal: faltam <code>BACKUP_AGENT_URL</code> e <code>BACKUP_TOKEN</code> no <code>.env</code>.</div></div>`;
-    return;
-  }
   const list = r.backups || [];
-  view.innerHTML = `
-    <div class="page-head"><h1>Backups</h1><span class="muted">${list.length} backup(s)</span>
-      <button class="btn primary" id="bk-now" style="margin-left:auto" ${r.ocupado ? "disabled" : ""}>Fazer backup agora</button></div>
+  view.innerHTML = `<div class="page-head"><h1>Backups</h1></div>${secaoLocal(r.local)}${secaoAcs(r, list)}`;
+  ligarBackupLocal(r.local);
+
+  $("#bk-now")?.addEventListener("click", async () => {
+    try {
+      const b = await api("/backups", { method: "POST", loading: "Fazendo backup… (pode levar alguns minutos)" });
+      toast(b.enviado ? `Backup feito e enviado ao FTP (${fmtSize(b.size)}).` : `Backup feito só no servidor do ACS. ${(b.avisos || []).join(" ")}`, !b.enviado);
+      route(true);
+    } catch (e) { toast(e.message, true); }
+  });
+  view.querySelectorAll("[data-bk-restore]").forEach((btn) => btn.addEventListener("click", () => restoreDialog(list.find((b) => b.name === btn.dataset.bkRestore))));
+}
+
+// Backup completo feito no servidor do ACS (e enviado ao FTP)
+function secaoAcs(r, list) {
+  const topo = (extra = "") => `<div class="page-head" style="margin-top:24px"><h2 style="margin:0">No servidor do ACS e no FTP</h2>${extra}</div>`;
+  if (!r.configurado || r.erroAgente) {
+    return topo() + `<div class="card"><div class="empty">${r.erroAgente ? `<span style="color:var(--bad)">${esc(r.erroAgente)}</span>`
+      : "Não configurado neste portal. As cópias guardadas no portal, acima, funcionam sem ele."}</div></div>`;
+  }
+  return topo(`<span class="muted">${list.length} backup(s)</span>
+      <button class="btn" id="bk-now" style="margin-left:auto" ${r.ocupado ? "disabled" : ""}>Fazer backup do ACS agora</button>`) + `
     <div class="card" style="margin-bottom:16px">
       <p style="margin:0">Backup automático todo dia às 02:00: banco do GenieACS (aparelhos, provisions, presets, firmwares),
         configuração do servidor e dados do portal (Wi-Fi guardado, firmwares, fotos). Os arquivos são criptografados.</p>
@@ -1576,15 +1590,173 @@ async function pageBackups() {
         <td>${b.size ? fmtSize(b.size) : "—"}</td>
         <td><button class="btn sm" data-bk-restore="${esc(b.name)}">Restaurar…</button></td></tr>`).join("")}</tbody>
     </table></div>` : `<div class="empty">Nenhum backup ainda.</div>`}</div>`;
+}
 
-  $("#bk-now").addEventListener("click", async () => {
+// Cópias guardadas no próprio portal: baixar, enviar, restaurar e apagar
+const BKL_TIPOS = { diario: "Diário", manual: "Manual", "antes-de-restaurar": "Antes de restaurar", enviado: "Enviado" };
+
+function secaoLocal(l) {
+  const origem = (b) => (b.tipo === "enviado" && b.criado
+    ? `<br><small class="muted">cópia de ${esc(new Date(b.criado).toLocaleString("pt-BR"))}${b.provedor ? ` · ${esc(b.provedor)}` : ""}</small>` : "");
+  return `<div class="page-head"><h2 style="margin:0">Guardados no portal</h2><span class="muted">${l.backups.length} backup(s)</span>
+      <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="bkl-enviar">Enviar arquivo…</button>
+      <button class="btn primary" id="bkl-criar" ${l.ocupado ? "disabled" : ""}>Fazer backup agora</button></span>
+      <input type="file" id="bkl-arq" accept=".gtbackup" hidden></div>
+    <div class="card" style="margin-bottom:16px">
+      <p style="margin:0">Todo dia às 3h o portal guarda uma cópia dos dados dele (OLTs, cópias das ONUs, Mapa da Rede, Wi-Fi guardado, fotos, usuários)
+        e da configuração do ACS (provisions, presets e virtual parameters). Ficam os ${l.manterDiarios} diários mais novos; os manuais e os enviados ficam até você apagar.</p>
+      <p class="muted" style="margin:8px 0 0">Estas cópias ficam neste mesmo servidor: <b>baixe uma de vez em quando</b> e guarde fora dele.
+        A lista de aparelhos do ACS, os arquivos de firmware e o <code>.env</code> do portal não entram.</p>
+      ${l.erroDiario ? `<p style="margin:8px 0 0;color:var(--bad)">A última cópia diária falhou: ${esc(l.erroDiario)}</p>` : ""}
+      ${l.ocupado ? `<p style="margin:8px 0 0"><b>Em andamento: ${esc(l.ocupado)}…</b></p>` : ""}
+    </div>
+    <div class="card">${l.backups.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Data</th><th>Tipo</th><th>Conteúdo</th><th>Feito por</th><th>Tamanho</th><th></th></tr></thead>
+      <tbody>${l.backups.map((b) => `<tr>
+        <td>${esc(b.data)}${origem(b)}</td><td>${esc(BKL_TIPOS[b.tipo] || b.tipo)}</td>
+        <td>${b.acs ? "Portal + configuração do ACS" : "Só o portal"}${b.aviso ? `<br><small style="color:var(--bad)">${esc(b.aviso)}</small>` : ""}</td>
+        <td>${esc(b.por || "—")}</td><td>${fmtSize(b.tamanho)}</td>
+        <td style="white-space:nowrap"><button class="btn sm" data-bkl-baixar="${esc(b.nome)}">Baixar…</button>
+          <button class="btn sm" data-bkl-restaurar="${esc(b.nome)}">Restaurar…</button>
+          <button class="btn sm" data-bkl-apagar="${esc(b.nome)}">Apagar</button></td></tr>`).join("")}</tbody>
+    </table></div>` : `<div class="empty">Nenhum backup ainda.</div>`}</div>`;
+}
+
+function ligarBackupLocal(l) {
+  const cada = (attr, fn) => view.querySelectorAll(`[data-bkl-${attr}]`).forEach((el) =>
+    el.addEventListener("click", () => fn(l.backups.find((b) => b.nome === el.getAttribute(`data-bkl-${attr}`)))));
+  $("#bkl-criar").addEventListener("click", async () => {
     try {
-      const b = await api("/backups", { method: "POST", loading: "Fazendo backup… (pode levar alguns minutos)" });
-      toast(b.enviado ? `Backup feito e enviado ao FTP (${fmtSize(b.size)}).` : `Backup feito só no servidor do ACS. ${(b.avisos || []).join(" ")}`, !b.enviado);
+      const b = await api("/backups/locais", { method: "POST", loading: "Fazendo backup…" });
+      toast(b.aviso ? `Backup do portal feito. ${b.aviso}` : `Backup feito (${fmtSize(b.tamanho)}).`, !!b.aviso);
       route(true);
     } catch (e) { toast(e.message, true); }
   });
-  view.querySelectorAll("[data-bk-restore]").forEach((btn) => btn.addEventListener("click", () => restoreDialog(list.find((b) => b.name === btn.dataset.bkRestore))));
+  $("#bkl-enviar").addEventListener("click", () => $("#bkl-arq").click());
+  $("#bkl-arq").addEventListener("change", async (ev) => {
+    const f = ev.target.files[0];
+    ev.target.value = "";
+    if (!f) return;
+    const senha = await senhaBackupDialog("Enviar backup", `Arquivo: ${f.name}`, "Enviar", false);
+    if (senha) enviarBackup(f, senha);
+  });
+  cada("baixar", baixarBackup);
+  cada("restaurar", restaurarLocalDialog);
+  cada("apagar", async (b) => {
+    if (!confirm(`Apagar o backup de ${b.data} (${BKL_TIPOS[b.tipo]})? Não dá para desfazer.`)) return;
+    try {
+      await api(`/backups/locais/${encodeURIComponent(b.nome)}`, { method: "DELETE", loading: "Apagando…" });
+      toast("Backup apagado.");
+      route(true);
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
+// Pede a senha do arquivo; nova = escolhendo agora (digita duas vezes). Devolve null se cancelar
+function senhaBackupDialog(titulo, texto, botao, nova) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "fw-dialog";
+    const campo = (id, rotulo) => `<label style="display:flex;flex-direction:column;gap:4px;font-size:13px;margin-top:10px">${rotulo}
+      <input type="password" id="${id}" autocomplete="new-password" maxlength="200" style="width:100%"></label>`;
+    dlg.innerHTML = `<form method="dialog"><h2>${titulo}</h2><p class="muted" style="margin:0">${esc(texto)}</p>
+      ${campo("bks-1", nova ? "Crie uma senha para o arquivo (mínimo 8 caracteres)" : "Senha do arquivo (a escolhida ao baixar)")}
+      ${nova ? campo("bks-2", "Repita a senha") + `<p class="muted" style="font-size:12.5px;margin:12px 0 0">O arquivo tem senhas das OLTs e de Wi-Fi, por isso sai protegido.
+        <b>Anote a senha:</b> sem ela o arquivo não abre, e ninguém consegue recuperar.</p>` : ""}
+      <div class="fw-actions"><button class="btn" type="button" id="bks-x">Cancelar</button>
+        <button class="btn primary" value="ok" type="submit" id="bks-ok" disabled>${botao}</button></div></form>`;
+    document.body.appendChild(dlg);
+    const v = (id) => dlg.querySelector(id).value;
+    dlg.addEventListener("input", () => { dlg.querySelector("#bks-ok").disabled = v("#bks-1").length < 8 || (nova && v("#bks-1") !== v("#bks-2")); });
+    dlg.querySelector("#bks-x").addEventListener("click", () => dlg.close("cancel"));
+    dlg.addEventListener("close", () => { const s = dlg.returnValue === "ok" ? v("#bks-1") : null; dlg.remove(); resolve(s); });
+    dlg.showModal();
+  });
+}
+
+async function baixarBackup(b) {
+  const senha = await senhaBackupDialog("Baixar backup", `${b.data} · ${BKL_TIPOS[b.tipo]}`, "Baixar", true);
+  if (!senha) return;
+  showLoading("Preparando o arquivo…");
+  try {
+    const res = await fetch(`/api/backups/locais/${encodeURIComponent(b.nome)}/baixar`, { method: "POST",
+      headers: { "X-Requested-With": "portal", "Content-Type": "application/json" }, body: JSON.stringify({ senha }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = b.nome.replace(/\.json\.gz$/, ".gtbackup");
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    hideLoading();
+    toast("Backup baixado. Guarde o arquivo fora deste servidor e anote a senha.");
+  } catch (e) { hideLoading(); toast(e.message, true); }
+}
+
+// Em pedaços de 512 KB (o nginx dos servidores já instalados limita o tamanho de cada pedido)
+async function enviarBackup(f, senha) {
+  const id = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const PED = 512 * 1024;
+  showLoading("Enviando o arquivo…");
+  try {
+    if (!f.size) throw new Error("Arquivo vazio.");
+    for (let i = 0; i < f.size; i += PED) {
+      $("#overlay-msg").textContent = `Enviando o arquivo… ${Math.round((i / f.size) * 100)}%`;
+      const res = await fetch("/api/backups/locais/envio?" + new URLSearchParams({ id, inicio: i }), { method: "POST",
+        headers: { "X-Requested-With": "portal", "Content-Type": "application/octet-stream" }, body: f.slice(i, i + PED) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    }
+    $("#overlay-msg").textContent = "Conferindo o arquivo…";
+    await api("/backups/locais/envio/concluir", { method: "POST", body: { id, senha }, loading: false });
+    hideLoading();
+    toast("Backup enviado e conferido. Para usar, clique em Restaurar na lista.");
+    route(true);
+  } catch (e) { hideLoading(); toast(e.message, true); }
+}
+
+function restaurarLocalDialog(b) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  const opt = (v, titulo, texto, extra) => `<label class="fw-item"><input type="radio" name="esc" value="${v}" ${extra}>
+    <span class="fw-body"><span class="fw-ver">${titulo}</span><span class="muted" style="font-size:13px">${texto}</span></span></label>`;
+  dlg.innerHTML = `<form method="dialog">
+    <h2>Restaurar backup do portal</h2>
+    <p class="muted" style="margin:0 0 14px">${esc(b.data)} · ${esc(BKL_TIPOS[b.tipo])}${b.provedor ? ` · ${esc(b.provedor)}` : ""}</p>
+    <div class="fw-list">
+      ${opt("portal", "Dados do portal", "OLTs, cópias das ONUs, Mapa da Rede, Wi-Fi guardado, fotos e nome do provedor. O portal reinicia. Não envia nada às OLTs nem aos roteadores.", "checked")}
+      ${opt("acs", "Configuração do ACS", b.acs ? "Provisions, presets e virtual parameters voltam a ser os do backup e passam a valer para <b>todos os aparelhos</b>. O que foi criado depois do backup continua." : "Este backup não tem a configuração do ACS.", b.acs ? "" : "disabled")}
+    </div>
+    <label id="rl-users" style="display:block;margin-top:12px;font-size:13px"><input type="checkbox" id="rl-users-cb"> Restaurar também os usuários e senhas do portal</label>
+    <p class="muted" style="font-size:12.5px;margin:14px 0 6px">Antes, o portal guarda uma cópia do estado atual ("Antes de restaurar"), para poder voltar.</p>
+    <label style="display:flex;flex-direction:column;gap:4px;font-size:13px"><span>Digite <b>RESTAURAR</b> para confirmar</span>
+      <input id="rl-conf" autocomplete="off" style="width:100%"></label>
+    <div class="fw-actions"><button class="btn" type="button" id="rl-x">Cancelar</button>
+      <button class="btn primary" value="ok" type="submit" id="rl-ok" disabled>Restaurar</button></div></form>`;
+  document.body.appendChild(dlg);
+  const escopo = () => dlg.querySelector("input[name=esc]:checked").value;
+  const sync = () => {
+    dlg.querySelector("#rl-users").style.display = escopo() === "portal" ? "block" : "none";
+    dlg.querySelector("#rl-ok").disabled = dlg.querySelector("#rl-conf").value.trim().toUpperCase() !== "RESTAURAR";
+  };
+  dlg.addEventListener("input", sync);
+  dlg.addEventListener("change", sync);
+  dlg.querySelector("#rl-x").addEventListener("click", () => dlg.close("cancel"));
+  dlg.addEventListener("close", async () => {
+    const body = { escopo: escopo(), incluirUsuarios: dlg.querySelector("#rl-users-cb").checked, confirmacao: dlg.querySelector("#rl-conf").value };
+    const ok = dlg.returnValue === "ok";
+    dlg.remove();
+    if (!ok) return;
+    try {
+      const r = await api(`/backups/locais/${encodeURIComponent(b.nome)}/restaurar`, { method: "POST", body, loading: "Restaurando…" });
+      if (r.escopo === "portal") {
+        toast(`Dados do portal restaurados (${r.gravados.length} arquivo(s)). O portal está reiniciando…`);
+        setTimeout(() => location.reload(), 8000);
+      } else {
+        toast(r.itens ? `${r.itens} item(ns) da configuração do ACS restaurados.` : "A configuração do ACS já estava igual à do backup.");
+        route(true);
+      }
+    } catch (e) { toast(e.message, true); }
+  });
+  dlg.showModal();
 }
 
 async function restoreDialog(b) {

@@ -12,6 +12,7 @@ const wifibackup = require("./lib/wifibackup");
 const hubsoft = require("./lib/hubsoft");
 const firmware = require("./lib/firmware");
 const backup = require("./lib/backup");
+const backuplocal = require("./lib/backuplocal");
 const diagnostico = require("./lib/diagnostico");
 const olts = require("./lib/olts");
 const oltcoleta = require("./lib/oltcoleta");
@@ -26,7 +27,7 @@ const onurestaurar = require("./lib/onurestaurar");
 const alertas = require("./lib/alertas");
 const mapa = require("./lib/mapa");
 const otdr = require("./lib/otdr");
-if (!env.VERIFICAR) { oltcoleta.iniciar(() => devices.all()); onunomes.iniciar(); onurestaurar.iniciar(); alertas.iniciar(); }
+if (!env.VERIFICAR) { oltcoleta.iniciar(() => devices.all()); onunomes.iniciar(); onurestaurar.iniciar(); alertas.iniciar(); backuplocal.iniciar(); }
 const assistente = require("./lib/assistente");
 const atualizacao = require("./lib/atualizacao");
 const conferir = require("./lib/conferir");
@@ -687,8 +688,49 @@ api.post("/api/olts/:id/slots/:slot/reiniciar", async (req, res) => res.json(awa
 
 // ---------- Backups (API de backup no servidor GenieACS) ----------
 api.get("/api/backups", async (req, res) => {
-  if (!backup.configured()) return res.json({ configurado: false, backups: [] });
-  res.json({ configurado: true, ...(await backup.agent("GET", "/backups")) });
+  const local = backuplocal.listar();
+  if (!backup.configured()) return res.json({ configurado: false, backups: [], local });
+  // ACS fora do ar não pode esconder as cópias locais
+  const r = await backup.agent("GET", "/backups").catch((e) => ({ backups: [], erroAgente: e.message }));
+  res.json({ configurado: true, ...r, local });
+});
+
+// Cópias guardadas no próprio portal (só admin: têm senhas)
+const logLocal = (req, txt) => console.log(new Date().toISOString(), `backup local ${txt} por ${req.user.user}`);
+api.post("/api/backups/locais", async (req, res) => {
+  const r = await backuplocal.criar(req.user.user);
+  logLocal(req, `criado ${r.nome}`);
+  res.json(r);
+});
+api.post("/api/backups/locais/envio", async (req, res) => {
+  const q = new URL(req.url, "http://localhost").searchParams;
+  res.json(await backuplocal.receberPedaco(req, q.get("id"), q.get("inicio")));
+});
+api.post("/api/backups/locais/envio/concluir", async (req, res) => {
+  const r = await backuplocal.concluirEnvio(req.body.id, req.body.senha, req.user.user);
+  logLocal(req, `enviado ${r.nome}`);
+  res.json(r);
+});
+api.post("/api/backups/locais/:nome/baixar", async (req, res) => {
+  const buf = await backuplocal.baixar(req.params.nome, req.body.senha);
+  logLocal(req, `baixado ${req.params.nome}`);
+  res.set({ "Content-Type": "application/octet-stream", "Content-Length": buf.length, "Cache-Control": "no-store",
+    "Content-Disposition": `attachment; filename="${req.params.nome.replace(/\.json\.gz$/, ".gtbackup")}"` });
+  res.end(buf);
+});
+api.post("/api/backups/locais/:nome/restaurar", async (req, res) => {
+  const b = req.body;
+  if (String(b.confirmacao || "").trim().toUpperCase() !== "RESTAURAR") return res.status(400).json({ error: "Digite RESTAURAR para confirmar." });
+  const r = await backuplocal.restaurar(req.params.nome, String(b.escopo || ""), !!b.incluirUsuarios, req.user.user);
+  logLocal(req, `restaurado (${r.escopo}) ${req.params.nome}`);
+  res.json(r);
+  // Reinicia o portal para recarregar tudo (systemd sobe de novo em 5 s)
+  if (r.escopo === "portal") setTimeout(() => process.exit(0), 1000);
+});
+api.delete("/api/backups/locais/:nome", async (req, res) => {
+  await backuplocal.apagar(req.params.nome);
+  logLocal(req, `apagado ${req.params.nome}`);
+  res.json({ ok: true });
 });
 
 api.post("/api/backups", async (req, res) => {

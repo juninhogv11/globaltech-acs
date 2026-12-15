@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.15-2 — Backup guardado no portal (baixar, enviar e restaurar)
+
+- Página **Backups**: nova parte **Guardados no portal**, além do backup do ACS/FTP e sem depender dele. Cópia automática
+  todo dia às 3h (ficam as 7 mais novas) e botão **Fazer backup agora**.
+- **Baixar** (arquivo protegido por uma senha que você cria; sem ela ele não abre), **Enviar arquivo** e **Restaurar** os
+  dados do portal ou a configuração do ACS. Antes de restaurar, o portal guarda uma cópia do estado atual. Só administradores.
+- Não entram: a lista de aparelhos do ACS, os arquivos de firmware (só no backup do ACS/FTP) e o `.env` do portal.
+- **Atenção:** as cópias ficam no próprio servidor. Baixe uma de vez em quando e guarde fora dele.
+
 ## v2026.12.15 — Cliente das ONUs na C-DATA e na Cianet EPON
 
 - **Nome do cliente nas ONUs** (e **importação de clientes no Mapa da Rede**) agora funciona na **C-DATA EPON** e na
