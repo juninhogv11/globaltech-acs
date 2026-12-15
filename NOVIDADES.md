@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.15 — Cliente das ONUs na C-DATA e na Cianet EPON
+
+- **Nome do cliente nas ONUs** (e **importação de clientes no Mapa da Rede**) agora funciona na **C-DATA EPON** e na
+  **Cianet EPON**: o portal procura no SGP/Hubsoft pelo **MAC do roteador**. Na C-DATA ele lê esse MAC na OLT; nas duas,
+  se não achar, calcula a partir do MAC da ONU (roteador embutido). Só leitura na OLT e no SGP.
+- A primeira busca leva alguns minutos; espere terminar antes de importar no Mapa. Cliente sem localização no
+  SGP/Hubsoft não aparece no Mapa.
+- **Atenção (SGP):** precisa de `SGP_APP` e `SGP_TOKEN` no `.env` do portal. O instalador não gravava esses dois no portal
+  (corrigido para instalações novas): confira em **Conferir instalação**, item "Nome do cliente nas ONUs".
+
 ## v2026.12.14-7 — Registrar ONU na Cianet EPON (lista branca)
 
 - **Registrar ONU** na **Cianet EPON com lista branca de MAC** (firmware 2.4.06): mostra as ONUs **recusadas pela OLT**
