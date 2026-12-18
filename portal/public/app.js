@@ -2321,7 +2321,7 @@ function regResultado(nome, r) {
       ${e.motivo ? `<p class="reg-aviso">${esc(e.motivo)}</p>` : ""}
       <details ${e.ok ? "" : "open"}><summary>Comandos e respostas da OLT (${(e.passos || []).length})</summary>
       <pre class="script">${(e.passos || []).map((p) => `<b>&gt; ${esc(p.comando)}</b>\n${esc(p.saida || "")}${p.erro ? `\n<span style="color:#ff8a8a">${esc(p.erro)}</span>` : ""}`).join("\n\n")}</pre></details>`).join("")}
-    ${r.ok && /^remover/.test(r.acao) ? `<p class="muted" style="font-size:12.5px">A ONU sai da lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT").</p>` : r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT", na página ONUs).</p>` : ""}
+    ${r.ok && /^remover/.test(r.acao) ? `<p class="muted" style="font-size:12.5px">${r.etapas.some((e) => e.motivo) ? `A ONU sai da lista na próxima leitura da OLT (ou em "Importar desta OLT").` : "O portal leu a OLT de novo, conferiu que a ONU foi removida e já a tirou da lista."}</p>` : r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT", na página ONUs).</p>` : ""}
     <div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => dlg.remove());

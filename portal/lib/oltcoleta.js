@@ -1151,6 +1151,7 @@ async function coletar(forcar = false, ids = null) {
         // Tempo ligada (para o quadro do dashboard). V-SOL fica de fora: o agente SNMP dela trava.
         if (extra.via === "snmp") { const s = await tempoLigada(o); if (s != null) extra.ligadoSeg = s; }
         extra.segundos = Math.round((Date.now() - t0) / 100) / 10;
+        onus = onus.filter((x) => !(removidas.get(`${o.id}|${x.index}`) >= t0));
         for (const x of onus) {
           const key = `${o.id}|${x.index}`;
           if (!vinc.has(key)) continue;
@@ -1358,6 +1359,23 @@ function onusPorPon(oltId) {
 // Todas as ONUs da última coleta ([chave, registro]); usado pelo Registrar ONU (achar a ONU pelo serial/MAC)
 function todasOnus() { load(); return Object.entries(db.onus); }
 
+// ONU removida da OLT pelo portal: sai da lista na hora, sem esperar a próxima leitura. quais(registro) -> true.
+// Uma leitura que já estava em andamento ainda traria a ONU: coletar() ignora as removidas depois do início dela.
+const removidas = new Map(); // chave -> hora da remoção
+function tirarOnus(oltId, quais) {
+  load();
+  let n = 0;
+  for (const [key, x] of Object.entries(db.onus)) {
+    if (x.olt !== oltId || !quais(x)) continue;
+    delete db.onus[key];
+    removidas.set(key, Date.now());
+    if (portasVsol[oltId]) delete portasVsol[oltId].desc[x.index];
+    n++;
+  }
+  if (n) save();
+  return n;
+}
+
 // Lista de ONUs de todas as OLTs (menu "ONUs"), com filtros e páginas de 100.
 // clienteDe(chave, onu): cliente do SGP/Hubsoft (lib/onunomes.js)
 // Sinal: faixas do receptor GPON classe B+ (as mesmas da página do aparelho).
@@ -1421,4 +1439,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { aoColetar, aoResultado, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };
+module.exports = { tirarOnus, aoColetar, aoResultado, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };

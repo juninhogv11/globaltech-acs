@@ -1529,7 +1529,29 @@ async function rodarEtapa(e, usuario) {
   return { ...r, passos, id: id ?? e.idNovo ?? null };
 }
 
+// Depois de remover: lê a configuração da OLT de novo e só então tira a ONU da lista do portal
+async function conferirRemocao(o, { fsp, id, sn }) {
+  const comando = "conferir na OLT (configuração lida de novo)", pos = `${fsp}${o.tipo === "nokia" ? "/" : ":"}${id}`;
+  let est;
+  try { est = await lerEstado(o, true, true); }
+  catch (e) { return { ok: true, aviso: `A OLT aceitou a remoção, mas não deu para conferir: ${e.message}`, passo: { comando, saida: "", erro: e.message } }; }
+  const ids = [sn, snDeHex(sn)].filter(Boolean).map(normId);
+// Mesma posição com outro serial = outra ONU; a V-SOL GPON pode recadastrar a removida em outro número
+  const mesma = (x) => !ids.length || [x.sn, x.sernum, x.mac].some((y) => y && ids.includes(normId(y)));
+  const t = est.onts.find((x) => mesma(x) && ((x.fsp === fsp && x.id === id) || (ehVsolG(o) && ids.length)));
+  if (t) return { ok: false, motivo: `A OLT aceitou os comandos, mas a ONU continua na configuração (${t.fsp}:${t.id}).${ehVsolG(o) ? " Se a PON autoriza ONU sozinha, ela pode ter sido cadastrada de novo." : ""}`,
+    passo: { comando, saida: `ONU encontrada em ${t.fsp}:${t.id}`, erro: "resultado diferente do esperado" } };
+  oltcoleta.tirarOnus(o.id, (x) => x.index === pos);
+  return { ok: true, passo: { comando, saida: `a ONU ${pos} não está mais na OLT`, erro: null } };
+}
+
 async function executar(d, usuario) {
+  const r = await executarAcao(d, usuario);
+  // Cianet/C-DATA: a própria execução já conferiu a lista de MACs na OLT
+  if (r.ok && r.acao === "remover_mac") { const mac = normId(d.mac); oltcoleta.tirarOnus(d.olt, (x) => !!x.mac && normId(x.mac) === mac); }
+  return r;
+}
+async function executarAcao(d, usuario) {
   if (d && ACOES_MAC.has(d.acao) && oltDe(d.olt).tipo === "cdata_epon") return executarCdata(d, usuario);
   if (d && ACOES_MAC.has(d.acao) && await listaCianet(oltDe(d.olt))) return executarCianetLista(d, usuario);
   if (d && ACOES_MAC.has(d.acao)) return executarCianet(d, usuario);
@@ -1542,8 +1564,12 @@ async function executar(d, usuario) {
     let r;
     try { r = await rodarEtapa(e, usuario); }
     catch (err) { r = { ok: false, motivo: err.message, passos: [] }; }
-    resultado.etapas.push({ titulo: e.titulo, oltNome: e.oltNome, ...r });
     esquecer(e.olt);
+    if (r.ok && pl.acao === "remover") {
+      const c = await conferirRemocao(oltDe(e.olt), pl.onu);
+      r = { ...r, ok: c.ok, motivo: c.motivo || c.aviso, passos: [...r.passos, c.passo] };
+    }
+    resultado.etapas.push({ titulo: e.titulo, oltNome: e.oltNome, ...r });
     console.log(new Date().toISOString(), `Registrar ONU (${pl.acao}) por ${usuario}: ${e.titulo} — ${r.ok ? "ok" + (r.id != null ? `, ONT ID ${r.id}` : "") : "falhou: " + r.motivo}`);
     if (!r.ok) { resultado.ok = false; break; }
     // Autorizou (ou moveu para esta OLT): guarda a data para a página do aparelho e a lista de ONUs
