@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18 — Aviso sonoro dos alertas
+
+- **Alertas:** quando chega um alerta novo, o portal toca um aviso sonoro e mostra o alerta na tela, em qualquer
+  página (confere a cada 30 segundos). Alerta antigo não toca de novo.
+- Para silenciar, clique no sino 🔔 no alto da tela (fica 🔕) ou use o quadro **Som** na página Alertas, que tem
+  também "Testar som". A escolha vale para cada navegador.
+- O navegador só libera o som depois de um clique na página.
+
 ## v2026.12.15-3 — OLT que para de responder por alguns segundos
 
 - **Menos falhas falsas na leitura das OLTs:** se uma OLT que vinha respondendo ficar sem responder, o portal lê as outras
