@@ -16,6 +16,7 @@ const { USERS_FILE } = require("./env");
 const olts = require("./olts");
 const onudesde = require("./onudesde");
 const telnet = require("./telnet");
+const sinal = require("./sinal");
 
 const FILE = path.join(path.dirname(USERS_FILE), "olt-onus.json");
 const DIAS = 45;
@@ -28,6 +29,7 @@ function load() {
   if (db) return db;
   try { db = JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { db = { onus: {}, historico: {}, coletas: {} }; }
   db.status = db.status || {};
+  db.modulos = db.modulos || {}; // olt -> { em, pons: { "1/3/8": "C+" } }
   return db;
 }
 function save() {
@@ -1051,10 +1053,25 @@ function limparOrfaos() {
   const ids = new Set(olts.listar().map((o) => o.id));
   const fora = (k) => !ids.has(String(k).split("|")[0]);
   let n = 0;
-  for (const obj of [db.onus, db.historico, db.coletas, db.status, sdb]) for (const k of Object.keys(obj)) if (fora(k)) { delete obj[k]; n++; }
+  for (const obj of [db.onus, db.historico, db.coletas, db.status, db.modulos, sdb]) for (const k of Object.keys(obj)) if (fora(k)) { delete obj[k]; n++; }
   for (const k of Object.keys(hwPons)) if (fora(k)) delete hwPons[k];
   if (n) { save(); saveS(); }
   return n;
+}
+
+// Classe do módulo óptico (B+, C+, C++) de cada PON da ZTE, pelo Telnet: 1x por dia; PON nova ou leitura com erro, de hora em hora
+async function lerModulos(o, onus) {
+  if (!o.usuario || !o.temSenha) return;
+  const m = (db.modulos[o.id] = db.modulos[o.id] || { em: 0, pons: {} });
+  const pons = [...new Set(onus.map((x) => ponDoIndex(x.index, o.tipo)))].filter((p) => /^\d+\/\d+\/\d+$/.test(p));
+  const idade = Date.now() - m.em;
+  if (!pons.length || idade < 3600000 || (idade < 86400000 && pons.every((p) => p in m.pons))) return;
+  m.em = Date.now();
+  for (let i = 0; i < pons.length; i += 30) {
+    const lote = pons.slice(i, i + 30);
+    const r = await olts.lerComandos(o.id, lote.map((p) => `show optical-module-info gpon_olt-${p}`));
+    lote.forEach((p, k) => { const c = sinal.lerClasse((r.saidas[k] || {}).saida); if (c) m.pons[p] = c; else delete m.pons[p]; });
+  }
 }
 
 function sinalDe(x, ant) {
@@ -1148,6 +1165,7 @@ async function coletar(forcar = false, ids = null) {
         }
         // RX pelo Telnet (opção da OLT): FiberHome, só das ONUs ligadas a aparelhos que ficaram sem RX pelo SNMP
         if (o.rxTelnet && o.tipo === "fh_an5516") { try { extra.rxTelnet = await rxTelnetFh(o, onus, vinc); } catch (e) { extra.rxTelnetErro = e.message; } }
+        if (o.tipo === "zte") { try { await lerModulos(o, onus); } catch (e) { extra.moduloErro = e.message; } }
         // Tempo ligada (para o quadro do dashboard). V-SOL fica de fora: o agente SNMP dela trava.
         if (extra.via === "snmp") { const s = await tempoLigada(o); if (s != null) extra.ligadoSeg = s; }
         extra.segundos = Math.round((Date.now() - t0) / 100) / 10;
@@ -1304,7 +1322,7 @@ async function onuDoAparelho(device, comHistoricoZte = false) {
     for (const e of (c && c.lista) || []) if (!h.some((x) => Math.abs(Date.parse(x.caiu) - Date.parse(e.caiu)) < 120000)) h.push(e);
   }
   h.sort((a, b) => b.caiu.localeCompare(a.caiu));
-  return { ...onu, historico: h };
+  return { ...onu, historico: h, faixaOnu: sinal.faixaOnuDaOlt(onu.oltTipo), faixaOlt: faixaOltDe(onu) };
 }
 
 // Liga cada evento do ACS (religou / fibra) à queda vista pela OLT, se houver: a ONU caiu
@@ -1378,8 +1396,9 @@ function tirarOnus(oltId, quais) {
 
 // Lista de ONUs de todas as OLTs (menu "ONUs"), com filtros e páginas de 100.
 // clienteDe(chave, onu): cliente do SGP/Hubsoft (lib/onunomes.js)
-// Sinal: faixas do receptor GPON classe B+ (as mesmas da página do aparelho).
-const nivelSinal = (rx) => rx == null ? "none" : rx > -8 || rx < -27 ? "bad" : rx < -24 ? "warn" : "good";
+// Faixa do sinal de uma ONU conforme onde ele foi medido; a da OLT depende do módulo óptico da PON (lib/sinal.js)
+const faixaOltDe = (x) => sinal.faixaOlt((((db.modulos[x.olt] || {}).pons) || {})[ponDoIndex(x.index, x.oltTipo)]);
+const faixaDe = (x) => (x.sinalLado === "olt" ? faixaOltDe(x) : sinal.faixaOnuDaOlt(x.oltTipo));
 const ordemIdx = (s) => String(s).split(/[^0-9]+/).filter(Boolean).map((n) => n.padStart(6, "0")).join(".");
 function listarOnus(f = {}, clienteDe = () => null) {
   load();
@@ -1392,7 +1411,7 @@ function listarOnus(f = {}, clienteDe = () => null) {
     const estado = x.online ? "online" : x.causa === "energia" ? "energia" : x.causa === "fibra" ? "fibra" : "offline";
     return { key, olt: x.olt, oltNome: nomes[x.olt], oltTipo: x.oltTipo, index: x.index, pon: ponDoIndex(x.index, x.oltTipo),
       sn: x.sn || "", mac: x.mac || "", descricao: x.descricao || "", endereco: x.endereco || "", estado, estadoOlt: x.estadoOlt, motivo: x.motivo,
-      sinal: x.sinal ?? null, sinalLado: x.sinalLado || null, sinalEm: x.sinalEm || null, nivel: nivelSinal(x.sinal ?? null), distancia: x.distancia ?? null,
+      sinal: x.sinal ?? null, sinalLado: x.sinalLado || null, sinalEm: x.sinalEm || null, nivel: sinal.nivel(x.sinal ?? null, faixaDe(x)), faixa: faixaDe(x), distancia: x.distancia ?? null,
       visto: x.visto, desde: x.desde || null, desdeAprox: !!x.desdeAprox, autorizadaPor: x.autorizadaPor || null,
       aparelho: x.aparelho || null, cliente: clienteDe(key, x) };
   });
@@ -1439,4 +1458,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { tirarOnus, aoColetar, aoResultado, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };
+module.exports = { _lerModulos: lerModulos, tirarOnus, aoColetar, aoResultado, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };

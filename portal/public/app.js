@@ -588,16 +588,18 @@ function fmtUptime(s) {
   return `${m}min ${s % 60}s`;
 }
 
-// Faixas: GPON classe B+ (RX -27 a -8 dBm; TX da ONU 0,5 a 5 dBm)
-const RX_GAUGE = { min: -32, max: -5, zones: [[-32, -27, "bad"], [-27, -24, "warn"], [-24, -8, "good"], [-8, -5, "bad"]] };
-// Sinal da ONU recebido na OLT (1310 nm): receptor da OLT classe B+/C+ (sensibilidade ~ -28 a -30 dBm)
-const OLT_GAUGE = { min: -35, max: -5, zones: [[-35, -29, "bad"], [-29, -26, "warn"], [-26, -8, "good"], [-8, -5, "bad"]] };
+// Escala do quadro de sinal; as faixas (ruim, limite, satura) vêm do servidor (lib/sinal.js)
+function escalaSinal(f) {
+  const min = f.ruim - 5, max = Math.max(-5, f.satura + 3);
+  return { min, max, zones: [[min, f.ruim, "bad"], [f.ruim, f.limite, "warn"], [f.limite, f.satura, "good"], [f.satura, max, "bad"]] };
+}
+const FAIXA_OLT = { ruim: -28, limite: -25, satura: -8 }; // só enquanto a OLT não respondeu
 
 // vazio: texto no lugar de "dBm" quando não há leitura (ex.: "a OLT não informa")
 function gauge(label, value, g, vazio) {
   const pct = (v) => ((Math.min(g.max, Math.max(g.min, v)) - g.min) / (g.max - g.min)) * 100;
   if (value === undefined) value = null;
-  const zone = value === null ? "none" : (g.zones.find(([a, b]) => value >= a && value <= b) || [0, 0, "bad"])[2];
+  const zone = value === null ? "none" : (g.zones.find(([a, b]) => value >= a && value < b) || [0, 0, "bad"])[2];
   return `<div class="gauge">
     <small>${label}</small>
     <b class="${zone}">${value === null ? "—" : value.toFixed(2)} <span>${value === null && vazio ? esc(vazio) : "dBm"}</span></b>
@@ -756,8 +758,8 @@ async function pageDevice(id) {
           ${!d.hasOptical
             ? `<div class="muted">Este equipamento é um roteador sem fibra (sem interface óptica); o sinal óptico fica na ONU/ONT que está antes dele.</div>`
             : `<div class="gauges">
-            ${gauge("ONU Rx 1490nm", d.rx, RX_GAUGE)}
-            <div id="gauge-olt">${gauge("OLT Rx 1310nm", null, OLT_GAUGE, "lendo a OLT…")}</div>
+            <div id="gauge-onu" data-rx="${d.rx ?? ""}">${gauge("ONU Rx 1490nm", d.rx, escalaSinal(d.faixaRx))}</div>
+            <div id="gauge-olt">${gauge("OLT Rx 1310nm", null, escalaSinal(FAIXA_OLT), "lendo a OLT…")}</div>
           </div>`}
         </div>
         <div class="tags-box">
@@ -1098,10 +1100,13 @@ async function loadEventos(id) {
         ${onu.desde ? `<div class="muted" style="font-size:12.5px;margin-top:2px" title="${esc(autorizadaDica(onu))}">Autorizada: ${esc(autorizadaTxt(onu, true))}</div>` : ""}`
     : `<span class="muted">${r.erroOlt ? "indisponível agora" : "não encontrada nas OLTs cadastradas"}</span>`;
   // Quadro de sinal: RX da ONU medido na OLT e distância (quando a OLT informa)
+  // ONU em OLT EPON satura em outro valor: refaz o quadro da ONU com a faixa do tipo da OLT
+  const gu = $("#gauge-onu");
+  if (gu && onu) gu.innerHTML = gauge("ONU Rx 1490nm", gu.dataset.rx === "" ? null : Number(gu.dataset.rx), escalaSinal(onu.faixaOnu));
   const go = $("#gauge-olt");
   if (go) {
     const semLeitura = !onu ? "sem OLT" : onu.rxOlt == null ? (["vsol", "vsol_gpon", "fh_an5516", "fh_an6000", "zte_c220", "cianet_epon", "cdata_epon"].includes(onu.oltTipo) ? "a OLT não informa" : "aguardando leitura") : "";
-    go.innerHTML = gauge("OLT Rx 1310nm", onu ? onu.rxOlt : null, OLT_GAUGE, semLeitura);
+    go.innerHTML = gauge(`OLT Rx 1310nm${onu && onu.faixaOlt.modulo ? ` · módulo ${esc(onu.faixaOlt.modulo)}` : ""}`, onu ? onu.rxOlt : null, escalaSinal(onu ? onu.faixaOlt : FAIXA_OLT), semLeitura);
   }
   const dist = $("#onu-dist");
   if (dist && onu && onu.distancia) dist.textContent = onu.distancia >= 1000 ? `${(onu.distancia / 1000).toFixed(2).replace(".", ",")} km` : `${onu.distancia} m`;
@@ -2026,9 +2031,9 @@ async function pageOnus() {
         ${chip("estado", "fibra", "bad", `${ONU_ICO.fibra}${c.fibra}`, "Sem sinal na fibra (LOS)")}
         ${chip("estado", "offline", "none", `${ONU_ICO.offline}${c.offline}`, "Offline (outro motivo)")}
         <span class="onu-sep"></span>
-        ${chip("sinal", "good", "good", `${onuBarras("good")}${c.good}`, "Sinal bom (-8 a -24 dBm)")}
-        ${chip("sinal", "warn", "warn", `${onuBarras("warn")}${c.warn}`, "Sinal no limite (-24 a -27 dBm)")}
-        ${chip("sinal", "bad", "bad", `${onuBarras("bad")}${c.bad}`, "Sinal ruim (abaixo de -27 ou acima de -8 dBm)")}
+        ${chip("sinal", "good", "good", `${onuBarras("good")}${c.good}`, "Sinal bom. Medido na ONU: até -24 dBm. Medido na OLT (ZTE e Nokia): até -29 no módulo C+/C++, até -25 no B+")}
+        ${chip("sinal", "warn", "warn", `${onuBarras("warn")}${c.warn}`, "Sinal no limite. Medido na ONU: -24 a -27 dBm. Medido na OLT (ZTE e Nokia): -29 a -32 no módulo C+/C++, -25 a -28 no B+")}
+        ${chip("sinal", "bad", "bad", `${onuBarras("bad")}${c.bad}`, "Sinal ruim. Medido na ONU: abaixo de -27 dBm. Medido na OLT (ZTE e Nokia): abaixo de -32 no módulo C+/C++, abaixo de -28 no B+. Ou forte demais (saturação)")}
       </div>
       <button class="btn sm" id="onu-limpar">✕ Limpar filtros</button>
     </div>
@@ -2047,7 +2052,7 @@ async function pageOnus() {
             <td><code>${esc(x.sn || x.mac.replace(/(..)(?!$)/g, "$1:").toUpperCase() || "—")}</code></td>
             <td><div>${esc(x.oltNome)}</div><code class="muted" title="slot/porta:ONU na OLT">${esc(x.index)}</code></td>
             <td style="font-size:12.5px;white-space:nowrap" title="${esc(autorizadaDica(x))}">${x.desde ? `<span class="${x.desdeAprox ? "muted" : ""}">${esc(autorizadaTxt(x))}</span>` : `<span class="muted">—</span>`}</td>
-            <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
+            <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? `da ONU medido na OLT${x.faixa.modulo ? ` (módulo ${esc(x.faixa.modulo)})` : ""}` : "na ONU"} · limite ${x.faixa.ruim} dBm${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
             <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>
             <td class="onu-acoes">${RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "vsol_gpon" ? "Reaplica os perfis e reinicia a ONU, sem apagá-la" : x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}${PERFIL === "admin" ? onuBotaoRemover(x) : ""}</td></tr>`;

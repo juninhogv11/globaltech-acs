@@ -34,10 +34,10 @@ function diagnosticar(doc, faults, eventos = [], onu = null) {
     add("ok", "ACS", "Comunicando com o ACS", `Último contato há ${tempo(ago(d.lastInform))}.`);
   }
 
-  // 2. Sinal óptico (GPON): sensibilidade -27 dBm, saturação -8 dBm; TX normal ~0,5 a 5 dBm
+  // 2. Sinal óptico na ONU: sensibilidade -27 dBm, saturação -8 dBm (EPON -3; lib/sinal.js); TX normal ~0,5 a 5 dBm
   if (d.hasOptical) {
     if (d.rx === null) add("problema", "Fibra", "Sem leitura de sinal óptico (RX)", "Pode indicar fibra sem luz (LOS), conector solto ou leitura ainda não feita.", "refresh");
-    else if (d.signal === "bad") add("problema", "Fibra", `Sinal óptico fora do limite: RX ${d.rx} dBm`, d.rx < -27 ? "Abaixo de -27 dBm: atenuação alta (emenda, conector sujo, curva na fibra ou splitter). Precisa de visita técnica." : "Acima de -8 dBm: sinal forte demais (saturação), falta atenuador.");
+    else if (d.signal === "bad") add("problema", "Fibra", `Sinal óptico fora do limite: RX ${d.rx} dBm`, d.rx < -27 ? "Abaixo de -27 dBm: atenuação alta (emenda, conector sujo, curva na fibra ou splitter). Precisa de visita técnica." : `Acima de ${d.faixaRx.satura} dBm: sinal forte demais (saturação), falta atenuador.`);
     else if (d.signal === "warn") add("atencao", "Fibra", `Sinal óptico no limite: RX ${d.rx} dBm`, "Entre -24 e -27 dBm a conexão funciona, mas pode cair com variação de temperatura ou sujeira no conector. Vale limpar o conector/verificar a rede.");
     else add("ok", "Fibra", `Sinal óptico bom: RX ${d.rx} dBm`, d.tx !== null ? `TX ${d.tx} dBm.` : "");
     if (d.tx !== null && (d.tx < 0.5 || d.tx > 5)) add("atencao", "Fibra", `Potência de transmissão incomum: TX ${d.tx} dBm`, "O normal é entre 0,5 e 5 dBm. Valor fora disso pode indicar defeito no módulo óptico da ONU.");

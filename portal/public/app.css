@@ -260,6 +260,7 @@ td.tags-cell .tag { margin-bottom: 0; }
 .onu-tab th.onu-desc div { width: 200px; }
 .onu-tab .onu-acoes { position: sticky; right: 0; }
 .onu-tab td.onu-acoes { background: #fff; }
+.onu-tab tr.click:hover td.onu-acoes { background: #f3f7ff; }
 .onu-acoes .btn + .btn { margin-left: 6px; }
 .btn:disabled { opacity: .6; cursor: wait; }
 .btn.sm { padding: 4px 10px; font-size: 12.5px; border-radius: 8px; }

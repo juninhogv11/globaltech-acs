@@ -34,7 +34,7 @@ Use o modelo exatamente como está no campo "modelo"; nunca deduza marca ou mode
 ("IGD" significa só que o roteador usa o padrão TR-098). Se faltar um dado, diga qual e como obter.
 
 Referências:
-- Sinal óptico RX: bom acima de -24 dBm; atenção de -24 a -27; problema abaixo de -27 (visita técnica) ou acima de -8 (saturação).
+- Sinal óptico RX: bom acima de -24 dBm; atenção de -24 a -27; problema abaixo de -27 (visita técnica) ou acima de -8 em GPON / -3 em EPON (saturação).
 - Wi-Fi: sinal do aparelho abaixo de -75 dBm é fraco (distância/paredes). 2.4 GHz alcança mais e é mais lento; 5 GHz é rápido e alcança menos.
 - Interferência alta no canal: sugerir o canal indicado em "interferencia".
 - Porta LAN abaixo de 1000 Mbps: cabo/conector ou placa do aparelho.

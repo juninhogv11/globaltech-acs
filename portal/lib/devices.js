@@ -1,6 +1,7 @@
 "use strict";
 // Normaliza os documentos do GenieACS para o formato usado pelo portal
 const nbi = require("./nbi");
+const sinal = require("./sinal");
 const { ONLINE_MINUTES } = require("./env");
 
 // Potência óptica em décimos de µW: TP-Link XX530v (TR-181) e ONUs padrão China Telecom (TR-098 "X_CT-COM",
@@ -86,13 +87,8 @@ function opticos(doc) {
   return { rx: dbm(rxRaw, true), tx: dbm(txRaw, false) };
 }
 
-// Faixas para receptor GPON classe B+ (sensibilidade -27 dBm, saturação -8 dBm)
-function signalLevel(rx) {
-  if (rx === null || rx === undefined) return "none";
-  if (rx > -8 || rx < -27) return "bad";
-  if (rx < -24) return "warn";
-  return "good";
-}
+// RX veio do campo EPON (saturação em -3 dBm) ou do GPON (-8)?
+const faixaDoAparelho = (doc) => sinal.faixaOnu(first(doc, RX_PATHS.slice(0, -1)) === undefined && first(doc, RX_PATHS.slice(-1)) !== undefined);
 
 // Tempo ligado agora = UpTime lido + tempo desde a leitura (só faz sentido se ainda online)
 function uptimeNow(doc, online) {
@@ -131,7 +127,8 @@ function normalize(doc) {
     hardware: String(first(doc, HARDWARE_PATHS) || ""),
     rx,
     tx,
-    signal: signalLevel(rx),
+    signal: sinal.nivel(rx, faixaDoAparelho(doc)),
+    faixaRx: faixaDoAparelho(doc),
     lastInform: lastInform ? lastInform.toISOString() : null,
     registered: doc._registered || null,
     online,
