@@ -595,6 +595,20 @@ function escalaSinal(f) {
 }
 const FAIXA_OLT = { ruim: -28, limite: -25, satura: -8 }; // só enquanto a OLT não respondeu
 
+// Nota da instalação (meta de campo) e perda da fibra nos dois sentidos; calculado em lib/sinal.js
+const INSTALACAO = { boa: ["good", "Instalação boa"], aceitavel: ["warn", "Instalação aceitável"], corrigir: ["bad", "Corrigir a instalação"] };
+function quadroInstalacao(i) {
+  if (!i) return "";
+  const n = (v) => String(v).replace(".", ","), [cls, nome] = INSTALACAO[i.nota];
+  const meta = (lado, m) => `${lado}: boa até ${m[0]}, aceitável até ${m[1]} dBm`;
+  const perda = (seta, v) => (v == null ? "" : `<span>${seta} perda <b>${n(v)} dB</b></span>`);
+  const pior = !i.olt || !i.onu || i.olt === i.onu ? "" : ["corrigir", "aceitavel"].find((k) => i.olt === k || i.onu === k) === i.olt ? "pelo sinal que chega na OLT" : "pelo sinal que chega na ONU";
+  const so = !i.olt ? "só pelo sinal na ONU (sem leitura na OLT)" : !i.onu ? "só pelo sinal na OLT (sem leitura na ONU)" : pior;
+  return `<div class="instalacao" title="${esc(`Meta de campo, mais rígida que o limite do equipamento.\n${meta("Na OLT", i.metas.olt)}${i.modulo ? ` (módulo ${i.modulo})` : " (módulo desconhecido)"}\n${meta("Na ONU", i.metas.onu)}`)}">
+    <span class="badge ${cls}">${nome}</span>${so ? `<span class="muted">${so}</span>` : ""}
+    ${perda("OLT → cliente:", i.descida)}${perda("Cliente → OLT:", i.subida)}</div>`;
+}
+
 // vazio: texto no lugar de "dBm" quando não há leitura (ex.: "a OLT não informa")
 function gauge(label, value, g, vazio) {
   const pct = (v) => ((Math.min(g.max, Math.max(g.min, v)) - g.min) / (g.max - g.min)) * 100;
@@ -760,7 +774,7 @@ async function pageDevice(id) {
             : `<div class="gauges">
             <div id="gauge-onu" data-rx="${d.rx ?? ""}">${gauge("ONU Rx 1490nm", d.rx, escalaSinal(d.faixaRx))}</div>
             <div id="gauge-olt">${gauge("OLT Rx 1310nm", null, escalaSinal(FAIXA_OLT), "lendo a OLT…")}</div>
-          </div>`}
+          </div><div id="instalacao"></div>`}
         </div>
         <div class="tags-box">
           <h2>Tags</h2>
@@ -1108,6 +1122,8 @@ async function loadEventos(id) {
     const semLeitura = !onu ? "sem OLT" : onu.rxOlt == null ? (["vsol", "vsol_gpon", "fh_an5516", "fh_an6000", "zte_c220", "cianet_epon", "cdata_epon"].includes(onu.oltTipo) ? "a OLT não informa" : "aguardando leitura") : "";
     go.innerHTML = gauge(`OLT Rx 1310nm${onu && onu.faixaOlt.modulo ? ` · módulo ${esc(onu.faixaOlt.modulo)}` : ""}`, onu ? onu.rxOlt : null, escalaSinal(onu ? onu.faixaOlt : FAIXA_OLT), semLeitura);
   }
+  const inst = $("#instalacao");
+  if (inst) inst.innerHTML = quadroInstalacao(onu && onu.instalacao);
   const dist = $("#onu-dist");
   if (dist && onu && onu.distancia) dist.textContent = onu.distancia >= 1000 ? `${(onu.distancia / 1000).toFixed(2).replace(".", ",")} km` : `${onu.distancia} m`;
   card.innerHTML = `

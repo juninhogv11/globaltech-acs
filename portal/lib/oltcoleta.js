@@ -29,7 +29,7 @@ function load() {
   if (db) return db;
   try { db = JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { db = { onus: {}, historico: {}, coletas: {} }; }
   db.status = db.status || {};
-  db.modulos = db.modulos || {}; // olt -> { em, pons: { "1/3/8": "C+" } }
+  db.modulos = db.modulos || {}; // olt -> { em, pons: { "1/3/8": { classe: "C+", tx: 5.25 } } }
   return db;
 }
 function save() {
@@ -1059,18 +1059,18 @@ function limparOrfaos() {
   return n;
 }
 
-// Classe do módulo óptico (B+, C+, C++) de cada PON da ZTE, pelo Telnet: 1x por dia; PON nova ou leitura com erro, de hora em hora
+// Classe do módulo óptico (B+, C+, C++) e potência de saída de cada PON da ZTE, pelo Telnet: 1x por dia; PON nova ou leitura com erro, de hora em hora
 async function lerModulos(o, onus) {
   if (!o.usuario || !o.temSenha) return;
   const m = (db.modulos[o.id] = db.modulos[o.id] || { em: 0, pons: {} });
   const pons = [...new Set(onus.map((x) => ponDoIndex(x.index, o.tipo)))].filter((p) => /^\d+\/\d+\/\d+$/.test(p));
   const idade = Date.now() - m.em;
-  if (!pons.length || idade < 3600000 || (idade < 86400000 && pons.every((p) => p in m.pons))) return;
+  if (!pons.length || idade < 3600000 || (idade < 86400000 && pons.every((p) => m.pons[p] && typeof m.pons[p] === "object"))) return;
   m.em = Date.now();
   for (let i = 0; i < pons.length; i += 30) {
     const lote = pons.slice(i, i + 30);
     const r = await olts.lerComandos(o.id, lote.map((p) => `show optical-module-info gpon_olt-${p}`));
-    lote.forEach((p, k) => { const c = sinal.lerClasse((r.saidas[k] || {}).saida); if (c) m.pons[p] = c; else delete m.pons[p]; });
+    lote.forEach((p, k) => { const t = (r.saidas[k] || {}).saida, classe = sinal.lerClasse(t); if (classe) m.pons[p] = { classe, tx: sinal.lerTx(t) }; else delete m.pons[p]; });
   }
 }
 
@@ -1322,7 +1322,8 @@ async function onuDoAparelho(device, comHistoricoZte = false) {
     for (const e of (c && c.lista) || []) if (!h.some((x) => Math.abs(Date.parse(x.caiu) - Date.parse(e.caiu)) < 120000)) h.push(e);
   }
   h.sort((a, b) => b.caiu.localeCompare(a.caiu));
-  return { ...onu, historico: h, faixaOnu: sinal.faixaOnuDaOlt(onu.oltTipo), faixaOlt: faixaOltDe(onu) };
+  return { ...onu, historico: h, faixaOnu: sinal.faixaOnuDaOlt(onu.oltTipo), faixaOlt: faixaOltDe(onu),
+    instalacao: onu.online ? sinal.instalacao({ rxOnu: device.rx, txOnu: device.tx, rxOlt: onu.rxOlt, txOlt: moduloDe(onu).tx, classe: moduloDe(onu).classe, oltTipo: onu.oltTipo }) : null };
 }
 
 // Liga cada evento do ACS (religou / fibra) à queda vista pela OLT, se houver: a ONU caiu
@@ -1397,7 +1398,11 @@ function tirarOnus(oltId, quais) {
 // Lista de ONUs de todas as OLTs (menu "ONUs"), com filtros e páginas de 100.
 // clienteDe(chave, onu): cliente do SGP/Hubsoft (lib/onunomes.js)
 // Faixa do sinal de uma ONU conforme onde ele foi medido; a da OLT depende do módulo óptico da PON (lib/sinal.js)
-const faixaOltDe = (x) => sinal.faixaOlt((((db.modulos[x.olt] || {}).pons) || {})[ponDoIndex(x.index, x.oltTipo)]);
+function moduloDe(x) {
+  const m = (((db.modulos[x.olt] || {}).pons) || {})[ponDoIndex(x.index, x.oltTipo)];
+  return typeof m === "string" ? { classe: m } : m || {}; // a v2026.12.18-6 guardava só a classe
+}
+const faixaOltDe = (x) => sinal.faixaOlt(moduloDe(x).classe);
 const faixaDe = (x) => (x.sinalLado === "olt" ? faixaOltDe(x) : sinal.faixaOnuDaOlt(x.oltTipo));
 const ordemIdx = (s) => String(s).split(/[^0-9]+/).filter(Boolean).map((n) => n.padStart(6, "0")).join(".");
 function listarOnus(f = {}, clienteDe = () => null) {
