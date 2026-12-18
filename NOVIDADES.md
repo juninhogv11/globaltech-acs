@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-2 — Remover ONU da OLT
+
+- **ONUs:** botão **Remover** em cada ONU, que tira a autorização dela da OLT (com service-ports/VLAN). O portal mostra
+  os comandos antes, confere na OLT que a posição ainda é da mesma ONU e guarda a configuração apagada no servidor.
+  Funciona em Huawei, V-SOL EPON e GPON, ZTE C610 e Nokia (online ou offline) e em Cianet e C-DATA EPON (só offline).
+  ZTE C220 e FiberHome ainda não.
+- Só o perfil **Administrador** pode remover ONU (o Suporte não vê o botão).
+
 ## v2026.12.18 — Aviso sonoro dos alertas
 
 - **Alertas:** quando chega um alerta novo, o portal toca um aviso sonoro e mostra o alerta na tela, em qualquer
