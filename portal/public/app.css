@@ -255,6 +255,11 @@ td.tags-cell .tag { margin-bottom: 0; }
 .btn.danger { color: var(--bad); border-color: #f3c4c4; }
 .btn.danger:hover { background: #fff3f3; border-color: #eaa6a6; }
 .onu-acoes { white-space: nowrap; }
+/* Descrição ocupa só o que sobra (corta com "…", mínimo 200px); se ainda faltar espaço, os botões ficam presos à direita */
+.onu-tab .onu-desc { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.onu-tab th.onu-desc div { width: 200px; }
+.onu-tab .onu-acoes { position: sticky; right: 0; }
+.onu-tab td.onu-acoes { background: #fff; }
 .onu-acoes .btn + .btn { margin-left: 6px; }
 .btn:disabled { opacity: .6; cursor: wait; }
 .btn.sm { padding: 4px 10px; font-size: 12.5px; border-radius: 8px; }

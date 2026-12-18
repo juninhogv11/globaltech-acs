@@ -2035,7 +2035,7 @@ async function pageOnus() {
     <div class="card">
       <div class="onu-topo">${paginas()}<b>${r.filtradas ? `${ini}-${fim} de ${r.filtradas} ONUs` : "Nenhuma ONU"}${r.filtradas !== r.todas ? ` <span class="muted">(filtrado de ${r.todas})</span>` : ""}</b></div>
       ${r.onus.length ? `<div class="table-wrap"><table class="olt-tab onu-tab">
-        <thead><tr><th>Situação</th><th></th><th>Descrição</th><th>SN / MAC</th><th>OLT · posição</th><th>Autorizada</th><th>Sinal</th><th>Visto</th><th></th></tr></thead>
+        <thead><tr><th>Situação</th><th></th><th class="onu-desc"><div>Descrição</div></th><th>SN / MAC</th><th>OLT · posição</th><th>Autorizada</th><th>Sinal</th><th>Visto</th><th class="onu-acoes"></th></tr></thead>
         <tbody>${r.onus.map((x) => {
           const [cls, nome] = ONU_ESTADO[x.estado];
           const dica = nome + (x.estado !== "online" && (x.motivo || x.estadoOlt) ? ` — OLT: ${x.motivo || x.estadoOlt}` : "");
@@ -2043,7 +2043,7 @@ async function pageOnus() {
           return `<tr ${ap ? `class="click" data-dev="${esc(ap.id)}"` : ""}>
             <td><span class="onu-st ${cls}" title="${esc(dica)}">${ONU_ICO[x.estado]}</span></td>
             <td>${ap ? `<a class="btn sm primary" href="#/device/${enc(ap.id)}" title="Abrir o aparelho no ACS">Ver</a>` : `<span class="muted" title="Nenhum aparelho do ACS ligado a esta ONU">—</span>`}</td>
-            <td>${x.cliente ? `<b>${esc(x.cliente.nome)}</b>${x.descricao ? `<div class="onu-end" title="Descrição na OLT">${esc(x.descricao)}</div>` : ""}` : x.descricao ? `<b>${esc(x.descricao)}</b>` : `<span class="muted">sem descrição</span>`}${x.endereco ? `<div class="onu-end" title="${esc(x.endereco)}">${esc(x.endereco)}</div>` : ""}${codCliente ? `<div class="muted" style="font-size:12px">cliente ${sgpClienteLink(codCliente)}</div>` : ""}</td>
+            <td class="onu-desc" title="${esc(x.cliente ? x.cliente.nome : x.descricao || "")}">${x.cliente ? `<b>${esc(x.cliente.nome)}</b>${x.descricao ? `<div class="onu-end" title="Descrição na OLT">${esc(x.descricao)}</div>` : ""}` : x.descricao ? `<b>${esc(x.descricao)}</b>` : `<span class="muted">sem descrição</span>`}${x.endereco ? `<div class="onu-end" title="${esc(x.endereco)}">${esc(x.endereco)}</div>` : ""}${codCliente ? `<div class="muted" style="font-size:12px">cliente ${sgpClienteLink(codCliente)}</div>` : ""}</td>
             <td><code>${esc(x.sn || x.mac.replace(/(..)(?!$)/g, "$1:").toUpperCase() || "—")}</code></td>
             <td><div>${esc(x.oltNome)}</div><code class="muted" title="slot/porta:ONU na OLT">${esc(x.index)}</code></td>
             <td style="font-size:12.5px;white-space:nowrap" title="${esc(autorizadaDica(x))}">${x.desde ? `<span class="${x.desdeAprox ? "muted" : ""}">${esc(autorizadaTxt(x))}</span>` : `<span class="muted">—</span>`}</td>
