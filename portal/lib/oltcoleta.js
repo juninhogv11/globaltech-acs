@@ -443,9 +443,14 @@ async function coletarFhSnmp(o) {
 // Conferido em OLT real (Superi "SERTAO RIO DOCE", 172.16.7.86, 26/11/2026):
 //   ONUs registradas (online) 34592.1.3.3.12.1.1.4.<slot>.<PON>.<ONU> = MAC (12 hex; alguns chegam como bytes);
 //   MACs autorizados 34592.1.3.1.6.3.1.2.<n> (todas as online estão nela: quem está na lista e não registrou = offline).
-//   Não informa por SNMP o motivo da queda nem o sinal (RX); a CLI Telnet só tem "show vlan/trunk".
+//   Nesse firmware não informa por SNMP o motivo da queda nem o sinal (RX; nos mais novos, ver CIANET_RX); a CLI Telnet só tem "show vlan/trunk".
 const CIANET_ONLINE = "1.3.6.1.4.1.34592.1.3.3.12.1.1.4";
 const CIANET_AUTORIZADOS = "1.3.6.1.4.1.34592.1.3.1.6.3.1.2";
+// Cadastro das ONUs na OLT 34592.1.3.4.1.1.<col>.<slot>.<PON>.<ONU> (Infonet, 3 OLTs, 18/12/2026; firmware antigo pode não ter):
+//   .7 MAC; óptica da ONU no formato SFF-8472: .36 RX e .37 TX em 0,1 µW, .38 tensão, .39 corrente, .40 temperatura (0 = fora do ar).
+//   A óptica é lida na ONU na hora (~100 ms cada na SAOJOSE 2): vai pelo rodízio em pacotes pequenos.
+const CIANET_CAD = "1.3.6.1.4.1.34592.1.3.4.1.1", CIANET_MAC = `${CIANET_CAD}.7`, CIANET_RX = `${CIANET_CAD}.36`;
+const rxCianet = (v) => { const n = Number(v), d = n > 0 && n < 65535 ? Math.round(1000 * Math.log10(n / 10000)) / 100 : null; return d != null && d > -45 ? d : null; };
 // MAC em texto hex ou em 6 bytes (o snmp.js devolve como texto quando os bytes formam UTF-8 válido)
 function macCianet(v) {
   const s = String(v ?? "");
@@ -474,14 +479,15 @@ async function liberadasCianet(o, online) {
   }
 }
 async function coletarCianetSnmp(o) {
-  const t = await olts.snmpColunas(o.id, [CIANET_ONLINE, CIANET_AUTORIZADOS]);
+  const t = await olts.snmpColunas(o.id, [CIANET_ONLINE, CIANET_AUTORIZADOS, CIANET_MAC]);
   const onus = [], vistos = new Set();
+  const refs = new Map(t[CIANET_MAC].map((vb) => [macCianet(vb.value), vb.oid.slice(CIANET_MAC.length + 1)])); // pelo MAC, não pela posição
   for (const vb of t[CIANET_ONLINE]) {
     const p = vb.oid.slice(CIANET_ONLINE.length + 1).split(".");
     const mac = macCianet(vb.value);
     if (p.length !== 3 || !mac) continue;
     vistos.add(mac);
-    onus.push({ index: `${p[0]}/${p[1]}:${p[2]}`, mac, sn: "", online: true, estadoOlt: "online", causa: null });
+    onus.push({ index: `${p[0]}/${p[1]}:${p[2]}`, mac, sn: "", online: true, estadoOlt: "online", causa: null, ref: refs.get(mac) ?? null });
   }
   // Offline: autorizada e não registrada. A OLT não diz a porta; usa a posição da última vez que foi vista online.
   const ant = {};
@@ -760,6 +766,9 @@ async function medirSnmp(o, onus, vinc) {
   } else if (o.tipo === "fh_an5516" || o.tipo === "fh_an6000") {
     const v = {}; for (const vb of await olts.snmpGetLote(o.id, alvo.map((x) => `${FH_RX}.${x.ref}`))) v[ultimo(vb.oid).pop()] = vb.value;
     for (const x of alvo) { const rx = Number(v[x.ref]); x.medida = { rx: Number.isFinite(rx) && rx > -5000 && rx < 1000 && rx !== 0 ? rx / 100 : null, lado: "onu" }; }
+  } else if (o.tipo === "cianet_epon") {
+    const v = {}; for (const vb of await olts.snmpGetLote(o.id, alvo.map((x) => `${CIANET_RX}.${x.ref}`))) v[vb.oid] = vb.value;
+    for (const x of alvo) x.medida = { rx: rxCianet(v[`${CIANET_RX}.${x.ref}`]), lado: "onu" };
   } else if (olts.ehHuawei(o.tipo)) {
     // RX na ONT (gráfico); se ela não informar, o RX da ONT medido na OLT. Distância 46.1.20 (m), conferida com "ONT distance(m)".
     const v = {}; for (const vb of await olts.snmpGetLote(o.id, alvo.flatMap((x) => [`${HW_RX_ONT}.${x.ref}`, `${HW_RX_OLT}.${x.ref}`, `${HW_DIST}.${x.ref}`]))) v[vb.oid] = vb.value;
@@ -783,6 +792,7 @@ const SINAL_OID = {
   huawei: { oid: (x) => `${HW_RX_ONT}.${x.ref}`, val: (a) => Number.isFinite(a) && a > -5000 && a < 1000 && a !== 0 ? [a / 100, "onu"] : null },
   zte: { oid: (x) => `${ZTE_RX_OLT}.${x.ref}`, val: (a) => a > -50000 && a < 10000 ? [Math.round(a / 10) / 100, "olt"] : null },
   fh: { oid: (x) => `${FH_RX}.${x.ref}`, val: (a) => Number.isFinite(a) && a > -5000 && a < 1000 && a !== 0 ? [a / 100, "onu"] : null },
+  cianet_epon: { oid: (x) => `${CIANET_RX}.${x.ref}`, val: (a) => { const rx = rxCianet(a); return rx != null ? [rx, "onu"] : null; } },
   zte_c220: { oid: (x) => `${C220_RX}.${x.ref}.1`, val: (b) => { const rx = b !== 65535 ? Math.round((b * 0.002 - 30) * 100) / 100 : null; return rx != null && rx > -50 && rx < 10 ? [rx, "onu"] : null; } },
 };
 const sinalTipo = (t) => olts.ehHuawei(t) ? SINAL_OID.huawei : t === "zte" ? SINAL_OID.zte : t === "fh_an5516" || t === "fh_an6000" ? SINAL_OID.fh : SINAL_OID[t] || null;

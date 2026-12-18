@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-10 — Cianet: sinal das ONUs na lista
+
+- **ONUs (Cianet EPON):** a lista agora mostra o **sinal que chega na ONU** (dBm), com as mesmas cores e filtros das outras marcas.
+  ONU offline fica sem sinal.
+- OLT com firmware antigo, que não informa o sinal, continua sem essa informação.
+- A leitura da OLT pode demorar alguns segundos a mais.
+
 ## v2026.12.18-9 — Cianet: ONUs offline aparecem na lista
 
 - **ONUs (Cianet EPON que autoriza por lista em cada PON):** as ONUs liberadas que estão offline agora aparecem na lista, com a
