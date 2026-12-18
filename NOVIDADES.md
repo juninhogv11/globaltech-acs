@@ -4,6 +4,17 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-6 — Cor do sinal igual na lista de ONUs e no aparelho
+
+- **Sinal óptico:** a lista de ONUs e a página do aparelho usam agora as mesmas faixas (antes a mesma leitura podia
+  aparecer vermelha numa tela e laranja na outra).
+- O sinal medido na OLT segue o módulo óptico da porta PON: com **C+ ou C++**, no limite de -29 a -32 dBm e ruim abaixo de
+  -32; com **B+ ou desconhecido**, no limite de -25 a -28 e ruim abaixo de -28. O sinal medido na ONU continua com limite
+  de -24 a -27.
+- Na ZTE C610 o portal lê o módulo de cada porta uma vez por dia (só leitura) e mostra qual é na página do aparelho.
+- **Atenção:** os contadores de sinal bom/no limite/ruim das OLTs ZTE e Nokia mudam com as faixas novas. Logo depois de
+  atualizar, as ZTE usam a faixa do B+ até a primeira leitura da OLT.
+
 ## v2026.12.18-5 — Remover ONU: confere na OLT e atualiza a lista
 
 - **ONUs:** depois de **Remover**, o portal lê a OLT de novo, confere que a ONU saiu e já a tira da lista (antes ela
