@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-4 — Lista de ONUs: botão Remover sempre visível
+
+- **ONUs:** a coluna "Descrição" agora se ajusta à largura da tela. Nome ou endereço comprido termina em "…" (passe o
+  mouse para ver inteiro), e os botões **Resync** e **Remover** não ficam mais cortados.
+
 ## v2026.12.18-3 — Lista de ONUs mais estreita
 
 - **ONUs:** a coluna "Autorizada" mostra só a data (o detalhe aparece ao passar o mouse). Assim o botão **Remover**
