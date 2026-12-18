@@ -104,6 +104,10 @@ code, pre { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; fon
   display: flex; align-items: center; gap: 12px; padding: 0 28px;
 }
 .topbar #page-title { font-size: 15px; color: var(--ink); }
+.som-btn { padding: 0 9px; font-size: 15px; line-height: 1; }
+.som-btn.mudo { opacity: .55; }
+.som-btn.toca { animation: som-pulsa .5s ease-in-out 4; }
+@keyframes som-pulsa { 50% { transform: scale(1.25); } }
 .topbar #updated {
   margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px;
 }

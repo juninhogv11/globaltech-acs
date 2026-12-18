@@ -3044,6 +3044,75 @@ function marcarNavAlerta(n) {
   const el = $("#nav-alerta");
   if (el) { el.hidden = !n; el.textContent = n; }
 }
+// ---------- Som dos alertas: o portal confere os alertas a cada 30 s em qualquer página; alerta novo (início
+// depois do último já avisado neste navegador) toca um aviso. Chave 🔔/🔕 na barra de cima, guardada no navegador.
+const SOM_KEY = "alertas:som", VISTO_KEY = "alertas:ultimo";
+const somLigado = () => localStorage.getItem(SOM_KEY) !== "0";
+let audioCtx = null;
+// O navegador só libera som depois de um clique na página: o contexto é criado/retomado no primeiro clique
+function prepararAudio() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch {}
+}
+function tocarAlerta() {
+  prepararAudio();
+  if (!audioCtx) return false;
+  const t0 = audioCtx.currentTime + 0.05;
+  [[880, 0], [660, 0.22], [880, 0.44], [660, 0.66]].forEach(([f, d]) => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t0 + d);
+    g.gain.exponentialRampToValueAtTime(0.35, t0 + d + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.2);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t0 + d); o.stop(t0 + d + 0.21);
+  });
+  const b = $("#som-alerta");
+  if (b) { b.classList.remove("toca"); void b.offsetWidth; b.classList.add("toca"); }
+  return audioCtx.state === "running";
+}
+function mostrarChaveSom() {
+  const b = $("#som-alerta");
+  if (!b) return;
+  const on = somLigado();
+  b.textContent = on ? "🔔" : "🔕";
+  b.classList.toggle("mudo", !on);
+  b.title = on ? "Som dos alertas ligado (clique para silenciar)" : "Som dos alertas desligado (clique para ligar)";
+  const c = $("#al-som");
+  if (c) c.checked = on;
+}
+function trocarSom(on) {
+  localStorage.setItem(SOM_KEY, on ? "1" : "0");
+  mostrarChaveSom();
+  if (on) tocarAlerta();
+  toast(on ? "Som dos alertas ligado." : "Som dos alertas desligado.");
+}
+async function vigiarAlertas() {
+  try {
+    const r = await api("/alertas");
+    marcarNavAlerta(r.ativos.length);
+    const ultimo = localStorage.getItem(VISTO_KEY);
+    const maisNovo = r.ativos.reduce((m, a) => (a.inicio > m ? a.inicio : m), ultimo || "");
+    // Primeira vez neste navegador: só guarda onde parou (não toca pelos alertas que já existiam)
+    const novos = ultimo ? r.ativos.filter((a) => a.inicio > ultimo) : [];
+    if (maisNovo) localStorage.setItem(VISTO_KEY, maisNovo);
+    if (!novos.length) return;
+    if (somLigado()) tocarAlerta();
+    toast(novos.length === 1 ? `Alerta: ${novos[0].texto}` : `${novos.length} alertas novos: ${novos.map((a) => ALERTA_TIPO[a.tipo] || a.tipo).join(", ")}`, true);
+    if (location.hash.startsWith("#/alertas") || !location.hash.replace(/^#\/?/, "")) route(true);
+  } catch {}
+}
+function iniciarSomAlertas() {
+  mostrarChaveSom();
+  $("#som-alerta").addEventListener("click", () => trocarSom(!somLigado()));
+  document.addEventListener("pointerdown", prepararAudio, { once: true });
+  document.addEventListener("keydown", prepararAudio, { once: true });
+  vigiarAlertas();
+  setInterval(vigiarAlertas, 30000);
+}
+
 async function alertasNoDashboard() {
   try {
     const r = await api("/alertas");
@@ -3072,6 +3141,12 @@ async function pageAlertas() {
         <label class="alerta-num">Alertar depois de <input type="number" id="al-colmin" min="1" max="50" value="${c.coletaMin}"> leitura(s) seguidas com erro</label>
         <div><button class="btn primary" id="al-salvar">Salvar</button></div>
       </div></div>
+    <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Som</h2></div>
+      <div class="alerta-cfg">
+        <label class="alerta-chave"><input type="checkbox" id="al-som" ${somLigado() ? "checked" : ""}> <b>Tocar um aviso sonoro quando chegar um alerta novo</b>
+          <span class="muted">Vale só para este navegador (cada pessoa escolhe no seu). Também dá para ligar/desligar no sino 🔔 no alto da tela. O portal confere os alertas a cada 30 segundos em qualquer página; o navegador só toca som depois de um clique na página.</span></label>
+        <div><button class="btn" id="al-som-teste" type="button">Testar som</button></div>
+      </div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Ativos</h2><span class="muted">${r.ativos.length}</span></div>
       <div id="al-ativos">${r.ativos.length ? r.ativos.map(alertaLinha).join("") : `<div class="empty">Nenhum alerta agora.</div>`}</div></div>
     <div class="card"><div class="card-head"><h2>Encerrados</h2><span class="muted">últimos 50</span></div>
@@ -3079,6 +3154,8 @@ async function pageAlertas() {
         ${r.historico.map((a) => `<tr><td><span class="badge">${esc(ALERTA_TIPO[a.tipo] || a.tipo)}</span> ${esc(a.texto)}</td><td>${esc(fmtDate(a.inicio))}</td><td>${esc(fmtDate(a.fim))}</td><td>${esc(a.motivo || "")}</td></tr>`).join("")}
       </tbody></table></div>` : `<div class="empty">Nenhum alerta encerrado ainda.</div>`}</div>`;
   ligarVerOnus(view);
+  $("#al-som").addEventListener("change", (e) => trocarSom(e.target.checked));
+  $("#al-som-teste").addEventListener("click", () => { if (!tocarAlerta()) toast("O navegador bloqueou o som: clique em qualquer lugar da página e tente de novo.", true); });
   $("#al-salvar").addEventListener("click", async () => {
     try {
       await api("/alertas/config", { method: "POST", body: { pon: $("#al-pon").checked, energia: $("#al-energia").checked, coleta: $("#al-coleta").checked,
@@ -3763,4 +3840,5 @@ function sgpClienteLink(id) {
   window.addEventListener("hashchange", () => route());
   route();
   versaoNova(); // bolinha no menu Atualizações
+  iniciarSomAlertas();
 })();
