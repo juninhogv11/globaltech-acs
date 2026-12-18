@@ -183,7 +183,7 @@ const opcional = (o, l) => ehVsolG(o) && /^onu \d+ pri /.test(l);
 // ---------- O que dá para restaurar agora ----------
 // V-SOL GPON cadastra a ONU sozinha e sem nome: só conta como perdida se ela tinha nome na cópia
 const perdeu = (p, x) => !!x && (!p.completar || !!x.desc);
-const emOutraOlt = (id) => new Map(oltcoleta.todasOnus().filter(([, x]) => x.olt !== id).map(([, x]) => [chaveColeta(x), x.oltNome]));
+const emOutraOlt = (id) => new Map(oltcoleta.todasOnus().filter(([, x]) => x.olt !== id && !x.soLista).map(([, x]) => [chaveColeta(x), x.oltNome]));
 async function analisar(id) {
   const o = oltDe(id);
   if (!suportada(o)) throw bad(`Restaurar ONUs ainda não é feito para ${o.tipoNome}.`);

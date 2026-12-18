@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-9 — Cianet: ONUs offline aparecem na lista
+
+- **ONUs (Cianet EPON que autoriza por lista em cada PON):** as ONUs liberadas que estão offline agora aparecem na lista, com a
+  porta PON. Antes só apareciam as conectadas, e a ONU sumia da lista quando desligava.
+- O total de clientes dessas OLTs vai subir. Cadastros antigos podem ser apagados no botão **Remover**.
+- O alerta de **PON sem nenhum cliente online** passa a valer também nessas OLTs.
+- **Atenção:** precisa do usuário e da senha do Telnet no cadastro da OLT. Sem eles, continuam aparecendo só as conectadas.
+
 ## v2026.12.18-8 — Cianet: ONU já liberada não aparece mais pedindo autorização
 
 - **Registrar ONU (Cianet EPON):** a ONU que já está liberada na mesma porta PON não aparece mais em **Recusadas pela OLT**.

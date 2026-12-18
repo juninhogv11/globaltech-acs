@@ -642,7 +642,8 @@ const mesmaOnu = (reg, sn) => (x) => normId(x.sn) === normId(sn) || (!!reg.porFi
 const avisoFinal = (oa, t, sn) => `Esta ONU aparece como ${snDeHex(t.sn) || t.sn} na OLT ${oa.descricao} e como ${sn} aqui (GPON usa o serial, EPON usa o MAC). O portal a reconheceu pelos 8 dígitos finais iguais: confira se é o mesmo cliente${t.desc ? ` (${t.desc})` : ""}.`;
 function registradasPorSn() {
   const m = new Map();
-  for (const [key, x] of oltcoleta.todasOnus()) { const k = chaveColeta(x); if (k) m.set(k, { key, ...x }); }
+  // soLista: cadastro offline na Cianet não impede autorizar a ONU em outra OLT
+  for (const [key, x] of oltcoleta.todasOnus()) { const k = chaveColeta(x); if (k && !x.soLista) m.set(k, { key, ...x }); }
   return m;
 }
 // ids: só estas OLTs são lidas (a tela escolhe; null = todas as ativas). "todas" vai sempre, para a tela montar a escolha.
@@ -915,6 +916,13 @@ const macTraco = (m) => macFmt(String(m).toLowerCase().replace(/[^0-9a-f]/g, "")
 // Lista branca (CLI) quando a tabela de faixas por SNMP está vazia e há senha do Telnet
 const listaCianet = async (o) => o.tipo === "cianet_epon" && !!o.temSenha && !(await tabelaCianet(o)).linhas.length;
 const PONS_CIANET = [1, 2, 3, 4];
+// Todas as ONUs da lista branca [{ pon, mac }], para a coleta mostrar as offline. Confere o "Total is N." contra saída cortada.
+async function lerLiberadasCianet(o) {
+  const txt = await olts.sessaoCli(o.id, (s) => rodar(s, "show auth whitelist", { ms: 60000 }));
+  const lista = lerListaCianet(txt), total = (String(txt).match(/Total is (\d+)/i) || [])[1];
+  if (total == null || Number(total) !== lista.length) throw new Error(`lista incompleta (${lista.length} de ${total ?? "?"})`);
+  return lista;
+}
 async function pendentesCianet(o) {
   const e = await estadoCianet(o);
   return { em: new Date().toISOString(), onus: e.autofind.map((x) => ({ ...x, sn: x.sn.toUpperCase() })), pons: PONS_CIANET.map((p) => ({ fsp: String(p), vlan: null })) };
@@ -970,6 +978,7 @@ async function executarCianetLista(d, usuario) {
   const ok = !motivo;
   const titulo = pl ? pl.etapas[0].titulo : `${d.acao} ${d.mac}`;
   if (ok && pl.acao === "autorizar_mac") onudesde.registrar(o.id, [pl.onu.mac], usuario);
+  oltcoleta.esquecerLista(o.id);
   console.log(new Date().toISOString(), `Registrar ONU (${d.acao}) por ${usuario}: ${titulo} — ${ok ? "ok" : "falhou: " + motivo}`);
   return { acao: d.acao, ok, etapas: [{ titulo, oltNome: o.descricao, ok, motivo, passos }] };
 }
@@ -1589,6 +1598,6 @@ async function executarAcao(d, usuario) {
 
 module.exports = {
   // Peças usadas pelo Restaurar ONUs (onurestaurar.js)
-  base: { oltDe, suportada, estadoCdata, estadoCianet, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
+  base: { oltDe, suportada, estadoCdata, estadoCianet, lerLiberadasCianet, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
   naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => planoPublico(await plano(d)), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

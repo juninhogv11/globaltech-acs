@@ -454,6 +454,25 @@ function macCianet(v) {
   const b = Buffer.from(s, "utf8");
   return b.length === 6 ? b.toString("hex") : "";
 }
+// Lista branca por PON (Infonet, 12/2026): só aparece na CLI. Guardada 30 min para não abrir Telnet a cada coleta; lida antes
+// disso se alguma ONU caiu, no "Ler ONUs agora" e depois de autorizar/remover pelo portal.
+const LISTA_MS = 30 * 60000;
+const listasCianet = new Map(); // olt -> { em, lista: [{ pon, mac }] }
+const esquecerLista = (id) => listasCianet.delete(id);
+async function liberadasCianet(o, online) {
+  const minhas = Object.values(load().onus).filter((x) => x.olt === o.id && x.mac);
+  const g = listasCianet.get(o.id);
+  if (g && Date.now() - g.em < LISTA_MS && !minhas.some((x) => x.online && !online.has(x.mac))) return g.lista;
+  try {
+    const lista = await require("./oltregistro").base.lerLiberadasCianet(o); // aqui por causa da dependência circular
+    listasCianet.set(o.id, { em: Date.now(), lista });
+    return lista;
+  } catch (e) {
+    console.error(new Date().toISOString(), `coleta OLT ${o.descricao}: lista de ONUs liberadas: ${e.message}`);
+    // Telnet falhou: segue com a última lista, senão com as ONUs que já estavam guardadas
+    return g ? g.lista : minhas.map((x) => ({ pon: Number(ponDoIndex(x.index, o.tipo).split("/").pop()), mac: x.mac })).filter((x) => x.pon);
+  }
+}
 async function coletarCianetSnmp(o) {
   const t = await olts.snmpColunas(o.id, [CIANET_ONLINE, CIANET_AUTORIZADOS]);
   const onus = [], vistos = new Set();
@@ -472,6 +491,18 @@ async function coletarCianetSnmp(o) {
     if (!mac || vistos.has(mac)) continue;
     vistos.add(mac);
     onus.push({ index: ant[mac] || `?:${mac}`, mac, sn: "", online: false, estadoOlt: "offline", causa: "outro" });
+  }
+  // Tabela de faixas vazia = a OLT usa a lista branca por PON. Cadastro velho de ONU que hoje está online em outra OLT não entra.
+  if (!t[CIANET_AUTORIZADOS].length && o.temSenha) {
+    const fora = new Set(Object.values(load().onus).filter((x) => x.olt !== o.id && x.online && x.mac).map((x) => x.mac));
+    const usados = new Set(onus.map((x) => x.index));
+    for (const { pon, mac } of await liberadasCianet(o, vistos)) {
+      if (vistos.has(mac) || fora.has(mac)) continue;
+      vistos.add(mac);
+      const a = ant[mac], index = a && ponDoIndex(a, o.tipo) === `1/${pon}` && !usados.has(a) ? a : `1/${pon}:${mac}`;
+      usados.add(index);
+      onus.push({ index, mac, sn: "", online: false, estadoOlt: "offline", causa: "outro", soLista: true });
+    }
   }
   return onus;
 }
@@ -1115,6 +1146,7 @@ async function coletar(forcar = false, ids = null) {
   });
   if (!naHora.length) return true;
   rodando = true;
+  if (forcar) listasCianet.clear();
   loadS();
   const agora = new Date().toISOString();
   // ONUs ligadas a aparelhos do ACS (as únicas que ganham gráfico de sinal/tráfego)
@@ -1177,6 +1209,8 @@ async function coletar(forcar = false, ids = null) {
           registrarSerie(key, agora, x);
         }
         const vistos = new Set(), antes = {};
+        // Cianet: a ONU offline da lista branca ganha outra posição quando conecta; a data "desde" segue o MAC
+        const porMac = o.tipo === "cianet_epon" ? new Map(Object.values(db.onus).filter((x) => x.olt === o.id && x.mac).map((x) => [x.mac, x])) : null;
         // Primeira coleta desta OLT com a data "desde": as ONUs que já estavam lá ficam "antes de <hoje>" (data real desconhecida)
         const jaTemDesde = Object.keys(db.onus).some((k) => k.startsWith(o.id + "|") && db.onus[k].desde);
         for (const x of onus) {
@@ -1192,9 +1226,10 @@ async function coletar(forcar = false, ids = null) {
           if (x.ultimaQueda && !h.some((e) => Math.abs(Date.parse(e.caiu) - Date.parse(x.ultimaQueda)) < 120000)) {
             h.push({ caiu: x.ultimaQueda, voltou: x.online ? agora : null, motivo: x.motivo, causa: causaDe(x.motivo) || "outro", fonte: "olt" });
           }
-          const desde = desdeDe(o.id, x, ant, agora, jaTemDesde);
+          const desde = desdeDe(o.id, x, (porMac && porMac.get(x.mac)) || ant, agora, jaTemDesde);
           db.onus[key] = { olt: o.id, oltNome: o.descricao, oltTipo: o.tipo, index: x.index, sn: x.sn || "", mac: x.mac || "", ...desde,
             online: x.online, estadoOlt: x.estadoOlt, causa: x.causa, motivo: x.motivo || null, rx: x.rx ?? null, visto: agora,
+            ...(x.soLista ? { soLista: true } : {}), // só o cadastro: offline na lista branca da Cianet
             // RX da ONU medido na OLT e distância (só das ONUs ligadas a aparelhos do ACS; V-SOL informa a distância de todas)
             rxOlt: (x.medida && x.medida.rxOlt) ?? null, distancia: x.distancia ?? (x.medida && x.medida.dist) ?? null,
             // Sinal para a lista de ONUs: coluna SNMP de todas, senão o medido das ligadas ao ACS, senão o do Telnet
@@ -1275,7 +1310,7 @@ function desdeDe(olt, x, ant, agora, jaTemDesde) {
   if (aut) return { desde: aut.em, desdeAprox: false, autorizadaPor: aut.por };
   const trocou = ant && ((x.sn && ant.sn && x.sn !== ant.sn) || (!x.sn && x.mac && ant.mac && x.mac !== ant.mac));
   if (ant && ant.desde && !trocou) return { desde: ant.desde, desdeAprox: !!ant.desdeAprox, autorizadaPor: ant.autorizadaPor || null };
-  return { desde: agora, desdeAprox: !jaTemDesde && !trocou, autorizadaPor: null };
+  return { desde: agora, desdeAprox: (!jaTemDesde && !trocou) || !!x.soLista, autorizadaPor: null };
 }
 
 function acharOnu(device) {
@@ -1392,6 +1427,7 @@ function tirarOnus(oltId, quais) {
     n++;
   }
   if (n) save();
+  esquecerLista(oltId);
   return n;
 }
 
@@ -1463,4 +1499,4 @@ function iniciar(listarAparelhos) {
   setInterval(() => coletar().catch((e) => console.error("coleta OLT:", e.message)), 60000).unref();
 }
 
-module.exports = { _lerModulos: lerModulos, tirarOnus, aoColetar, aoResultado, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };
+module.exports = { esquecerLista, _lerModulos: lerModulos, tirarOnus, aoColetar, aoResultado, ponDoIndex, macCianet, todasOnus, lerDescricao, listarOnus, coletar, limparOrfaos, onusPorPon, onuDoAparelho, acharOnu, confirmarEventos, resumo, iniciar, causaDe, serieDoAparelho, totais, _desdeDe: desdeDe };
