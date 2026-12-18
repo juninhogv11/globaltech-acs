@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-5 — Remover ONU: confere na OLT e atualiza a lista
+
+- **ONUs:** depois de **Remover**, o portal lê a OLT de novo, confere que a ONU saiu e já a tira da lista (antes ela
+  ficava na tela até a próxima leitura). Se a ONU continuar na OLT, o resultado aparece como "não concluído".
+- Por causa da conferência, a remoção demora um pouco mais, principalmente na Nokia.
+
 ## v2026.12.18-4 — Lista de ONUs: botão Remover sempre visível
 
 - **ONUs:** a coluna "Descrição" agora se ajusta à largura da tela. Nome ou endereço comprido termina em "…" (passe o
