@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-3 — Lista de ONUs mais estreita
+
+- **ONUs:** a coluna "Autorizada" mostra só a data (o detalhe aparece ao passar o mouse). Assim o botão **Remover**
+  não fica mais cortado na tela.
+
 ## v2026.12.18-2 — Remover ONU da OLT
 
 - **ONUs:** botão **Remover** em cada ONU, que tira a autorização dela da OLT (com service-ports/VLAN). O portal mostra
