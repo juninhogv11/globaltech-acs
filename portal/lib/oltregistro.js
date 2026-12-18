@@ -905,6 +905,12 @@ async function executarCianet(d, usuario) {
 const PON_MAC_RE = /\bpon-?(\d+)\s+([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})\b/i;
 const lerListaCianet = (txt) => String(txt || "").replace(/\x08/g, "").split("\n").map((l) => l.match(PON_MAC_RE)).filter(Boolean)
   .map((m) => ({ pon: Number(m[1]), mac: normId(m[2]) }));
+// Recusadas que precisam de autorização. A OLT mantém em "illegal-onu" a ONU que já foi liberada na mesma PON (recusa antiga):
+// essa sai. Liberada só em outra PON continua na lista: a recusa é de verdade.
+function recusadasCianet(recusadas, lista) {
+  const liberadas = new Set(lista.map((x) => `${x.pon}|${x.mac}`));
+  return recusadas.filter((x) => !liberadas.has(`${x.pon}|${x.mac}`));
+}
 const macTraco = (m) => macFmt(String(m).toLowerCase().replace(/[^0-9a-f]/g, "")).replace(/:/g, "-");
 // Lista branca (CLI) quando a tabela de faixas por SNMP está vazia e há senha do Telnet
 const listaCianet = async (o) => o.tipo === "cianet_epon" && !!o.temSenha && !(await tabelaCianet(o)).linhas.length;
@@ -971,7 +977,7 @@ async function estadoCianet(o) {
   if ((await tabelaCianet(o)).linhas.length) throw bad(`A OLT ${o.descricao} autoriza por faixas de MAC (SNMP): Restaurar ONUs ainda não é feito para ela.`);
   return olts.sessaoCli(o.id, async (s) => {
     const lista = lerListaCianet(await rodar(s, "show auth whitelist", { ms: 60000 }));
-    const recusadas = lerListaCianet(await rodar(s, "show auth illegal-onu", { ms: 60000 }));
+    const recusadas = recusadasCianet(lerListaCianet(await rodar(s, "show auth illegal-onu", { ms: 60000 })), lista);
     const n = {};
     const onts = lista.map((x) => ({ fsp: String(x.pon), id: (n[x.pon] = (n[x.pon] || 0) + 1), sn: x.mac, add: `auth whitelist add ${x.pon} onu ${macTraco(x.mac)}`, linhas: [] }));
     return { onts, autofind: recusadas.map((x) => ({ fsp: String(x.pon), sn: x.mac })), vlans: [], linhas: [], servicos: [] };

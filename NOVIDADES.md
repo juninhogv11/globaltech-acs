@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-8 — Cianet: ONU já liberada não aparece mais pedindo autorização
+
+- **Registrar ONU (Cianet EPON):** a ONU que já está liberada na mesma porta PON não aparece mais em **Recusadas pela OLT**.
+  A OLT guarda a recusa antiga mesmo depois de liberar, e ao autorizar o portal respondia "já está autorizado".
+- ONU liberada só em outra porta PON continua aparecendo, porque a OLT está mesmo recusando ela ali.
+
 ## v2026.12.18-7 — Nota da instalação na página do aparelho
 
 - **Página do aparelho:** abaixo dos quadros de sinal aparece a nota **Instalação boa**, **aceitável** ou **Corrigir a
