@@ -814,10 +814,11 @@ function validarPedido(d) {
   const semVlan = olts.listar().some((o) => o.id === d.olt && ehVsolG(o));
   // sn = serial (Huawei/ZTE) ou MAC (V-SOL); comparado sempre por normId
   const p = { acao: String(d.acao || ""), olt: String(d.olt || ""), fsp: String(d.fsp || ""), sn: String(d.sn || "").trim() };
-  if (!["autorizar", "mover", "resync"].includes(p.acao)) throw bad("Ação inválida.");
+  if (!["autorizar", "mover", "resync", "remover"].includes(p.acao)) throw bad("Ação inválida.");
   // V-SOL EPON: "0/1" (sem placa); Huawei e ZTE: F/S/P; Nokia: rack/shelf/slot/PON ("1/1/1/2")
   if (!/^\d+(\/\d+){1,3}$/.test(p.fsp)) throw bad("Porta PON inválida.");
-  if (p.acao !== "resync") {
+  if (p.acao === "remover") p.id = Number(d.id);
+  else if (p.acao !== "resync") {
     // Perfis de linha/serviço só na Huawei (conferidos no plano); V-SOL e ZTE mandam null
     for (const k of ["vlan", "linha", "servico"]) {
       if ((k !== "vlan" || semVlan) && (d[k] == null || d[k] === "")) { p[k] = null; continue; }
@@ -1125,6 +1126,28 @@ async function etapaRemover(oa, t) {
     comandos: ehOutra(oa) ? cmdsRemoverOutra(oa, t) : cmdsRemover(t), backup: bk,
     ...(ehVsolG(oa) ? { vsolg: { fsp: t.fsp, id: t.id, sn: t.sn, exige: "offline" } } : { conferirOffline: { fsp: t.fsp, id: t.id } }) };
 }
+// Remover (botão na lista de ONUs): apaga a ONU e tudo dela da OLT, online ou não. Os comandos são os mesmos do Mover
+// (testados por marca); a configuração vai para onu-backups.json. Confere que o número ainda é da mesma ONU.
+async function planoRemover(p, o, est) {
+  if (!Number.isInteger(p.id) || p.id < 0) throw bad("Número da ONU inválido.");
+  const t = est.onts.find((x) => x.fsp === p.fsp && x.id === p.id);
+  const pos = `${p.fsp}${o.tipo === "nokia" ? "/" : ":"}${p.id}`;
+  if (!t) throw bad(`A ONU ${pos} não está mais na configuração da OLT ${o.descricao} (já foi removida?). Atualize a lista.`);
+  const sn = ehOutra(o) ? t.sernum || t.sn || t.mac : snDeHex(t.sn) || t.sn;
+  const ids = [t.sn, snDeHex(t.sn), t.sernum, t.mac].filter(Boolean).map(normId);
+  if (p.sn && ids.length && !ids.includes(normId(p.sn)) && !ids.some((x) => final8(x) && final8(x) === final8(p.sn)))
+    throw bad(`O número ${pos} da OLT ${o.descricao} agora é de outra ONU (${sn}), não de ${p.sn}: nada foi removido. Atualize a lista.`);
+  const e = await etapaRemover(o, t);
+  delete e.conferirOffline;
+  if (e.vsolg) e.vsolg = { ...e.vsolg, exige: null };
+  e.titulo = `Remover a ONU ${pos} (${sn || "sem serial"}${t.desc ? ` · ${t.desc}` : ""}) da OLT ${o.descricao}`;
+  const avisos = [];
+  for (const [, x] of oltcoleta.todasOnus()) if (x.olt === o.id && x.online && x.sn && ids.includes(normId(x.sn)))
+    { avisos.push("Na última leitura esta ONU estava ONLINE: o cliente fica sem internet assim que ela for removida."); break; }
+  avisos.push(o.tipo === "vsol" ? "V-SOL: a autorização é tirada; a ONU volta a aparecer como não autorizada enquanto estiver ligada."
+    : "A ONU volta a aparecer em \"Registrar ONU\" (não autorizada) enquanto estiver ligada na fibra.");
+  return { acao: "remover", etapas: [e], avisos, onu: { fsp: t.fsp, id: t.id, sn, desc: t.desc } };
+}
 async function planoVsolG(p, o, est, forcar) {
   const etapas = [], avisos = [], base = { olt: o.id, oltNome: o.descricao, marca: o.tipo };
   if (p.acao === "resync") {
@@ -1183,6 +1206,7 @@ async function plano(d, forcar = false) {
   const p = validarPedido(d);
   const o = oltDe(p.olt);
   let est = await lerEstado(o, forcar);
+  if (p.acao === "remover") return planoRemover(p, o, est);
   if (o.tipo === "vsol" && p.acao !== "resync") for (let i = 0; i < 2 && !est.autofind.some((x) => x.fsp === p.fsp && normId(x.sn) === normId(p.sn)); i++) {
     await espera(7000);
     est = await lerEstado(o, true);

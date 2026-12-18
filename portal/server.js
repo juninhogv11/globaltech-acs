@@ -616,8 +616,15 @@ api.get("/api/registro/:olt/cliente", async (req, res) => {
   const p = new URL(req.url, "http://x").searchParams;
   res.json(await oltregistro.clienteDaOnu(req.params.olt, p.get("fsp"), p.get("sn")));
 });
-api.post("/api/registro/plano", async (req, res) => demorado(res, oltregistro.plano(req.body || {})));
-api.post("/api/registro/executar", async (req, res) => demorado(res, oltregistro.executar(req.body || {}, req.user.user)));
+// Remover ONU da OLT: só administrador (o Suporte autoriza, move e faz resync, mas não apaga)
+const REMOVER_ONU = new Set(["remover", "remover_mac"]);
+function podeRegistro(req, res) {
+  if (!REMOVER_ONU.has(String((req.body || {}).acao)) || req.user.perfil === "admin") return true;
+  res.status(403).json({ error: "Seu usuário é do perfil Suporte e não pode remover ONU da OLT. Peça a um administrador." });
+  return false;
+}
+api.post("/api/registro/plano", async (req, res) => podeRegistro(req, res) && demorado(res, oltregistro.plano(req.body || {})));
+api.post("/api/registro/executar", async (req, res) => podeRegistro(req, res) && demorado(res, oltregistro.executar(req.body || {}, req.user.user)));
 // Restaurar ONUs em massa: cópia diária por OLT/PON, o que dá para restaurar e o recadastro em lotes
 api.get("/api/restaurar", (req, res) => res.json(onurestaurar.situacao()));
 api.get("/api/restaurar/avisos", (req, res) => res.json(onurestaurar.avisos()));

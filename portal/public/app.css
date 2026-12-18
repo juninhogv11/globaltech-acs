@@ -254,6 +254,8 @@ td.tags-cell .tag { margin-bottom: 0; }
 .btn.primary:hover { filter: brightness(1.06); box-shadow: 0 10px 20px -8px rgba(31, 94, 255, .85); }
 .btn.danger { color: var(--bad); border-color: #f3c4c4; }
 .btn.danger:hover { background: #fff3f3; border-color: #eaa6a6; }
+.onu-acoes { white-space: nowrap; }
+.onu-acoes .btn + .btn { margin-left: 6px; }
 .btn:disabled { opacity: .6; cursor: wait; }
 .btn.sm { padding: 4px 10px; font-size: 12.5px; border-radius: 8px; }
 

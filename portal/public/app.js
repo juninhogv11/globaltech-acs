@@ -1984,6 +1984,15 @@ const onuBarras = (nivel) => `<span class="onu-barras ${nivel}">${[1, 2, 3, 4].m
 const RESYNC_TIPOS = /^(huawei_|vsol$|vsol_gpon$|zte$|nokia$)/; // V-SOL GPON: reaplica os perfis e reinicia a ONU; Nokia: "Reenviar configuração" (não apaga a ONT)
 // Índice da ONU: "F/S/P:ID" (Huawei/ZTE), "0/1:ID" (V-SOL) ou "1/1/1/2/5" (Nokia: rack/shelf/slot/PON/ONT)
 const RESYNC_INDEX = /^\d+\/\d+(\/\d+)?:\d+$|^\d+\/\d+\/\d+\/\d+\/\d+$/;
+// Remover ONU da OLT (só administrador): Cianet/C-DATA EPON pelo MAC (só offline); as outras pela posição (online ou não)
+const REMOVER_TIPOS = /^(huawei_|vsol$|vsol_gpon$|zte$|nokia$)/;
+function onuBotaoRemover(x) {
+  if (/^(cianet|cdata)_epon$/.test(x.oltTipo) && x.mac)
+    return `<button class="btn sm danger" data-rmmac="${esc(x.olt)}|${esc(x.mac)}" title="Tira a ONU da OLT pelo MAC (só com a ONU offline)">Remover</button>`;
+  if (REMOVER_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index))
+    return `<button class="btn sm danger" data-rmonu="${esc(x.olt)}|${esc(x.index)}|${esc(x.sn || x.mac || "")}" title="Apaga a autorização da ONU na OLT (a configuração fica guardada no servidor)">Remover</button>`;
+  return `<button class="btn sm" disabled title="Remover ONU pelo portal ainda não é feito para este modelo de OLT (feito para Huawei, V-SOL, ZTE C610, Nokia, Cianet e C-DATA EPON)">Remover</button>`;
+}
 const indexParaFspId = (i) => (i.includes(":") ? i.split(":") : [i.replace(/\/\d+$/, ""), i.split("/").pop()]);
 // Abas do menu ONUs (cada uma é uma página com endereço próprio)
 const ONU_ABAS = [["onus", "ONUs"], ["registrar", "Registrar ONU"], ["restaurar", "Restaurar ONUs"]];
@@ -2040,7 +2049,7 @@ async function pageOnus() {
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
             <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>
-            <td>${/^(cianet|cdata)_epon$/.test(x.oltTipo) && x.estado !== "online" && x.mac ? `<button class="btn sm" data-rmmac="${esc(x.olt)}|${esc(x.mac)}" title="Tira o MAC da lista de autorização da OLT (só ONU offline)">Remover</button>` : RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "vsol_gpon" ? "Reaplica os perfis e reinicia a ONU, sem apagá-la" : x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}</td></tr>`;
+            <td class="onu-acoes">${RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "vsol_gpon" ? "Reaplica os perfis e reinicia a ONU, sem apagá-la" : x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}${PERFIL === "admin" ? onuBotaoRemover(x) : ""}</td></tr>`;
         }).join("")}</tbody></table></div>
         <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
       : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar de todas as OLTs\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
@@ -2068,6 +2077,11 @@ async function pageOnus() {
     ev.stopPropagation();
     const [olt, mac] = b.dataset.rmmac.split("|");
     regPlano({ acao: "remover_mac", olt, mac }, () => route(true));
+  }));
+  view.querySelectorAll("[data-rmonu]").forEach((b) => b.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const [olt, index, sn] = b.dataset.rmonu.split("|"), [fsp, id] = indexParaFspId(index);
+    regPlano({ acao: "remover", olt, fsp, id: Number(id), sn }, () => route(true));
   }));
   view.querySelectorAll("[data-resync]").forEach((b) => b.addEventListener("click", () => {
     const [olt, index] = b.dataset.resync.split("|"), [fsp, id] = indexParaFspId(index);
@@ -2272,14 +2286,14 @@ async function regPlano(body, depois) {
   let pl;
   try { pl = await api("/registro/plano", { method: "POST", body, loading: "Montando os comandos…" }); }
   catch (e) { return toast(e.message, true); }
-  const nome = pl.reenviar ? "Reenviar configuração" : { autorizar: "Autorizar", mover: "Mover", resync: "Resync", autorizar_mac: "Autorizar", remover_mac: "Remover" }[pl.acao];
+  const nome = pl.reenviar ? "Reenviar configuração" : { autorizar: "Autorizar", mover: "Mover", resync: "Resync", remover: "Remover ONU", autorizar_mac: "Autorizar", remover_mac: "Remover" }[pl.acao];
   const dlg = document.createElement("dialog");
   dlg.className = "fw-dialog";
   dlg.innerHTML = `<form method="dialog"><h2>${nome}: comandos que serão enviados</h2>
     ${pl.modelo ? `<p class="muted" style="margin:0 0 8px">${pl.reenviar ? "Comparada com a ONT" : "Configuração copiada da ONU"} <code>${esc(pl.modelo.fsp)}${pl.reenviar ? "/" : ":"}${pl.modelo.id}</code>${pl.modelo.desc ? ` (${esc(pl.modelo.desc.slice(0, 60))})` : ""}. ${pl.reenviar ? "" : "<code>{ID}</code> = ID que a OLT der à ONU."}</p>` : ""}
     ${(pl.avisos || []).map((a) => `<p class="reg-aviso">${esc(a)}</p>`).join("")}
     ${pl.etapas.map((e, i) => `<h3 class="reg-etapa">${pl.etapas.length > 1 ? `${i + 1}. ` : ""}${esc(e.titulo)}</h3><pre class="script">${e.comandos.map(esc).join("\n")}</pre>`).join("")}
-    <p class="muted" style="font-size:12.5px">${pl.acao === "autorizar_mac" ? (pl.etapas[0] && /^(cdata_epon|cianet_lista)$/.test(pl.etapas[0].marca) ? "Os comandos acima vão pela CLI (Telnet); antes de enviar, o portal lê a OLT de novo." : "O MAC entra na lista de autorização da OLT (por SNMP).") : pl.acao === "remover_mac" ? (pl.etapas[0] && /^(cdata_epon|cianet_lista)$/.test(pl.etapas[0].marca) ? "A ONU é apagada da OLT pela CLI (só offline); a configuração dela fica guardada no servidor." : "O MAC sai da lista de autorização da OLT (por SNMP); a ONU só é removida offline.") : pl.reenviar ? "Só as linhas acima são enviadas; a ONT não é apagada nem reiniciada." : pl.reinicia ? "A ONU não é apagada: ela reinicia e o cliente fica sem conexão até ela voltar." : pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
+    <p class="muted" style="font-size:12.5px">${pl.acao === "autorizar_mac" ? (pl.etapas[0] && /^(cdata_epon|cianet_lista)$/.test(pl.etapas[0].marca) ? "Os comandos acima vão pela CLI (Telnet); antes de enviar, o portal lê a OLT de novo." : "O MAC entra na lista de autorização da OLT (por SNMP).") : pl.acao === "remover_mac" ? (pl.etapas[0] && /^(cdata_epon|cianet_lista)$/.test(pl.etapas[0].marca) ? "A ONU é apagada da OLT pela CLI (só offline); a configuração dela fica guardada no servidor." : "O MAC sai da lista de autorização da OLT (por SNMP); a ONU só é removida offline.") : pl.acao === "remover" ? "A autorização da ONU é apagada da OLT (com o que for dela: service-ports, VLAN, perfis) e a OLT grava a configuração." : pl.reenviar ? "Só as linhas acima são enviadas; a ONT não é apagada nem reiniciada." : pl.reinicia ? "A ONU não é apagada: ela reinicia e o cliente fica sem conexão até ela voltar." : pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
       A configuração apagada fica guardada no servidor (data/onu-backups.json).</p>
     <div class="fw-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Executar na OLT</button></div></form>`;
   document.body.appendChild(dlg);
@@ -2306,7 +2320,7 @@ function regResultado(nome, r) {
       ${e.motivo ? `<p class="reg-aviso">${esc(e.motivo)}</p>` : ""}
       <details ${e.ok ? "" : "open"}><summary>Comandos e respostas da OLT (${(e.passos || []).length})</summary>
       <pre class="script">${(e.passos || []).map((p) => `<b>&gt; ${esc(p.comando)}</b>\n${esc(p.saida || "")}${p.erro ? `\n<span style="color:#ff8a8a">${esc(p.erro)}</span>` : ""}`).join("\n\n")}</pre></details>`).join("")}
-    ${r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT", na página ONUs).</p>` : ""}
+    ${r.ok && /^remover/.test(r.acao) ? `<p class="muted" style="font-size:12.5px">A ONU sai da lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT").</p>` : r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT", na página ONUs).</p>` : ""}
     <div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => dlg.remove());
