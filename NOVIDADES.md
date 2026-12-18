@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.18-7 — Nota da instalação na página do aparelho
+
+- **Página do aparelho:** abaixo dos quadros de sinal aparece a nota **Instalação boa**, **aceitável** ou **Corrigir a
+  instalação**, olhando o sinal que chega na ONU e o que chega na OLT (vale o pior dos dois). Passe o mouse para ver as
+  metas daquela porta.
+- A meta é de campo, mais rígida que o limite do equipamento: o sinal pode estar verde e a instalação ainda pedir correção.
+- Nas OLTs ZTE C610 aparece também a **perda na fibra** em cada sentido (OLT → cliente e cliente → OLT).
+- Nas OLTs que não informam o sinal recebido (ex.: V-SOL), a nota usa só o sinal da ONU.
+
 ## v2026.12.18-6 — Cor do sinal igual na lista de ONUs e no aparelho
 
 - **Sinal óptico:** a lista de ONUs e a página do aparelho usam agora as mesmas faixas (antes a mesma leitura podia
