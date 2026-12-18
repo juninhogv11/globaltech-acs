@@ -1957,6 +1957,7 @@ async function pageOlts() {
 const dia = (iso) => new Date(iso).toLocaleDateString("pt-BR");
 function autorizadaTxt(x, longo = false) {
   if (!x || !x.desde) return "";
+  if (!longo) return dia(x.desde); // lista de ONUs: só a data (o resto fica na dica do mouse)
   if (x.desdeAprox) return `antes de ${dia(x.desde)}`;
   const quando = longo ? fmtDate(x.desde) : dia(x.desde);
   return x.autorizadaPor ? `${quando} por ${x.autorizadaPor}` : `${quando}${longo ? " (vista pela 1ª vez na OLT)" : ""}`;
@@ -2045,7 +2046,7 @@ async function pageOnus() {
             <td>${x.cliente ? `<b>${esc(x.cliente.nome)}</b>${x.descricao ? `<div class="onu-end" title="Descrição na OLT">${esc(x.descricao)}</div>` : ""}` : x.descricao ? `<b>${esc(x.descricao)}</b>` : `<span class="muted">sem descrição</span>`}${x.endereco ? `<div class="onu-end" title="${esc(x.endereco)}">${esc(x.endereco)}</div>` : ""}${codCliente ? `<div class="muted" style="font-size:12px">cliente ${sgpClienteLink(codCliente)}</div>` : ""}</td>
             <td><code>${esc(x.sn || x.mac.replace(/(..)(?!$)/g, "$1:").toUpperCase() || "—")}</code></td>
             <td><div>${esc(x.oltNome)}</div><code class="muted" title="slot/porta:ONU na OLT">${esc(x.index)}</code></td>
-            <td style="font-size:12.5px" title="${esc(autorizadaDica(x))}">${x.desde ? `<span class="${x.desdeAprox ? "muted" : ""}">${esc(autorizadaTxt(x))}</span>` : `<span class="muted">—</span>`}</td>
+            <td style="font-size:12.5px;white-space:nowrap" title="${esc(autorizadaDica(x))}">${x.desde ? `<span class="${x.desdeAprox ? "muted" : ""}">${esc(autorizadaTxt(x))}</span>` : `<span class="muted">—</span>`}</td>
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? "da ONU medido na OLT" : "na ONU"}${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
             <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>
