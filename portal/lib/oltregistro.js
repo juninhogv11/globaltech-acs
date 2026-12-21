@@ -20,6 +20,7 @@ const { USERS_FILE } = require("./env");
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const vg = require("./vsolgpon");
+const fh = require("./fhregistro");
 const { rodar, erroDe, lerVlanAll, lerVsolConfig: lerVsolGeral, vlansDeTexto } = require("./oltdetalhe");
 const oltperfis = require("./oltperfis");
 const clientes = require("./clientes");
@@ -652,7 +653,7 @@ async function naoAutorizadas(forcar = false, ids = null) {
   const nomes = Object.fromEntries(olts.listar().map((o) => [o.id, o.descricao]));
   const ativas = olts.listar().filter((o) => o.ativo);
   // Cianet: sem lista de pendentes (autoriza pelo MAC digitado, ver planoCianet)
-  const sup = (o) => suportada(o) || o.tipo === "cianet_epon" || o.tipo === "cdata_epon";
+  const sup = (o) => suportada(o) || o.tipo === "cianet_epon" || o.tipo === "cdata_epon" || fh.suporta(o);
   const todas = ativas.map((o) => ({ olt: o.id, oltNome: o.descricao, tipo: o.tipo, tipoNome: o.tipoNome, suportado: sup(o) }));
   const lista = ids ? ativas.filter((o) => ids.includes(o.id)) : ativas;
   const res = await Promise.all(lista.map(async (o) => {
@@ -665,6 +666,15 @@ async function naoAutorizadas(forcar = false, ids = null) {
     if (o.tipo === "cdata_epon") {
       try { return { ...base, porMac: true, ...(await guardado(`${o.id}:autofind`, 60000, forcar, () => pendentesCdata(o))) }; }
       catch (e) { return { ...base, erro: e.message }; }
+    }
+    if (fh.suporta(o)) {
+      try {
+        const r = await guardado(`${o.id}:autofind`, 60000, forcar, () => fh.pendentes(o));
+        return { ...base, semMover: true, em: r.em, onus: r.onus.map((x) => {
+          const j = reg.get(normId(x.sn));
+          return { ...x, registrada: j ? { olt: j.olt, oltNome: nomes[j.olt] || j.oltNome, index: j.index, online: j.online, descricao: j.descricao || "", tipo: j.oltTipo } : null };
+        }) };
+      } catch (e) { return { ...base, erro: e.message }; }
     }
     try {
       const r = await guardado(`${o.id}:autofind`, 60000, forcar, () => olts.sessaoCli(o.id, async (s) => ({ em: new Date().toISOString(),
@@ -748,6 +758,7 @@ function cmdsResync(t) {
 // Opções do diálogo Autorizar/Mover: VLANs, perfis e sugestões (modelo, VLAN, perfis, descrição)
 async function opcoes(oltId, fsp, sn, forcar) {
   const o = oltDe(oltId);
+  if (fh.suporta(o)) return fh.opcoes(o, fsp, sn);
   const est = await lerEstado(o, forcar);
   const onu = est.autofind.find((x) => x.fsp === fsp && normId(x.sn) === normId(sn));
   if (!onu) throw bad(`A ONU ${sn} não está mais entre as não autorizadas da porta ${fsp} (já autorizada ou desligada).`);
@@ -792,7 +803,13 @@ async function opcoes(oltId, fsp, sn, forcar) {
 // Nome do cliente no SGP/Hubsoft para a descrição da ONU (só leitura; null = não achado)
 async function clienteDaOnu(oltId, fsp, sn) {
   if (!clientes.ativo()) return { ativo: false };
-  const o = oltDe(oltId), est = await lerEstado(o, false);
+  const o = oltDe(oltId);
+  if (fh.suporta(o)) {
+    if (!/^[A-Z0-9]{4}[0-9A-F]{8}$/i.test(String(sn))) throw bad("Serial inválido.");
+    const c = await clientes.buscar({ logins: [], macs: [], seriais: [String(sn).toUpperCase()] });
+    return { ativo: true, sistema: clientes.sistema(), cliente: c && { ...c, descricao: c.nome } };
+  }
+  const est = await lerEstado(o, false);
   const onu = est.autofind.find((x) => x.fsp === fsp && normId(x.sn) === normId(sn));
   if (!onu) throw bad(`A ONU ${sn} não está mais entre as pendentes da porta ${fsp}.`);
   const id = normId(onu.sn), busca = { logins: [], macs: [], seriais: [] };
@@ -1566,7 +1583,17 @@ async function executar(d, usuario) {
   if (r.ok && r.acao === "remover_mac") { const mac = normId(d.mac); oltcoleta.tirarOnus(d.olt, (x) => !!x.mac && normId(x.mac) === mac); }
   return r;
 }
+async function executarFh(o, d, usuario) {
+  const { pl, ok, motivo, passos, conferido } = await fh.executar(o, d, (r) => guardarBackup({ em: new Date().toISOString(), usuario, ...r }));
+  const e = pl ? pl.etapas[0] : { titulo: `${d.acao} ${d.sn}` };
+  esquecer(o.id);
+  if (ok && pl.acao === "autorizar") onudesde.registrar(o.id, [pl.onu.sn], usuario);
+  if (conferido && pl.acao === "remover") oltcoleta.tirarOnus(o.id, (x) => x.index === `${pl.onu.fsp}:${pl.onu.id}`);
+  console.log(new Date().toISOString(), `Registrar ONU (${d.acao}) por ${usuario}: ${e.titulo} — ${ok ? "ok" : "falhou: " + motivo}`);
+  return { acao: d.acao, ok, etapas: [{ titulo: e.titulo, oltNome: o.descricao, ok, motivo, id: ok ? e.id : null, passos }] };
+}
 async function executarAcao(d, usuario) {
+  if (d && fh.suporta(oltDe(d.olt))) return executarFh(oltDe(d.olt), d, usuario);
   if (d && ACOES_MAC.has(d.acao) && oltDe(d.olt).tipo === "cdata_epon") return executarCdata(d, usuario);
   if (d && ACOES_MAC.has(d.acao) && await listaCianet(oltDe(d.olt))) return executarCianetLista(d, usuario);
   if (d && ACOES_MAC.has(d.acao)) return executarCianet(d, usuario);
@@ -1599,5 +1626,5 @@ async function executarAcao(d, usuario) {
 module.exports = {
   // Peças usadas pelo Restaurar ONUs (onurestaurar.js)
   base: { oltDe, suportada, estadoCdata, estadoCianet, lerLiberadasCianet, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
-  naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => planoPublico(await plano(d)), executar,
+  naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => (d && fh.suporta(oltDe(d.olt)) ? fh.plano(oltDe(d.olt), d) : planoPublico(await plano(d))), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

@@ -4,6 +4,17 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.21-2 — FiberHome: Registrar e Remover ONU
+
+- **Registrar ONU:** a FiberHome AN5516 (RP700 e RP1200) entrou na página. O portal lista as ONUs esperando autorização, sugere a VLAN
+  mais usada na PON e o tipo da ONU, e procura o cliente no SGP/Hubsoft pelo serial.
+- **Remover:** o botão da lista de ONUs agora funciona na FiberHome. O portal confere antes se a posição ainda é daquela ONU.
+- Nos dois casos os comandos aparecem antes de enviar, e no fim o portal confere o resultado na OLT.
+- Na FiberHome não há **Mover**: remova a ONU de uma porta e autorize na outra. A OLT também não guarda o nome do cliente.
+- **Atenção:** testado numa RP700 real. Na **RP1200** os comandos são outros e ainda não foram usados numa autorização de verdade:
+  acompanhe a primeira. Se a OLT recusar um comando, o portal para e mostra o erro.
+- **Atenção:** confira se o modelo (RP700 ou RP1200) está certo no cadastro da OLT.
+
 ## v2026.12.21 — FiberHome: RP700 e RP1200 separadas, placas, PONs e uplinks
 
 - **Cadastro da OLT:** a FiberHome AN5516 agora tem dois modelos, **RP700** e **RP1200**, porque os comandos são diferentes.

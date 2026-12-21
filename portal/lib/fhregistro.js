@@ -1,0 +1,241 @@
+"use strict";
+// Registrar/Remover ONU na FiberHome AN5516 (RP700 e RP1200) pelo Telnet. Usado só por oltregistro.js.
+// A ONU entra na lista de liberadas (whitelist) pelo serial, numa posição livre da PON, com 1 serviço tag na porta 1
+// (é assim em todas as ONUs conferidas das duas OLTs reais). A autorização foi testada numa RP700 em 21/12/2026: ONU online
+// em menos de 1 minuto e MAC do cliente na VLAN. "save" e remoção também testados
+// nela. RP1200: comandos montados pelo "list" da CLI, ainda sem teste real.
+const olts = require("./olts");
+const oltcoleta = require("./oltcoleta");
+const { rodar, erroDe } = require("./oltdetalhe");
+
+const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+const PASTA_SERVICO = { fh_an5516: ["epononu", "qinq"], fh_an5516_rp1200: ["onu", "lan"] };
+const CMD_VLANS = { fh_an5516: "show service vlan", fh_an5516_rp1200: "show service_vlan all" };
+const MAX_ONU = 128;
+const SAVE_MS = 120000;
+// A senha física da ONU nunca aparece na tela nem no resultado
+const mascarar = (t) => String(t || "").replace(/(\bpassword\s+)(?!null\b)\S+/gi, "$1******");
+const SN_RE = /^[A-Z0-9]{4}[0-9A-F]{8}$/i;
+const suporta = (o) => !!olts.FH_CLI[o.tipo];
+const igual = (a, b) => String(a || "").toUpperCase() === String(b || "").toUpperCase();
+// "AN5506-01-A1" (como a RP700 mostra) -> "5506-01-A1" (como o comando aceita)
+const tipoCli = (t) => String(t || "").replace(/^AN(?=\d)/i, "");
+const alvo = (o, fsp) => { const [s, p] = fsp.split("/"); return `slot ${s} ${olts.FH_CLI[o.tipo].pon} ${p}`; };
+
+// ---------- Leitores ----------
+// O paginador da OLT deixa " --     " grudado no começo da linha seguinte: sem tirar, a ONU daquela linha sumiria da lista
+const linhas = (t) => String(t || "").replace(/[\x00-\x08\x0b-\x1f]/g, "").split("\n").map((l) => l.replace(/^\s*--\s+(?=\S)/, ""));
+function lerAutorizadas(t) {
+  const onts = [];
+  let total = 0, soma = 0;
+  for (const l of linhas(t)) {
+    const tot = l.match(/Total ITEM\s*=\s*(\d+)/i), item = l.match(/SLOT\s*=\s*\d+.*ITEM\s*=\s*(\d+)/i);
+    if (tot) total = Number(tot[1]);
+    else if (item) soma += Number(item[1]);
+    const m = l.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+[APR]\s+(.*)$/);
+    if (!m) continue;
+    onts.push({ fsp: `${m[1]}/${m[2]}`, id: Number(m[3]), tipo: tipoCli(m[4]), online: /\bup\b/.test(m[5]),
+      sn: (m[5].match(/(?:^|\s)([A-Z0-9]{4}[0-9A-F]{8})(?=\s|,|$)/i) || [])[1] || "" });
+  }
+  // Lista cortada faria o portal usar uma posição ocupada
+  const esperado = Math.max(total, soma);
+  if (!esperado && !onts.length && !/ITEM/i.test(t)) throw bad("A OLT não devolveu a lista de ONUs autorizadas.");
+  if (onts.length < esperado) throw bad(`A lista de ONUs autorizadas veio incompleta (${onts.length} de ${esperado}): tente de novo.`);
+  return onts;
+}
+function lerPendentes(t) {
+  const out = [];
+  let fsp = null;
+  for (const l of linhas(t)) {
+    const c = l.match(/SLOT\s*=\s*(\d+)\s*,?\s*PON\s*=\s*(\d+)/i);
+    if (c) { fsp = `${c[1]}/${c[2]}`; continue; }
+    const m = l.match(/^\s*\d+\s+(\S+)\s+([A-Z0-9]{4}[0-9A-F]{8})(?=\s|,|$)/i);
+    if (m && fsp) out.push({ fsp, sn: m[2], modelo: tipoCli(m[1]) });
+  }
+  return out;
+}
+// "NO. SL/LI/ONU PORT ID TYPE MODE CVID COS TPID ...": "1  8 /5 /4   1    1  unica tag  1631 0 33024 ..."
+function lerServicos(t) {
+  return linhas(t).map((l) => l.match(/^\s*\d+\s+(\d+)\s*\/(\d+)\s*\/(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+(\S+)\s+(\d+)\s/)).filter(Boolean)
+    .map((m) => ({ fsp: `${m[1]}/${m[2]}`, id: Number(m[3]), porta: Number(m[4]), servico: Number(m[5]), modo: m[6], vlan: Number(m[7]) }));
+}
+// Faixas de VLAN de serviço que a OLT leva até as uplinks
+function lerFaixas(t) {
+  const out = [];
+  let ini = null;
+  for (const l of linhas(t)) {
+    const b = l.match(/begin vid\s*:\s*(\d+)/i), e = l.match(/end vid\s*:\s*(\d+)/i), r = l.match(/^\s*\d+\s+\S+\s+[a-z]+\s+(\d+)\s+(\d+)\s*$/i);
+    if (b) ini = Number(b[1]);
+    else if (e && ini != null) { out.push([ini, Number(e[1])]); ini = null; }
+    else if (r) out.push([Number(r[1]), Number(r[2])]);
+  }
+  return out;
+}
+
+// ---------- Leitura da OLT (sessão começa e termina na raiz da CLI) ----------
+async function naPasta(s, pastas, fn) {
+  for (const p of pastas) await rodar(s, `cd ${p}`);
+  const r = await fn();
+  for (const _ of pastas) await rodar(s, "cd ..");
+  return r;
+}
+async function lerListas(o, s, { pendentes = true } = {}) {
+  const cli = olts.FH_CLI[o.tipo];
+  return naPasta(s, [cli.pasta], async () => {
+    const d = pendentes ? await rodar(s, `show discovery slot all ${cli.pon} all`, { ms: 60000 }) : "";
+    const a = await rodar(s, `show authorization slot all ${cli.pon} all`, { ms: 60000 });
+    // Modelo trocado no cadastro: a outra versão responde "Unknown command"
+    for (const t of [d, a]) if (erroDe(t)) throw bad(`A OLT não aceitou o comando da ${o.tipoNome}: confira o tipo no cadastro (${erroDe(t)}).`);
+    return { pendentes: lerPendentes(d), onts: lerAutorizadas(a) };
+  });
+}
+const lerServicosPon = (o, s, fsp, id = "all") => naPasta(s, PASTA_SERVICO[o.tipo], async () =>
+  lerServicos(await rodar(s, `show onufe_service ${alvo(o, fsp)} onu ${id}`, { ms: 60000 })));
+const pendentes = (o) => olts.sessaoCli(o.id, async (s) => ({ em: new Date().toISOString(), onus: (await lerListas(o, s)).pendentes }));
+
+async function lerPon(o, s, fsp) {
+  const l = await lerListas(o, s);
+  const servicos = await lerServicosPon(o, s, fsp);
+  const faixas = await naPasta(s, ["vlan"], async () => lerFaixas(await rodar(s, CMD_VLANS[o.tipo])));
+  return { ...l, servicos, faixas };
+}
+const contar = (l) => Object.entries(l.reduce((c, x) => ({ ...c, [x]: (c[x] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
+
+// ---------- Diálogo Autorizar ----------
+async function opcoes(o, fsp, sn) {
+  const e = await olts.sessaoCli(o.id, (s) => lerPon(o, s, fsp));
+  const onu = e.pendentes.find((x) => x.fsp === fsp && igual(x.sn, sn));
+  if (!onu) throw bad(`A ONU ${sn} não está mais esperando na PON ${fsp} (já autorizada ou desligada).`);
+  const vlans = contar(e.servicos.map((x) => x.vlan)), tipos = contar(e.onts.map((x) => x.tipo));
+  if (onu.modelo && !tipos.some(([t]) => t === onu.modelo)) tipos.push([onu.modelo, 0]);
+  return { onu, fiberhome: true, vlans: vlans.map(([v, n]) => ({ vlan: Number(v), onus: n })), tipos: tipos.map(([tipo, n]) => ({ tipo, onus: n })),
+    sugestao: { vlan: vlans.length ? Number(vlans[0][0]) : null, tipo: onu.modelo } };
+}
+
+// ---------- Planos ----------
+function cmdsAutorizar(o, p) {
+  const [s, n] = p.fsp.split("/"), pastas = PASTA_SERVICO[o.tipo], onu = `slot ${s} pon ${n} onu ${p.id} port 1`;
+  return [`cd ${olts.FH_CLI[o.tipo].pasta}`,
+    `set whitelist phy_addr address ${p.sn} password null action add ${alvo(o, p.fsp)} onu ${p.id} type ${p.tipo}`, "cd ..",
+    ...pastas.map((x) => `cd ${x}`),
+    `set epon ${onu} service number 1`,
+    `set epon ${onu} service 1 vlan_mode tag 0 33024 ${p.vlan}`, // 33024 = 0x8100
+    `apply onu ${s} ${n} ${p.id} vlan`,
+    ...pastas.map(() => "cd .."), "save"];
+}
+// RP1200 remove pela posição; RP700 só pelo serial + senha física da whitelist (a tela mostra a senha mascarada)
+function cmdsRemover(o, t, senha) {
+  return [`cd ${olts.FH_CLI[o.tipo].pasta}`,
+    o.tipo === "fh_an5516_rp1200" ? `no whitelist ${alvo(o, t.fsp)} onu ${t.id}`
+      : `set whitelist phy_addr address ${t.sn} password ${senha || "null"} action delete ${alvo(o, t.fsp)} onu ${t.id} type ${t.tipo}`,
+    "cd ..", "save"];
+}
+function senhaDaLista(t, onu) {
+  for (const l of linhas(t)) {
+    const m = l.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+([A-Z0-9]{4}[0-9A-F]{8})(?:\s+(\S+))?/i);
+    if (m && `${m[1]}/${m[2]}` === onu.fsp && Number(m[3]) === onu.id && igual(m[4], onu.sn)) return m[5] || "";
+  }
+  throw bad(`A ONU ${onu.sn} não está na lista de liberadas por serial da OLT: remova pela própria OLT.`);
+}
+async function plano(o, d, s) {
+  const fsp = String(d.fsp || ""), sn = String(d.sn || "").trim();
+  if (!/^\d{1,2}\/\d{1,2}$/.test(fsp)) throw bad("Porta PON inválida.");
+  if (!SN_RE.test(sn)) throw bad("Serial inválido (4 letras ou números + 8 dígitos hexadecimais).");
+  const etapa = { olt: o.id, oltNome: o.descricao, marca: "fiberhome" }, avisos = [];
+  if (d.acao === "autorizar") {
+    const vlan = Number(d.vlan);
+    if (!(Number.isInteger(vlan) && vlan >= 1 && vlan <= 4094)) throw bad("VLAN deve ser de 1 a 4094.");
+    const e = await lerPon(o, s, fsp);
+    const onu = e.pendentes.find((x) => x.fsp === fsp && igual(x.sn, sn));
+    const ja = e.onts.find((x) => igual(x.sn, sn));
+    if (ja) throw bad(`A ONU ${sn} já está autorizada nesta OLT (${ja.fsp}:${ja.id}): remova de lá primeiro.`);
+    if (!onu) throw bad(`A ONU ${sn} não está mais esperando na PON ${fsp} (desligada ou já autorizada).`);
+    const fora = oltcoleta.todasOnus().map(([, x]) => x).find((x) => x.olt !== o.id && igual(x.sn, sn));
+    if (fora) throw bad(`A ONU ${sn} já está registrada na OLT ${fora.oltNome} (${fora.index}): remova de lá primeiro.`);
+    const tipo = String(d.tipo || onu.modelo);
+    if (tipo !== onu.modelo && !e.onts.some((x) => x.tipo === tipo)) throw bad("Escolha o tipo da ONU.");
+    if (!/^[\w-]{2,24}$/.test(tipo)) throw bad("Tipo de ONU inválido.");
+    // Posição com serviço gravado também conta como ocupada: pode ser sobra de outra ONU
+    const usados = new Set([...e.onts, ...e.servicos].filter((x) => x.fsp === fsp).map((x) => x.id));
+    const id = Array.from({ length: MAX_ONU }, (_, i) => i + 1).find((i) => !usados.has(i));
+    if (!id) throw bad(`A PON ${fsp} não tem posição livre.`);
+    const [mais] = contar(e.servicos.map((x) => x.vlan));
+    if (mais && Number(mais[0]) !== vlan) avisos.push(`A VLAN mais usada na PON ${fsp} é ${mais[0]}; você escolheu ${vlan}.`);
+    if (!e.faixas.some(([a, b]) => vlan >= a && vlan <= b)) avisos.push(`A VLAN ${vlan} não está nas VLANs de serviço desta OLT: o cliente pode ficar sem internet.`);
+    if (tipo !== onu.modelo) avisos.push(`A OLT identificou a ONU como ${onu.modelo}; você escolheu ${tipo}.`);
+    Object.assign(etapa, { titulo: `Autorizar a ONU ${onu.sn} na OLT ${o.descricao} (PON ${fsp}, posição ${id}, VLAN ${vlan})`,
+      comandos: cmdsAutorizar(o, { fsp, sn: onu.sn, id, tipo, vlan }), id });
+    return { acao: "autorizar", etapas: [etapa], avisos, onu: { fsp, id, sn: onu.sn, vlan } };
+  }
+  if (d.acao !== "remover") throw bad("Na FiberHome o portal faz Autorizar e Remover. Para mover, remova da outra porta e autorize aqui.");
+  const id = Number(d.id), { onts } = await lerListas(o, s, { pendentes: false });
+  const t = onts.find((x) => x.fsp === fsp && x.id === id);
+  if (!t) throw bad(`A ONU ${fsp}:${id} não está mais na OLT ${o.descricao} (já foi removida?). Atualize a lista.`);
+  if (!igual(t.sn, sn)) throw bad(`A posição ${fsp}:${id} agora é de outra ONU (${t.sn || "sem serial"}), não de ${sn}: nada foi removido. Atualize a lista.`);
+  const senha = o.tipo === "fh_an5516" ? await naPasta(s, [olts.FH_CLI[o.tipo].pasta], async () => senhaDaLista(await rodar(s, "show whitelist phy_addr", { ms: 60000 }), t)) : "";
+  const servicos = (await lerServicosPon(o, s, fsp, id)).filter((x) => x.fsp === fsp && x.id === id);
+  if (t.online) avisos.push("Esta ONU está ONLINE: o cliente fica sem internet assim que ela for removida.");
+  Object.assign(etapa, { titulo: `Remover a ONU ${fsp}:${id} (${t.sn}) da OLT ${o.descricao}`, comandos: cmdsRemover(o, t, senha), id,
+    backup: [`tipo ${t.tipo}`, ...servicos.map((x) => `porta ${x.porta} serviço ${x.servico} ${x.modo} VLAN ${x.vlan}`)] });
+  return { acao: "remover", etapas: [etapa], avisos, onu: { fsp, id, sn: t.sn } };
+}
+
+// ---------- Execução ----------
+// "save": a RP700 leva uns 8 s, responde "Configuration saved to flash successfully." e NÃO devolve o prompt
+// (visto em 21/12/2026): só um Enter o traz de volta. Se a versão devolver o prompt sozinha, o Enter não é enviado.
+async function salvar(s) {
+  s.silencioMax(SAVE_MS + 10000);
+  s.enviar("save");
+  let t = await s.esperar(/successfully|\bfail|unknown command|[>#]\s*$/i, SAVE_MS);
+  if (!/#\s*$/.test(t)) {
+    try { t += await s.esperar(/[>#]\s*$/, 2000); }
+    catch { s.enviar(""); t += await s.esperar(/[>#]\s*$/, 15000); }
+  }
+  if (!/successfully/i.test(t) && !erroDe(t) && !ERRO_FH.test(t)) throw new Error("a OLT não disse que salvou");
+  return t.replace(/[\x00-\x08]/g, "").split("\n").filter((l) => l.trim() && !/^\s*save\s*$|[>#]\s*$/.test(l)).join("\n");
+}
+const ERRO_FH = /^.*(\[\s*ERR|\berror\b|\bfail(ed|ure)?\b|can not |unknown command|invalid).*$/im;
+async function executar(o, d, guardarBackup) {
+  let pl = null, motivo = null, gravou = false, aviso = null;
+  const passos = [];
+  try {
+    await olts.sessaoCli(o.id, async (s) => {
+      pl = await plano(o, d, s); // refeito com a OLT lida agora
+      const e = pl.etapas[0], { fsp, id, sn } = pl.onu;
+      if (e.backup) guardarBackup({ acao: pl.acao, olt: o.id, oltNome: o.descricao, fsp, id, sn, config: e.backup });
+      for (const c of e.comandos) {
+        let saida = "", erro = null;
+        try { saida = c === "save" ? await salvar(s) : await rodar(s, c); erro = erroDe(saida) || (saida.match(ERRO_FH) || [null])[0]; }
+        catch (err) { if (c !== "save") throw err; erro = err.message; }
+        passos.push({ comando: mascarar(c), saida: mascarar(saida.trim()), erro });
+        if (!erro) { if (/ whitelist /.test(c)) gravou = true; continue; }
+        if (c === "save") { aviso = `A OLT não confirmou o "save" (${erro.trim()}). Ela também salva sozinha uma vez por dia.`; break; }
+        motivo = `A OLT recusou "${mascarar(c)}": ${erro.trim()}`;
+        if (pl.acao === "autorizar" && gravou) motivo += `. A ONU ficou autorizada na posição ${fsp}:${id}, mas sem a VLAN: use Remover e autorize de novo.`;
+        return;
+      }
+    });
+    // Confere sempre numa sessão nova: um "save" sem resposta deixa a anterior sem serventia
+    if (!motivo) await olts.sessaoCli(o.id, async (s) => {
+      const { fsp, id, sn } = pl.onu;
+      const t = (await lerListas(o, s, { pendentes: false })).onts.find((x) => x.fsp === fsp && x.id === id && igual(x.sn, sn));
+      if (pl.acao === "remover") {
+        passos.push({ comando: "conferir na OLT (ONUs autorizadas)", saida: t ? "a ONU continua autorizada" : "a ONU não está mais autorizada", erro: t ? "resultado diferente do esperado" : null });
+        if (t) motivo = "A OLT aceitou os comandos, mas a ONU continua autorizada.";
+        return;
+      }
+      const sv = (await lerServicosPon(o, s, fsp, id)).find((x) => x.fsp === fsp && x.id === id && x.porta === 1);
+      const certo = !!t && !!sv && sv.vlan === pl.onu.vlan;
+      passos.push({ comando: "conferir na OLT (autorização e VLAN)", saida: `${t ? `autorizada em ${fsp}:${id}` : "não autorizada"}; VLAN ${sv ? sv.vlan : "nenhuma"}`, erro: certo ? null : "resultado diferente do esperado" });
+      if (!certo) motivo = "A OLT aceitou os comandos, mas a autorização ou a VLAN não ficou como esperado.";
+    });
+  } catch (err) { motivo = motivo || err.message + (gravou ? " (a OLT já tinha aceitado parte dos comandos: atualize a lista e confira)" : ""); }
+  return { pl, ok: !motivo, motivo: motivo || aviso, passos, conferido: !motivo };
+}
+
+const planoPublico = async (o, d) => {
+  const r = await olts.sessaoCli(o.id, (s) => plano(o, d, s));
+  return { ...r, etapas: r.etapas.map(({ backup, ...e }) => ({ ...e, comandos: e.comandos.map(mascarar) })) };
+};
+
+module.exports = { suporta, pendentes, opcoes, plano: planoPublico, executar, _teste: { lerAutorizadas, lerPendentes, lerServicos, lerFaixas, cmdsAutorizar, cmdsRemover, senhaDaLista, mascarar, salvar } };

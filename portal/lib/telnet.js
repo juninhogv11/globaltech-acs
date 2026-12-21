@@ -55,6 +55,8 @@ class Sessao {
   _acordar(err) {
     for (const w of this.waiters.splice(0)) w(err);
   }
+  // Para comando que pode ficar muito tempo mudo ("save" da FiberHome): sem isto a conexão cai após "timeout" ms de silêncio
+  silencioMax(ms) { this.sock.setTimeout(ms); }
   // Espera o texto acumulado casar com a regex; devolve tudo o que chegou
   esperar(re, ms = this.timeout) {
     return new Promise((resolve, reject) => {
