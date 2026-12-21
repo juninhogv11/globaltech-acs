@@ -670,8 +670,9 @@ async function naoAutorizadas(forcar = false, ids = null) {
     if (fh.suporta(o)) {
       try {
         const r = await guardado(`${o.id}:autofind`, 60000, forcar, () => fh.pendentes(o));
-        return { ...base, semMover: true, em: r.em, onus: r.onus.map((x) => {
-          const j = reg.get(normId(x.sn));
+        return { ...base, em: r.em, onus: r.onus.map(({ antiga: a, ...x }) => {
+          const c = reg.get(normId(x.sn));
+          const j = a ? { olt: o.id, index: `${a.fsp}:${a.id}`, online: a.online, oltTipo: o.tipo } : c && c.olt !== o.id ? c : null;
           return { ...x, registrada: j ? { olt: j.olt, oltNome: nomes[j.olt] || j.oltNome, index: j.index, online: j.online, descricao: j.descricao || "", tipo: j.oltTipo } : null };
         }) };
       } catch (e) { return { ...base, erro: e.message }; }
@@ -1328,6 +1329,11 @@ async function plano(d, forcar = false) {
     const reg = jaReg;
     if (!reg) throw bad(`${onu.sn} não está registrado em outra OLT: use Autorizar.`);
     const oa = oltDe(reg.olt);
+    if (fh.suporta(oa)) {
+      const r = await etapaRemoverFh(oa, onu.sn);
+      if (r) { origem = r.origem; etapas.push(r.etapa); avisos.push(...r.avisos); }
+      else { p.acao = "autorizar"; avisos.push(avisoSoAutoriza(onu.sn, oa)); }
+    } else {
     exigirSuportada(oa);
     const estA = oa.id === o.id ? est : await lerEstado(oa, forcar);
     const t = estA.onts.find(mesmaOnu(reg, onu.sn));
@@ -1340,6 +1346,7 @@ async function plano(d, forcar = false) {
       origem = { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: t.desc };
       if (!p.descricao) p.descricao = t.desc;
       etapas.push(await etapaRemover(oa, t));
+    }
     }
   }
   const descricao = limparDesc(p.descricao || (o.tipo === "vsol" ? "" : onu.sn), o);
@@ -1372,7 +1379,7 @@ async function plano(d, forcar = false) {
     modelo: { fsp: modelo.fsp, id: modelo.id, desc: modelo.desc, servico: modelo.servico } };
 }
 // Versão para a tela: comandos mascarados, sem a configuração guardada
-const planoPublico = (r) => ({ ...r, etapas: r.etapas.map(({ backup, ...e }) => ({ ...e, comandos: e.comandos.map(mascarar) })) });
+const planoPublico = (r) => ({ ...r, etapas: r.etapas.map(({ backup, ...e }) => ({ ...e, comandos: e.comandos.map(e.marca === "fiberhome" ? fh.mascarar : mascarar) })) });
 
 // ---------- Execução ----------
 function guardarBackup(reg) {
@@ -1583,8 +1590,69 @@ async function executar(d, usuario) {
   if (r.ok && r.acao === "remover_mac") { const mac = normId(d.mac); oltcoleta.tirarOnus(d.olt, (x) => !!x.mac && normId(x.mac) === mac); }
   return r;
 }
-async function executarFh(o, d, usuario) {
-  const { pl, ok, motivo, passos, conferido } = await fh.executar(o, d, (r) => guardarBackup({ em: new Date().toISOString(), usuario, ...r }));
+// ---------- Mover com FiberHome (de lá, para lá ou dentro dela) ----------
+// Etapa de remoção da FiberHome antiga, pela lista da OLT (não a da coleta); null = a ONU não está mais lá
+async function etapaRemoverFh(oa, sn, semSave = false) {
+  const t = await fh.achar(oa, sn);
+  if (!t) return null;
+  const pedido = { acao: "remover", fsp: t.fsp, id: t.id, sn };
+  const { etapas: [{ backup, ...e }], avisos } = await fh.planoInterno(oa, pedido, { mover: true, semSave });
+  return { origem: { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: "" }, avisos,
+    etapa: { ...e, comandos: e.comandos.map(fh.mascarar), remocaoFh: { pedido, semSave } } };
+}
+const avisoSoAutoriza = (sn, oa) => `${sn} não está mais na OLT ${oa.descricao} (a lista de ONUs ainda não foi atualizada): será só autorizada, não há nada a remover.`;
+// Destino FiberHome. Primeiro confere o lugar novo (ONU esperando, VLAN, posição livre); só depois monta a remoção
+async function planoMoverFh(o, d, forcar) {
+  const { ja, ...novo } = await fh.planoInterno(o, { ...d, acao: "autorizar" }, { mover: true });
+  const sn = novo.onu.sn, etapas = [], avisos = [...novo.avisos];
+  const reg = ja ? null : registradasPorSn().get(normId(sn));
+  let origem = null;
+  if (ja) {
+    const r = await etapaRemoverFh(o, sn, true);
+    if (r) { origem = r.origem; etapas.push(r.etapa); avisos.push(...r.avisos); }
+  } else if (reg && reg.olt !== o.id) {
+    const oa = oltDe(reg.olt);
+    if (fh.suporta(oa)) {
+      const r = await etapaRemoverFh(oa, sn);
+      if (r) { origem = r.origem; etapas.push(r.etapa); avisos.push(...r.avisos); } else avisos.push(avisoSoAutoriza(sn, oa));
+    } else {
+      exigirSuportada(oa);
+      const t = (await lerEstado(oa, forcar)).onts.find(mesmaOnu(reg, sn));
+      if (t) {
+        if (reg.online) avisos.push(`Na última leitura a ONU estava ONLINE na OLT ${oa.descricao}: a remoção só acontece se ela estiver offline na hora.`);
+        origem = { olt: oa.id, oltNome: oa.descricao, fsp: t.fsp, id: t.id, desc: t.desc };
+        etapas.push(await etapaRemover(oa, t));
+      } else avisos.push(avisoSoAutoriza(sn, oa));
+    }
+  } else avisos.push(`${sn} não tem mais cadastro antigo: será só autorizada, não há nada a remover.`);
+  return { ...novo, acao: origem ? "mover" : "autorizar", etapas: [...etapas, ...novo.etapas], avisos, origem };
+}
+const planoFh = async (o, d) => (d.acao === "mover" ? planoPublico(await planoMoverFh(o, d)) : fh.plano(o, d));
+async function removerFh(e, usuario) {
+  const oa = oltDe(e.olt), { pedido, semSave } = e.remocaoFh;
+  const r = await fh.executar(oa, pedido, (b) => guardarBackup({ em: new Date().toISOString(), usuario, ...b }), { mover: true, offline: true, semSave });
+  if (r.conferido) oltcoleta.tirarOnus(oa.id, (x) => x.index === `${pedido.fsp}:${pedido.id}`);
+  return { ok: r.ok, motivo: r.motivo, passos: r.passos, id: null };
+}
+async function moverFh(o, d, usuario) {
+  const pl = await planoMoverFh(o, d, true);
+  const etapas = [], antiga = pl.origem ? pl.etapas[0] : null;
+  if (antiga) {
+    if (antiga.backup) guardarCopia(antiga, "mover", usuario);
+    let r;
+    try { r = antiga.remocaoFh ? await removerFh(antiga, usuario) : await rodarEtapa(antiga, usuario); }
+    catch (err) { r = { ok: false, motivo: err.message, passos: [] }; }
+    esquecer(antiga.olt);
+    etapas.push({ titulo: antiga.titulo, oltNome: antiga.oltNome, ...r });
+    console.log(new Date().toISOString(), `Registrar ONU (mover) por ${usuario}: ${antiga.titulo} — ${r.ok ? "ok" : "falhou: " + r.motivo}`);
+    if (!r.ok) return { acao: "mover", ok: false, etapas };
+  }
+  const r = await executarFh(o, { ...d, acao: "autorizar" }, usuario, { aguardar: true });
+  if (!r.ok && antiga) r.etapas[0].motivo += ` A ONU já foi removida de ${pl.origem.oltNome} (${pl.origem.fsp}:${pl.origem.id}) e está sem cadastro: use Autorizar quando ela aparecer na lista.`;
+  return { acao: pl.acao, ok: r.ok, etapas: [...etapas, ...r.etapas] };
+}
+async function executarFh(o, d, usuario, opt) {
+  const { pl, ok, motivo, passos, conferido } = await fh.executar(o, d, (r) => guardarBackup({ em: new Date().toISOString(), usuario, ...r }), opt);
   const e = pl ? pl.etapas[0] : { titulo: `${d.acao} ${d.sn}` };
   esquecer(o.id);
   if (ok && pl.acao === "autorizar") onudesde.registrar(o.id, [pl.onu.sn], usuario);
@@ -1592,8 +1660,10 @@ async function executarFh(o, d, usuario) {
   console.log(new Date().toISOString(), `Registrar ONU (${d.acao}) por ${usuario}: ${e.titulo} — ${ok ? "ok" : "falhou: " + motivo}`);
   return { acao: d.acao, ok, etapas: [{ titulo: e.titulo, oltNome: o.descricao, ok, motivo, id: ok ? e.id : null, passos }] };
 }
+const guardarCopia = (e, acao, usuario) => guardarBackup({ em: new Date().toISOString(), usuario, acao, olt: e.olt, oltNome: e.oltNome, fsp: e.backup.fsp, id: e.backup.id,
+  sn: e.backup.sn, config: e.backup.config || [e.backup.add, ...e.backup.ontCmds, ...e.backup.servicePorts.map((x) => x.raw)] });
 async function executarAcao(d, usuario) {
-  if (d && fh.suporta(oltDe(d.olt))) return executarFh(oltDe(d.olt), d, usuario);
+  if (d && fh.suporta(oltDe(d.olt))) return (d.acao === "mover" ? moverFh : executarFh)(oltDe(d.olt), d, usuario);
   if (d && ACOES_MAC.has(d.acao) && oltDe(d.olt).tipo === "cdata_epon") return executarCdata(d, usuario);
   if (d && ACOES_MAC.has(d.acao) && await listaCianet(oltDe(d.olt))) return executarCianetLista(d, usuario);
   if (d && ACOES_MAC.has(d.acao)) return executarCianet(d, usuario);
@@ -1601,10 +1671,9 @@ async function executarAcao(d, usuario) {
   const pl = await plano(d, true);
   const resultado = { acao: pl.acao, etapas: [], ok: true };
   for (const e of pl.etapas) {
-    if (e.backup) guardarBackup({ em: new Date().toISOString(), usuario, acao: pl.acao, olt: e.olt, oltNome: e.oltNome, fsp: e.backup.fsp, id: e.backup.id,
-      sn: e.backup.sn, config: e.backup.config || [e.backup.add, ...e.backup.ontCmds, ...e.backup.servicePorts.map((x) => x.raw)] });
+    if (e.backup) guardarCopia(e, pl.acao, usuario);
     let r;
-    try { r = await rodarEtapa(e, usuario); }
+    try { r = e.remocaoFh ? await removerFh(e, usuario) : await rodarEtapa(e, usuario); }
     catch (err) { r = { ok: false, motivo: err.message, passos: [] }; }
     esquecer(e.olt);
     if (r.ok && pl.acao === "remover") {
@@ -1626,5 +1695,5 @@ async function executarAcao(d, usuario) {
 module.exports = {
   // Peças usadas pelo Restaurar ONUs (onurestaurar.js)
   base: { oltDe, suportada, estadoCdata, estadoCianet, lerLiberadasCianet, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
-  naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => (d && fh.suporta(oltDe(d.olt)) ? fh.plano(oltDe(d.olt), d) : planoPublico(await plano(d))), executar,
+  naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => (d && fh.suporta(oltDe(d.olt)) ? planoFh(oltDe(d.olt), d) : planoPublico(await plano(d))), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

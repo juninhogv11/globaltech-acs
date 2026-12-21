@@ -1,9 +1,11 @@
 "use strict";
-// Registrar/Remover ONU na FiberHome AN5516 (RP700 e RP1200) pelo Telnet. Usado só por oltregistro.js.
+// Registrar/Remover/Mover ONU na FiberHome AN5516 (RP700 e RP1200) pelo Telnet. Usado só por oltregistro.js.
 // A ONU entra na lista de liberadas (whitelist) pelo serial, numa posição livre da PON, com 1 serviço tag na porta 1
 // (é assim em todas as ONUs conferidas das duas OLTs reais). A autorização foi testada numa RP700 em 21/12/2026: ONU online
 // em menos de 1 minuto e MAC do cliente na VLAN. "save" e remoção também testados
 // nela. RP1200: só o "save" foi testado; autorizar e remover foram montados pelo "list" da CLI.
+// Mover = Remover (só offline) + Autorizar; quem junta as duas etapas é o oltregistro.js. Mover testado na RP700 em 21/12/2026 (PON 1/6 -> 1/10): ONU online em menos
+// de 40 s. Com cadastro em outra PON e desligada lá, a ONU continua na lista das que esperam (é o que o Mover precisa).
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const { rodar, erroDe, vlansFhCli } = require("./oltdetalhe");
@@ -13,6 +15,7 @@ const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const PASTA_SERVICO = { fh_an5516: ["epononu", "qinq"], fh_an5516_rp1200: ["onu", "lan"] };
 const MAX_ONU = 128;
 const SAVE_MS = 120000;
+const ESPERA_MS = 5000;
 // A senha física da ONU nunca aparece na tela nem no resultado
 const mascarar = (t) => String(t || "").replace(/(\bpassword\s+)(?!null\b)\S+/gi, "$1******");
 const SN_RE = /^[A-Z0-9]{4}[0-9A-F]{8}$/i;
@@ -71,7 +74,11 @@ async function lerListas(o, s, { pendentes = true } = {}) {
 }
 const lerServicosPon = (o, s, fsp, id = "all") => naPasta(s, PASTA_SERVICO[o.tipo], async () =>
   lerServicos(await rodar(s, `show onufe_service ${alvo(o, fsp)} onu ${id}`, { ms: 60000 })));
-const pendentes = (o) => olts.sessaoCli(o.id, async (s) => ({ em: new Date().toISOString(), onus: (await lerListas(o, s)).pendentes }));
+// "antiga" = onde a ONU que está esperando já tem cadastro nesta OLT, lido agora (a coleta pode ter até 10 min)
+const pendentes = (o) => olts.sessaoCli(o.id, async (s) => {
+  const l = await lerListas(o, s);
+  return { em: new Date().toISOString(), onus: l.pendentes.map((x) => ({ ...x, antiga: l.onts.find((y) => igual(y.sn, x.sn)) || null })) };
+});
 
 async function lerPon(o, s, fsp) {
   const l = await lerListas(o, s);
@@ -87,9 +94,17 @@ async function opcoes(o, fsp, sn) {
   const onu = e.pendentes.find((x) => x.fsp === fsp && igual(x.sn, sn));
   if (!onu) throw bad(`A ONU ${sn} não está mais esperando na PON ${fsp} (já autorizada ou desligada).`);
   const vlans = contar(e.servicos.map((x) => x.vlan)), tipos = contar(e.onts.map((x) => x.tipo));
+  const ja = e.onts.find((x) => igual(x.sn, sn));
+  const atual = ja ? await olts.sessaoCli(o.id, (s) => vlanAtual(o, s, ja)) : null;
   if (onu.modelo && !tipos.some(([t]) => t === onu.modelo)) tipos.push([onu.modelo, 0]);
   return { onu, fiberhome: true, vlans: vlans.map(([v, n]) => ({ vlan: Number(v), onus: n })), tipos: tipos.map(([tipo, n]) => ({ tipo, onus: n })),
-    sugestao: { vlan: vlans.length ? Number(vlans[0][0]) : null, tipo: onu.modelo } };
+    ...(atual ? { vlanAtual: atual.vlan } : {}),
+    sugestao: { vlan: atual && atual.propria ? atual.vlan : vlans.length ? Number(vlans[0][0]) : null, manteve: !!(atual && atual.propria), tipo: onu.modelo } };
+}
+// VLAN que a ONU usa hoje. "propria" = diferente da mais usada na PON dela: ao mover, fica com ela; senão usa a da PON nova
+async function vlanAtual(o, s, t) {
+  const l = (await lerServicosPon(o, s, t.fsp)).filter((x) => x.fsp === t.fsp), sv = l.find((x) => x.id === t.id);
+  return sv ? { vlan: sv.vlan, propria: Number(contar(l.map((x) => x.vlan))[0][0]) !== sv.vlan } : null;
 }
 
 // ---------- Planos ----------
@@ -117,7 +132,9 @@ function senhaDaLista(t, onu) {
   }
   throw bad(`A ONU ${onu.sn} não está na lista de liberadas por serial da OLT: remova pela própria OLT.`);
 }
-async function plano(o, d, s) {
+// opt (só interno, nunca vem da tela): mover = a ONU já registrada (aqui ou em outra OLT) não impede, e volta em "ja";
+// aguardar = espera a ONU aparecer na PON nova; offline = só remove desligada; semSave = o "save" fica para a etapa seguinte
+async function plano(o, d, s, opt = {}) {
   const fsp = String(d.fsp || ""), sn = String(d.sn || "").trim();
   if (!/^\d{1,2}\/\d{1,2}$/.test(fsp)) throw bad("Porta PON inválida.");
   if (!SN_RE.test(sn)) throw bad("Serial inválido (4 letras ou números + 8 dígitos hexadecimais).");
@@ -126,14 +143,18 @@ async function plano(o, d, s) {
     const vlan = Number(d.vlan);
     if (!(Number.isInteger(vlan) && vlan >= 1 && vlan <= 4094)) throw bad("VLAN deve ser de 1 a 4094.");
     const e = await lerPon(o, s, fsp);
+    for (let i = 0; opt.aguardar && i < 8 && !e.pendentes.some((x) => x.fsp === fsp && igual(x.sn, sn)); i++) {
+      await new Promise((r) => setTimeout(r, ESPERA_MS));
+      Object.assign(e, await lerListas(o, s));
+    }
     const onu = e.pendentes.find((x) => x.fsp === fsp && igual(x.sn, sn));
     const ja = e.onts.find((x) => igual(x.sn, sn));
-    if (ja) throw bad(`A ONU ${sn} já está autorizada nesta OLT (${ja.fsp}:${ja.id}): remova de lá primeiro.`);
+    if (ja && !opt.mover) throw bad(`A ONU ${sn} já está autorizada nesta OLT (${ja.fsp}:${ja.id}): use Mover.`);
     if (!onu) throw bad(`A ONU ${sn} não está mais esperando na PON ${fsp} (desligada ou já autorizada).`);
     const fora = oltcoleta.todasOnus().map(([, x]) => x).find((x) => x.olt !== o.id && igual(x.sn, sn));
-    if (fora) throw bad(`A ONU ${sn} já está registrada na OLT ${fora.oltNome} (${fora.index}): remova de lá primeiro.`);
+    if (fora && !opt.mover && !opt.aguardar) throw bad(`A ONU ${sn} já está registrada na OLT ${fora.oltNome} (${fora.index}): use Mover.`);
     const tipo = String(d.tipo || onu.modelo);
-    if (tipo !== onu.modelo && !e.onts.some((x) => x.tipo === tipo)) throw bad("Escolha o tipo da ONU.");
+    if (!opt.aguardar && tipo !== onu.modelo && !e.onts.some((x) => x.tipo === tipo)) throw bad("Escolha o tipo da ONU.");
     if (!/^[\w-]{2,24}$/.test(tipo)) throw bad("Tipo de ONU inválido.");
     // Posição com serviço gravado também conta como ocupada: pode ser sobra de outra ONU
     const usados = new Set([...e.onts, ...e.servicos].filter((x) => x.fsp === fsp).map((x) => x.id));
@@ -145,18 +166,20 @@ async function plano(o, d, s) {
     if (tipo !== onu.modelo) avisos.push(`A OLT identificou a ONU como ${onu.modelo}; você escolheu ${tipo}.`);
     Object.assign(etapa, { titulo: `Autorizar a ONU ${onu.sn} na OLT ${o.descricao} (PON ${fsp}, posição ${id}, VLAN ${vlan})`,
       comandos: cmdsAutorizar(o, { fsp, sn: onu.sn, id, tipo, vlan }), id });
-    return { acao: "autorizar", etapas: [etapa], avisos, onu: { fsp, id, sn: onu.sn, vlan } };
+    return { acao: "autorizar", etapas: [etapa], avisos, onu: { fsp, id, sn: onu.sn, vlan }, ja: ja || null };
   }
-  if (d.acao !== "remover") throw bad("Na FiberHome o portal faz Autorizar e Remover. Para mover, remova da outra porta e autorize aqui.");
+  if (d.acao !== "remover") throw bad("Ação inválida para a FiberHome.");
   const id = Number(d.id), { onts } = await lerListas(o, s, { pendentes: false });
   const t = onts.find((x) => x.fsp === fsp && x.id === id);
   if (!t) throw bad(`A ONU ${fsp}:${id} não está mais na OLT ${o.descricao} (já foi removida?). Atualize a lista.`);
   if (!igual(t.sn, sn)) throw bad(`A posição ${fsp}:${id} agora é de outra ONU (${t.sn || "sem serial"}), não de ${sn}: nada foi removido. Atualize a lista.`);
   const senha = o.tipo === "fh_an5516" ? await naPasta(s, [olts.FH_CLI[o.tipo].pasta], async () => senhaDaLista(await rodar(s, "show whitelist phy_addr", { ms: 60000 }), t)) : "";
   const servicos = (await lerServicosPon(o, s, fsp, id)).filter((x) => x.fsp === fsp && x.id === id);
-  if (t.online) avisos.push("Esta ONU está ONLINE: o cliente fica sem internet assim que ela for removida.");
-  Object.assign(etapa, { titulo: `Remover a ONU ${fsp}:${id} (${t.sn}) da OLT ${o.descricao}`, comandos: cmdsRemover(o, t, senha), id,
+  if (t.online && opt.offline) throw bad(`A ONU está online na OLT ${o.descricao} (${fsp}:${id}): só é removida offline.`);
+  if (t.online) avisos.push(opt.mover ? `A ONU aparece ONLINE em ${fsp}:${id}: a remoção só acontece se ela estiver offline na hora.` : "Esta ONU está ONLINE: o cliente fica sem internet assim que ela for removida.");
+  Object.assign(etapa, { titulo: `Remover a ONU ${fsp}:${id} (${t.sn}) da OLT ${o.descricao}`, comandos: cmdsRemover(o, t, senha).filter((c) => c !== "save" || !opt.semSave), id,
     backup: [`tipo ${t.tipo}`, ...servicos.map((x) => `porta ${x.porta} serviço ${x.servico} ${x.modo} VLAN ${x.vlan}`)] });
+  if (opt.mover && servicos.length > 1) avisos.push(`A ONU tem ${servicos.length} serviços em ${fsp}:${id}; na porta nova o portal grava só a VLAN da porta 1.`);
   return { acao: "remover", etapas: [etapa], avisos, onu: { fsp, id, sn: t.sn } };
 }
 
@@ -176,12 +199,12 @@ async function salvar(s) {
   return txt;
 }
 const ERRO_FH = /^.*(\[\s*ERR|\berror\b|\bfail(ed|ure)?\b|can not |unknown command|invalid).*$/im;
-async function executar(o, d, guardarBackup) {
+async function executar(o, d, guardarBackup, opt = {}) {
   let pl = null, motivo = null, gravou = false, aviso = null;
   const passos = [];
   try {
     await olts.sessaoCli(o.id, async (s) => {
-      pl = await plano(o, d, s); // refeito com a OLT lida agora
+      pl = await plano(o, d, s, opt); // refeito com a OLT lida agora
       const e = pl.etapas[0], { fsp, id, sn } = pl.onu;
       if (e.backup) guardarBackup({ acao: pl.acao, olt: o.id, oltNome: o.descricao, fsp, id, sn, config: e.backup });
       for (const c of e.comandos) {
@@ -214,9 +237,12 @@ async function executar(o, d, guardarBackup) {
   return { pl, ok: !motivo, motivo: motivo || aviso, passos, conferido: !motivo };
 }
 
+// Onde a ONU está autorizada nesta OLT, lido agora
+const achar = (o, sn) => olts.sessaoCli(o.id, async (s) => (await lerListas(o, s, { pendentes: false })).onts.find((x) => igual(x.sn, sn)) || null);
+const planoInterno = (o, d, opt) => olts.sessaoCli(o.id, (s) => plano(o, d, s, opt));
 const planoPublico = async (o, d) => {
-  const r = await olts.sessaoCli(o.id, (s) => plano(o, d, s));
+  const { ja, ...r } = await planoInterno(o, d);
   return { ...r, etapas: r.etapas.map(({ backup, ...e }) => ({ ...e, comandos: e.comandos.map(mascarar) })) };
 };
 
-module.exports = { salvar, ERRO_FH, suporta, pendentes, opcoes, plano: planoPublico, executar, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, senhaDaLista, mascarar, salvar } };
+module.exports = { salvar, ERRO_FH, suporta, pendentes, opcoes, plano: planoPublico, planoInterno, achar, mascarar, executar, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, senhaDaLista, mascarar, salvar } };

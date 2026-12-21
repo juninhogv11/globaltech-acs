@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.21-5 — Mover ONU na FiberHome
+
+- **Mover ONU na FiberHome AN5516 (RP700 e RP1200):** na página Registrar ONU, quando a ONU que está esperando já tem cadastro em outra porta,
+  aparece o botão **Mover**. O portal confere o lugar novo, remove da porta antiga (só com a ONU offline) e autoriza na nova. Vale também entre OLTs,
+  inclusive de outras marcas. Testado de verdade na RP700, dentro da mesma OLT; na RP1200 e entre OLTs, só em simulação: confira o resultado na primeira vez.
+- **Gráfico de CPU:** a medida agora é feita antes da leitura das ONUs. Os comandos do próprio portal subiam a CPU por alguns segundos e o gráfico
+  mostrava um valor alto demais.
+- **Registrar ONU:** o botão "Atualizar" do topo da página voltou a funcionar.
+
 ## v2026.12.21-4 — Detalhes da OLT com foto e gráfico de CPU; Criar VLAN na FiberHome
 
 - **Foto da OLT:** a aba Detalhes tem um lugar para a foto, de uma OLT só ou de todas do mesmo modelo.

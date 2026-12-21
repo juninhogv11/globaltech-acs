@@ -1182,6 +1182,8 @@ async function coletar(forcar = false, ids = null) {
       const muda = mudas.get(o.id);
       if (muda) await new Promise((ok) => setTimeout(ok, Math.max(0, muda + REPETIR_MS - Date.now())));
       const c = { em: agora, ok: false };
+      // Antes da leitura das ONUs: ela mesma sobe a CPU da OLT (RP700: 73% logo depois, 4% em repouso). OLT fora do ar não é medida
+      if (!db.coletas[o.id] || db.coletas[o.id].ok) await oltcpu.medir(o).catch((e) => console.error(new Date().toISOString(), `CPU da OLT ${o.descricao}: ${e.message}`));
       try {
         let onus, extra = {};
         const t0 = Date.now();
@@ -1284,7 +1286,6 @@ async function coletar(forcar = false, ids = null) {
       // Temperatura e tempo ligada: a cada STATUS_MIN (são poucas leituras, mas abrem uma sessão Telnet a mais)
       const st = db.status[o.id];
       if (c.ok && (forcar || !st || !st.em || Date.now() - Date.parse(st.em) > (STATUS_MIN - 1) * 60000)) await lerStatus(o, c);
-      if (c.ok) await oltcpu.medir(o).catch((e) => console.error(new Date().toISOString(), `CPU da OLT ${o.descricao}: ${e.message}`));
     }
     const limite = Date.now() - DIAS * 86400000;
     for (const k of Object.keys(db.historico)) {

@@ -2171,9 +2171,10 @@ async function pageRegistrar(params) {
   if (!todas.length) { $("#reg-lista").innerHTML = `<div class="card"><div class="empty">Nenhuma OLT com consulta ligada. <a href="#/olts">Cadastrar OLT</a></div></div>`; return; }
   const ok = todas.filter((o) => o.suportado);
   const lidas = new Map(); // olt -> resultado da última leitura (sem a chave = lendo)
+  const lendo = new Set();
   // Fechar a caixa (ou clicar fora) aplica a escolha: lê só as OLTs que ainda não foram lidas
   const escolha = oltPick($("#reg-pick"), todas.map((o) => ({ id: o.olt, nome: o.oltNome, tipoNome: o.tipoNome, off: o.suportado ? "" : `Registrar ONU ainda não é feito para ${o.tipoNome || ""}` })),
-    REG_SEL, (s, mudou) => { sel = s; if (mudou) ler(sel.filter((id) => !lidas.has(id)), false); });
+    REG_SEL, (s, mudou) => { sel = s; if (mudou) ler(sel.filter((id) => !lidas.has(id) && !lendo.has(id)), false); });
   let sel = escolha();
 
   const desenhar = () => {
@@ -2201,27 +2202,28 @@ async function pageRegistrar(params) {
         ${o.onus.map((x, j) => `<tr><td><code>${esc(x.fsp)}</code></td><td><code>${esc(x.sn)}</code></td><td>${esc(x.modelo || "—")}</td>
           <td class="muted">${esc(x.versao || "")}</td><td class="muted" style="font-size:12px">${esc(x.quando || "")}</td>
           <td>${x.registrada ? `<span class="badge warn" title="Mesmo serial/MAC já registrado">já registrada</span><div class="muted" style="font-size:12px">${esc(x.registrada.oltNome)} <code>${esc(x.registrada.index)}</code> · ${x.registrada.online == null ? "estado ainda não lido" : x.registrada.online ? "online" : "offline"}${x.registrada.descricao ? ` · ${esc(x.registrada.descricao)}` : ""}</div>` : x.completar ? `<span class="badge warn" title="A OLT autorizou sozinha (auto-learn)">sem nome</span><div class="muted" style="font-size:12px">já autorizada pela OLT, número ${x.completar}</div>`: `<span class="badge">nova</span>`}</td>
-          <td style="text-align:right">${x.registrada && o.semMover ? `<span class="muted" style="font-size:12px">remova de lá primeiro</span>` : x.registrada ? `<button class="btn sm" data-reg="mover" data-o="${esc(id)}" data-x="${j}">Mover</button>` : `<button class="btn sm primary" data-reg="autorizar" data-o="${esc(id)}" data-x="${j}">${x.completar ? "Completar" : "Autorizar"}</button>`}</td></tr>`).join("")}
+          <td style="text-align:right">${x.registrada ? `<button class="btn sm" data-reg="mover" data-o="${esc(id)}" data-x="${j}">Mover</button>` : `<button class="btn sm primary" data-reg="autorizar" data-o="${esc(id)}" data-x="${j}">${x.completar ? "Completar" : "Autorizar"}</button>`}</td></tr>`).join("")}
       </tbody></table></div>`}
   </div>`;
     }).join("") + `<p class="muted" style="font-size:12px">A ONU nova recebe a mesma configuração das ONUs já registradas (mesmo perfil na Huawei; a forma mais comum na V-SOL e na ZTE; de preferência na mesma PON),
-    trocando o serial, a descrição e a VLAN escolhida. Na Cianet a autorização é pelo MAC (lista de MACs da OLT, por SNMP). Na FiberHome a ONU entra pelo serial, com a VLAN na porta 1, e não há Mover. Na V-SOL GPON a OLT pode autorizar a ONU sozinha: as que ficaram sem nome aparecem para <b>Completar</b>. Antes de enviar, o portal mostra os comandos. <b>Mover</b>: o serial/MAC já está registrado em outra OLT/PON;
+    trocando o serial, a descrição e a VLAN escolhida. Na Cianet a autorização é pelo MAC (lista de MACs da OLT, por SNMP). Na FiberHome a ONU entra pelo serial, com a VLAN na porta 1. Na V-SOL GPON a OLT pode autorizar a ONU sozinha: as que ficaram sem nome aparecem para <b>Completar</b>. Antes de enviar, o portal mostra os comandos. <b>Mover</b>: o serial/MAC já está registrado em outra OLT/PON;
     o portal apaga a ONU de lá (só se estiver offline) e autoriza aqui. A configuração apagada fica guardada no servidor.</p>`;
   };
   // Cada OLT numa chamada: a tela mostra cada uma assim que chega
   const ler = (ids, forcar) => {
-    ids.forEach((id) => lidas.delete(id));
+    ids.forEach((id) => { lidas.delete(id); lendo.add(id); });
     desenhar();
     return Promise.all(ids.map(async (id) => {
       let o;
       try { o = (await api(`/registro?olts=${encodeURIComponent(id)}${forcar ? "&atualizar=1" : ""}`)).olts[0]; }
       catch (e) { o = { ...ok.find((x) => x.olt === id), erro: e.message }; }
+      lendo.delete(id);
       if (!aqui() || !o) return;
       lidas.set(id, o);
       desenhar();
     }));
   };
-  $("#reg-atualizar").addEventListener("click", () => { mudou = false; pick.open = false; ler(sel, true); });
+  $("#reg-atualizar").addEventListener("click", () => { sel = escolha(); ler(sel, true); });
   $("#reg-lista").addEventListener("submit", (e) => {
     const f = e.target.closest("[data-mac]");
     if (!f) return;
@@ -2262,9 +2264,9 @@ async function regDialog(acao, o, x, depois) {
     ${op.fiberhome ? "" : `<label>Descrição <span class="muted" style="font-weight:400">(nome do cliente; ${op.descEspacos ? "sem acentos" : `espaços viram _${op.perfis === false ? "; sem acentos e símbolos" : ""}`})</span><input name="descricao" maxlength="120" value="${esc(desc)}"></label>`}
     <p class="muted" data-cliente style="font-size:12.5px;margin:0" hidden></p>
     ${op.fiberhome ? `<div class="olt-2">
-      <label>VLAN${sg.vlan ? ` <span class="muted" style="font-weight:400">(a mais usada nesta PON)</span>` : ""}<input name="vlan" type="number" min="1" max="4094" required list="fh-vlans" value="${sg.vlan || ""}"><datalist id="fh-vlans">${op.vlans.map((v) => `<option value="${v.vlan}">${v.onus} ONU(s)</option>`).join("")}</datalist></label>
+      <label>VLAN${sg.vlan ? ` <span class="muted" style="font-weight:400">(${sg.manteve ? "a que ela usa hoje" : "a mais usada nesta PON"})</span>` : ""}<input name="vlan" type="number" min="1" max="4094" required list="fh-vlans" value="${sg.vlan || ""}"><datalist id="fh-vlans">${op.vlans.map((v) => `<option value="${v.vlan}">${v.onus} ONU(s)</option>`).join("")}</datalist></label>
       <label>Tipo da ONU<select name="tipo" required>${op.tipos.map((t) => `<option value="${esc(t.tipo)}" ${t.tipo === sg.tipo ? "selected" : ""}>${esc(t.tipo)} (${t.onus})${t.tipo === sg.tipo ? " — identificado pela OLT" : ""}</option>`).join("")}</select></label></div>
-      <p class="muted" style="font-size:12.5px;margin:0">A OLT não guarda o nome do cliente. A ONU entra pelo serial, com a VLAN na porta 1.</p>` : op.semVlan ? "" : `<label>VLAN<select name="vlan" required>${op.vlans.map((v) => `<option value="${v.vlan}" ${v.vlan === sg.vlan ? "selected" : ""}>${v.vlan}${v.servicePorts != null ? ` — ${v.servicePorts} ONU(s)` : ""}${v.vlan === sg.vlan ? ` (sugerida: ${esc(sg.vlanMotivo || "")})` : ""}</option>`).join("")}</select></label>`}
+      <p class="muted" style="font-size:12.5px;margin:0">A OLT não guarda o nome do cliente. A ONU entra pelo serial, com a VLAN na porta 1.${op.vlanAtual ? ` Hoje ela usa a VLAN <b>${op.vlanAtual}</b>.` : ""}</p>` : op.semVlan ? "" : `<label>VLAN<select name="vlan" required>${op.vlans.map((v) => `<option value="${v.vlan}" ${v.vlan === sg.vlan ? "selected" : ""}>${v.vlan}${v.servicePorts != null ? ` — ${v.servicePorts} ONU(s)` : ""}${v.vlan === sg.vlan ? ` (sugerida: ${esc(sg.vlanMotivo || "")})` : ""}</option>`).join("")}</select></label>`}
     ${op.fiberhome ? "" : op.soDescricao ? `<p class="muted" style="font-size:12.5px;margin:0">Esta ONU tem a configuração gravada nela mesma: só a descrição é mudada.</p>` : op.perfis === false ? (op.modelo ? `<p class="muted" style="font-size:12.5px;margin:0">Configuração copiada da ONU <code>${esc(op.modelo.fsp)}${op.descEspacos ? "/" : ":"}${op.modelo.id}</code>${op.modelo.desc ? ` (${esc(op.modelo.desc.slice(0, 40))})` : ""}; a VLAN é trocada pela escolhida.</p>` : "")
       + ((op.perfisGuardados || []).length
         ? `<label>${esc(op.perfilTipo || "Perfil")} <span class="muted" style="font-weight:400">(importado da OLT)</span><select name="perfil">
