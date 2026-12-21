@@ -12,6 +12,7 @@ const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const onunomes = require("./onunomes");
 const vg = require("./vsolgpon");
+const fh = require("./fhregistro");
 const { rodar, erroDe } = require("./oltdetalhe");
 const reg = require("./oltregistro");
 const { oltDe, suportada: suportadaReg, estadoCdata, estadoCianet, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO } = reg.base;
@@ -27,8 +28,8 @@ const MAX_ONU = 128;
 // C-DATA EPON: cópia e restauração pela CLI (estadoCdata); o Registrar ONU dela é à parte (pelo MAC)
 // Cianet: lista branca de MAC por PON pela CLI (estadoCianet); sem número de ONU na OLT (o id é só a posição na lista)
 const cdata = (o) => o.tipo === "cdata_epon", cianet = (o) => o.tipo === "cianet_epon";
-const suportada = (o) => suportadaReg(o) || cdata(o) || (cianet(o) && o.temSenha);
-const estadoDe = (o) => (cdata(o) ? estadoCdata(o) : cianet(o) ? estadoCianet(o) : lerEstado(o, true, true));
+const suportada = (o) => suportadaReg(o) || cdata(o) || ((cianet(o) || fh.suporta(o)) && o.temSenha);
+const estadoDe = (o) => (cdata(o) ? estadoCdata(o) : cianet(o) ? estadoCianet(o) : fh.suporta(o) ? fh.estado(o) : lerEstado(o, true, true));
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const agora = () => new Date().toISOString();
 
@@ -64,12 +65,13 @@ function limpa(t) {
   const x = { fsp: t.fsp, id: t.id, sn: t.sn, desc: t.desc || "" };
   for (const k of ["sernum", "idx", "add", "confirm", "iface", "modelo", "perfilOnu", "linha", "servico", "desc1"]) if (t[k] != null) x[k] = t[k];
   for (const k of ["ontCmds", "servicePorts", "linhas", "onuIf", "mng", "ifaceExtra", "slots", "tr069", "qos"]) if (t[k] && !(k === "linhas" && t.iface) && !(k === "servicePorts" && t.vports)) x[k] = f(t[k]);
+  if (t.servicosFh) x.servicosFh = t.servicosFh;
   if (t.vports) x.vports = t.vports.map((v) => ({ nome: v.nome, linhas: f(v.linhas) }));
   if (t.portas) x.portas = t.portas.map((p) => ({ porta: p.porta, linhas: f(p.linhas) }));
   if (privado) x.privado = true;
   return x;
 }
-const tamanho = (x) => [x.ontCmds, x.servicePorts, x.linhas, x.onuIf, x.mng, x.ifaceExtra, x.slots, x.tr069, x.qos, ...(x.vports || []).map((v) => v.linhas), ...(x.portas || []).map((p) => p.linhas)]
+const tamanho = (x) => [x.ontCmds, x.servicePorts, x.linhas, x.onuIf, x.mng, x.ifaceExtra, x.slots, x.tr069, x.qos, x.servicosFh, ...(x.vports || []).map((v) => v.linhas), ...(x.portas || []).map((p) => p.linhas)]
   .reduce((n, l) => n + (l || []).length, 0);
 
 // Junta a leitura nova com a cópia anterior sem deixar uma perda em massa estragar a cópia boa
@@ -151,6 +153,7 @@ const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Blocos { entra, linhas, opc }: opc = linhas que a OLT pode recusar sem estragar o cadastro (nome e afins)
 function blocos(o, x, id, usadosSp) {
   if (cianet(o)) return { antes: [{ linhas: [x.add] }] };
+  if (fh.suporta(o)) return { antes: [{ linhas: fh.cmdsCadastro(o, { fsp: x.fsp, id, sn: x.sn, tipo: x.modelo }, x.servicosFh) }] };
   if (cdata(o)) {
     const pt = x.fsp.split("/").pop();
     return { antes: [{ entra: "interface epon 0/0", linhas: [x.add.replace(/^ont add \d+ \d+ /, `ont add ${pt} ${id} `),
@@ -202,13 +205,15 @@ async function analisar(id) {
     if (cad.has(k) && !p.completar && !p.antiga) continue;
     if (onus.some((y) => y.sn === k)) continue;
     const vs = cdata(o) || cianet(o) ? [...new Set([...(x.linhas || []).join("\n").matchAll(/\b(?:user-vlan|eth \d+ vlan) (\d+)/g)].map((m) => Number(m[1])))]
-      : ehVsolG(o) ? [] : x.servicePorts ? x.servicePorts.map((sp) => sp.vlan) : [vlanDe(o, o.tipo === "zte" ? { servicePorts: x.vports.flatMap((v) => v.linhas) } : x)].filter((v) => v != null);
+      : ehVsolG(o) ? [] : fh.suporta(o) ? x.servicosFh.map((s) => s.vlan) : x.servicePorts ? x.servicePorts.map((sp) => sp.vlan) : [vlanDe(o, o.tipo === "zte" ? { servicePorts: x.vports.flatMap((v) => v.linhas) } : x)].filter((v) => v != null);
     const semVlan = vs.find((v) => !vlans.has(v));
     const falta = (l, n) => (l.some((y) => y.id === n) ? "" : n);
     const motivo = x.fsp !== p.fsp ? `apareceu na PON ${p.fsp}; na cópia está na ${x.fsp}. Use Registrar ONU`
       : fora.has(k) ? `está cadastrada também na OLT ${fora.get(k)}. Use Mover em Registrar ONU`
       : p.antiga ? "tem outro cadastro nesta OLT. Use Registrar ONU"
       : p.completar && x.linhas.some((l) => /^onu \d+ (tcont|gemport|service|service-port|portvlan) /.test(l)) ? "a OLT já a cadastrou com o perfil da PON, e ela usava configuração própria. Use Completar em Registrar ONU"
+      : fh.suporta(o) && !x.servicosFh.length ? "não tinha VLAN gravada na cópia. Use Registrar ONU"
+      : fh.suporta(o) && x.servicosFh.some((s) => s.especial) ? "usa VLAN em modo especial (transparente, multicast ou QinQ), que o portal não refaz. Use Registrar ONU ou refaça na OLT"
       : semVlan != null ? `a VLAN ${semVlan} não existe mais na OLT`
       : x.linha != null && falta(est.linhas, x.linha) !== "" ? `o perfil de linha ${x.linha} não existe mais na OLT`
       : x.servico != null && falta(est.servicos, x.servico) !== "" ? `o perfil de serviço ${x.servico} não existe mais na OLT`
@@ -225,7 +230,7 @@ async function analisar(id) {
   for (const y of ok) if (y.id == null) y.motivo = "a PON não tem número livre"; else y.blocos = blocos(o, y.x, y.id, usadosSp);
   return { o, copia: c, onus, semCopia };
 }
-const comandosDe = (y) => [...y.blocos.antes, ...(y.blocos.depois || [])].flatMap((b) => [...(b.entra ? [b.entra] : []), ...b.linhas]).map(mascarar);
+const comandosDe = (y) => [...y.blocos.antes, ...(y.blocos.depois || [])].flatMap((b) => [...(b.entra ? [b.entra] : []), ...b.linhas]).map(y.x.servicosFh ? fh.mascarar : mascarar);
 async function analise(id) {
   const a = await analisar(id);
   return { olt: id, oltNome: a.o.descricao, tipo: a.o.tipo, copiaEm: a.copia.em, semCopia: a.semCopia, minPerda: MIN_PERDA, lotes: LOTES,
@@ -275,6 +280,7 @@ async function vigiar() {
 const trabalhos = new Map(); // olt -> trabalho (um por OLT; em memória)
 
 async function rodarLote(o, lote, incompletas) {
+  if (fh.suporta(o)) { lote.forEach((y) => { y.comandosFh = y.blocos.antes[0].linhas; }); return fh.restaurarLote(o, lote); }
   const nokia = o.tipo === "nokia", hw = olts.ehHuawei(o.tipo), sai = hw ? "quit" : "exit";
   return olts.sessaoCli(o.id, async (s) => {
     const cmd = async (c, opt) => {

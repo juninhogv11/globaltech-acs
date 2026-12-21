@@ -8,8 +8,13 @@ const linhas = (t) => String(t || "").replace(/[\x00-\x08\x0b-\x1f]/g, "").split
 
 // "NO. SL/LI/ONU PORT ID TYPE MODE CVID COS TPID ...": "1  8 /5 /4   1    1  unica tag  1631 0 33024 ..."
 function lerServicos(t) {
-  return linhas(t).map((l) => l.match(/^\s*\d+\s+(\d+)\s*\/(\d+)\s*\/(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+(\S+)\s+(\d+)\s/)).filter(Boolean)
-    .map((m) => ({ fsp: `${m[1]}/${m[2]}`, id: Number(m[3]), porta: Number(m[4]), servico: Number(m[5]), modo: m[6], vlan: Number(m[7]) }));
+  return linhas(t).map((l) => l.match(/^\s*\d+\s+(\d+)\s*\/(\d+)\s*\/(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(.*)$/)).filter(Boolean)
+    .map((m) => {
+      // Depois da VLAN: COS TPID | TVID COS TPID | SVID COS TPID. "especial" = não é um serviço simples com tag (transparente, multicast, tradução, QinQ)
+      const [cos, , ...outras] = m[9].trim().split(/\s+/);
+      return { fsp: `${m[1]}/${m[2]}`, id: Number(m[3]), porta: Number(m[4]), servico: Number(m[5]), modo: m[7], vlan: Number(m[8]),
+        cos: Number(cos) || 0, especial: !/^uni/i.test(m[6]) || m[7] !== "tag" || outras.slice(0, 6).some((x) => /^\d/.test(x)) };
+    });
 }
 // VLANs de serviço (faixas). RP700 ("show service vlan"): blocos "service name / begin vid / end vid / uplink port : 20:1(tagged)".
 // RP1200 ("show service_vlan all"): tabela sem as uplinks, que vêm de lerPortaVlan.

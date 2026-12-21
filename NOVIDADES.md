@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.21-7 — Restaurar ONUs na FiberHome
+
+- **Restaurar ONUs na FiberHome (AN5516 RP700 e RP1200):** a cópia diária passa a guardar a posição, o serial, o tipo e a VLAN de cada ONU dessas OLTs. Se a OLT perder os cadastros, o portal avisa e recadastra em lotes, na mesma posição quando ela estiver livre, e confere cada ONU depois de gravar.
+- A senha da ONU não fica na cópia: ela volta autorizada só pelo serial.
+- ONUs com VLAN em modo especial (transparente, multicast ou QinQ) ou sem VLAN na cópia não voltam sozinhas: aparecem na lista com o motivo.
+- Testado de verdade na RP700, com uma ONU; na RP1200 e em lotes com várias ONUs, só em simulação: confira o resultado na primeira vez.
+
 ## v2026.12.21-6 — Resync de ONU na FiberHome
 
 - **Resync na FiberHome AN5516 (RP700 e RP1200):** botão na lista de ONUs, com a ONU online. A OLT reenvia a VLAN gravada e reinicia só aquela ONU,

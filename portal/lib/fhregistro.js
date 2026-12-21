@@ -1,5 +1,5 @@
 "use strict";
-// Registrar/Remover/Mover/Resync de ONU na FiberHome AN5516 (RP700 e RP1200) pelo Telnet. Usado só por oltregistro.js.
+// Registrar/Remover/Mover/Resync de ONU na FiberHome AN5516 (RP700 e RP1200) pelo Telnet. Usado por oltregistro.js e onurestaurar.js.
 // A ONU entra na lista de liberadas (whitelist) pelo serial, numa posição livre da PON, com 1 serviço tag na porta 1
 // (é assim em todas as ONUs conferidas das duas OLTs reais). A autorização foi testada numa RP700 em 21/12/2026: ONU online
 // em menos de 1 minuto e MAC do cliente na VLAN. "save" e remoção também testados
@@ -110,15 +110,19 @@ async function vlanAtual(o, s, t) {
 }
 
 // ---------- Planos ----------
-function cmdsAutorizar(o, p) {
-  const [s, n] = p.fsp.split("/"), pastas = PASTA_SERVICO[o.tipo], onu = `slot ${s} pon ${n} onu ${p.id} port 1`;
+const cmdsAutorizar = (o, p) => [...cmdsCadastro(o, p, [{ porta: 1, servico: 1, cos: 0, vlan: p.vlan }]), "save"];
+// Cadastro completo de uma ONU (sem o "save"): whitelist pelo serial e os serviços de cada porta, na ordem da OLT
+function cmdsCadastro(o, p, servicos) {
+  const [s, n] = p.fsp.split("/"), pastas = PASTA_SERVICO[o.tipo], onu = `slot ${s} pon ${n} onu ${p.id}`;
+  const portas = [...new Set(servicos.map((x) => x.porta))];
   return [`cd ${olts.FH_CLI[o.tipo].pasta}`,
     `set whitelist phy_addr address ${p.sn} password null action add ${alvo(o, p.fsp)} onu ${p.id} type ${p.tipo}`, "cd ..",
     ...pastas.map((x) => `cd ${x}`),
-    `set epon ${onu} service number 1`,
-    `set epon ${onu} service 1 vlan_mode tag 0 33024 ${p.vlan}`, // 33024 = 0x8100
+    ...portas.flatMap((pt) => { const l = servicos.filter((x) => x.porta === pt);
+      return [`set epon ${onu} port ${pt} service number ${l.length}`,
+        ...l.map((x, i) => `set epon ${onu} port ${pt} service ${i + 1} vlan_mode tag ${x.cos} 33024 ${x.vlan}`)]; }), // 33024 = 0x8100
     `apply onu ${s} ${n} ${p.id} vlan`,
-    ...pastas.map(() => "cd .."), "save"];
+    ...pastas.map(() => "cd ..")];
 }
 // RP1200 remove pela posição; RP700 só pelo serial + senha física da whitelist (a tela mostra a senha mascarada)
 function cmdsRemover(o, t, senha) {
@@ -280,9 +284,50 @@ async function executar(o, d, guardarBackup, opt = {}) {
 // Onde a ONU está autorizada nesta OLT, lido agora
 const achar = (o, sn) => olts.sessaoCli(o.id, async (s) => (await lerListas(o, s, { pendentes: false })).onts.find((x) => igual(x.sn, sn)) || null);
 const planoInterno = (o, d, opt) => olts.sessaoCli(o.id, (s) => plano(o, d, s, opt));
+// ---------- Restaurar ONUs (onurestaurar.js) ----------
+// Tudo o que a cópia guarda e a restauração confere. A senha física da whitelist não entra: a ONU autoriza só pelo serial.
+const estado = (o) => olts.sessaoCli(o.id, async (s) => {
+  const l = await lerListas(o, s), sv = new Map();
+  const t = await naPasta(s, PASTA_SERVICO[o.tipo], () => rodar(s, `show onufe_service slot all ${olts.FH_CLI[o.tipo].pon} all onu all`, { ms: 120000 }));
+  if (erroDe(t)) throw bad(`A OLT não mostrou as VLANs das ONUs: ${erroDe(t)}`);
+  for (const { fsp, id, ...x } of lerServicos(t)) sv.set(`${fsp}:${id}`, [...(sv.get(`${fsp}:${id}`) || []), x]);
+  // Leitura cortada estragaria a cópia: quase toda ONU autorizada tem VLAN
+  if (l.onts.length >= 10 && sv.size < l.onts.length / 2) throw bad(`A OLT mostrou a VLAN de só ${sv.size} das ${l.onts.length} ONUs: tente de novo.`);
+  const vlans = new Set((await vlansFhCli(o, s)).filter((x) => x.uplinks.length).flatMap((x) => Array.from({ length: x.fim - x.ini + 1 }, (_, i) => x.ini + i)));
+  return { em: new Date().toISOString(), autofind: l.pendentes, linhas: [], servicos: [], vlans: [...vlans].map((vlan) => ({ vlan })),
+    onts: l.onts.map((x) => ({ fsp: x.fsp, id: x.id, sn: x.sn, desc: "", modelo: x.tipo, servicosFh: sv.get(`${x.fsp}:${x.id}`) || [] })) };
+});
+const chaveServico = (x) => `porta ${x.porta} VLAN ${x.vlan}`;
+// Lote do Restaurar: cadastra cada ONU, grava uma vez e confere numa sessão nova. Marca y.erro, y.entrou e y.faltam
+async function restaurarLote(o, lote) {
+  let erroGravar = null;
+  await olts.sessaoCli(o.id, async (s) => {
+    for (const y of lote) {
+      let fundo = 0;
+      for (const c of y.comandosFh) {
+        const t = await rodar(s, c), erro = erroDe(t) || (t.match(ERRO_FH) || [null])[0];
+        if (!erro) { if (/^cd /.test(c)) fundo += c === "cd .." ? -1 : 1; if (/ whitelist /.test(c)) y.entrou = true; continue; }
+        y.erro = `${y.entrou ? "Cadastrada, mas incompleta. " : ""}A OLT recusou "${mascarar(c)}": ${erro.trim()}`;
+        break;
+      }
+      while (fundo-- > 0) await rodar(s, "cd ..");
+    }
+    if (lote.some((y) => y.entrou)) { try { const t = await salvar(s); erroGravar = erroDe(t) || (t.match(ERRO_FH) || [null])[0]; } catch (e) { erroGravar = e.message; } }
+  });
+  await olts.sessaoCli(o.id, async (s) => {
+    const { onts } = await lerListas(o, s, { pendentes: false }), porPon = new Map();
+    for (const y of lote.filter((z) => !z.erro)) {
+      if (!onts.some((x) => x.fsp === y.fsp && x.id === y.id && igual(x.sn, y.x.sn))) { y.erro = "A OLT não ficou com o cadastro desta ONU."; continue; }
+      if (!porPon.has(y.fsp)) porPon.set(y.fsp, await lerServicosPon(o, s, y.fsp));
+      const tem = new Set(porPon.get(y.fsp).filter((x) => x.fsp === y.fsp && x.id === y.id).map(chaveServico));
+      y.faltam = y.x.servicosFh.map(chaveServico).filter((c) => !tem.has(c));
+    }
+  });
+  return { gravou: !erroGravar, erroGravar };
+}
 const planoPublico = async (o, d) => {
   const { ja, ...r } = await planoInterno(o, d);
   return { ...r, etapas: r.etapas.map(({ backup, ...e }) => ({ ...e, comandos: e.comandos.map(mascarar) })) };
 };
 
-module.exports = { salvar, ERRO_FH, suporta, pendentes, opcoes, plano: planoPublico, planoInterno, achar, mascarar, executar, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, cmdsResync, senhaDaLista, mascarar, salvar } };
+module.exports = { salvar, ERRO_FH, suporta, pendentes, opcoes, plano: planoPublico, planoInterno, achar, mascarar, executar, estado, cmdsCadastro, restaurarLote, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, cmdsResync, senhaDaLista, mascarar, salvar } };
