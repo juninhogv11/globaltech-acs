@@ -429,12 +429,16 @@ async function coletarFhSnmp(o) {
     if (!ifx) continue;
     (por[ifx] = por[ifx] || { ifx })[nome] = vb.value;
   }
-  return Object.values(por).filter((x) => x.estado !== undefined).map((x) => {
+  const lista = Object.values(por).filter((x) => x.estado !== undefined);
+  // Serial GPON com fabricante em hexa ("AB12c0ffee00", visto na RP1200) parece um MAC: a placa é GPON se outra ONU dela tem serial
+  const placa = (x) => x.ifx >>> 25;
+  const gpon = new Set(lista.filter((x) => /^[A-Z0-9]{4}[0-9a-f]{8}$/i.test(String(x.sn || "").trim()) && !/^[0-9a-f]{12}$/i.test(String(x.sn).trim())).map(placa));
+  return lista.map((x) => {
     const [estado, causa] = FH_ESTADO[x.estado] || [`estado ${x.estado}`, "outro"];
     const online = Number(x.estado) === 1;
     // EPON devolve o MAC da ONU; GPON o serial (texto ou 8 bytes)
     const bruto = String(x.sn || "").trim();
-    const mac = /^([0-9a-f]{2}[:\-.]?){5}[0-9a-f]{2}$/i.test(bruto) ? normMac(bruto) : "";
+    const mac = !gpon.has(placa(x)) && /^([0-9a-f]{2}[:\-.]?){5}[0-9a-f]{2}$/i.test(bruto) ? normMac(bruto) : "";
     return { index: fhIndex(x.ifx), ref: x.ifx, sn: mac ? "" : snDeHex(bruto), mac, online, estadoOlt: estado, causa: online ? null : causa };
   });
 }
@@ -763,7 +767,7 @@ async function medirSnmp(o, onus, vinc) {
       const rx = typeof bruto === "number" && bruto !== 65535 ? Math.round((bruto * 0.002 - 30) * 100) / 100 : null;
       x.medida = { rx: rx != null && rx > -50 && rx < 10 ? rx : null, lado: "onu" };
     }
-  } else if (o.tipo === "fh_an5516" || o.tipo === "fh_an6000") {
+  } else if (olts.ehFh(o.tipo)) {
     const v = {}; for (const vb of await olts.snmpGetLote(o.id, alvo.map((x) => `${FH_RX}.${x.ref}`))) v[ultimo(vb.oid).pop()] = vb.value;
     for (const x of alvo) { const rx = Number(v[x.ref]); x.medida = { rx: Number.isFinite(rx) && rx > -5000 && rx < 1000 && rx !== 0 ? rx / 100 : null, lado: "onu" }; }
   } else if (o.tipo === "cianet_epon") {
@@ -795,7 +799,7 @@ const SINAL_OID = {
   cianet_epon: { oid: (x) => `${CIANET_RX}.${x.ref}`, val: (a) => { const rx = rxCianet(a); return rx != null ? [rx, "onu"] : null; } },
   zte_c220: { oid: (x) => `${C220_RX}.${x.ref}.1`, val: (b) => { const rx = b !== 65535 ? Math.round((b * 0.002 - 30) * 100) / 100 : null; return rx != null && rx > -50 && rx < 10 ? [rx, "onu"] : null; } },
 };
-const sinalTipo = (t) => olts.ehHuawei(t) ? SINAL_OID.huawei : t === "zte" ? SINAL_OID.zte : t === "fh_an5516" || t === "fh_an6000" ? SINAL_OID.fh : SINAL_OID[t] || null;
+const sinalTipo = (t) => olts.ehHuawei(t) ? SINAL_OID.huawei : t === "zte" ? SINAL_OID.zte : olts.ehFh(t) ? SINAL_OID.fh : SINAL_OID[t] || null;
 async function sinaisRodizio(o, onus) {
   const def = sinalTipo(o.tipo);
   if (!def) return 0;
@@ -1059,7 +1063,7 @@ async function lerStatus(o, c) {
     else if (o.tipo === "vsol" || o.tipo === "vsol_gpon") s = await statusVsol(o);
     else if (o.tipo === "zte_c220") s = await statusZteC220(o);
     else if (o.tipo === "cdata_epon") s = await statusCdata(o);
-    else if ((o.tipo === "fh_an5516" || o.tipo === "fh_an6000") && o.temCommunity) s = await statusFh(o);
+    else if (olts.ehFh(o.tipo) && o.temCommunity) s = await statusFh(o);
     else if (olts.ehHuawei(o.tipo) && o.temCommunity) s = await statusHuawei(o);
     else return;
     // Tempo ligada lido pelo SNMP na coleta vale quando a leitura própria não trouxe
@@ -1072,7 +1076,7 @@ async function lerStatus(o, c) {
 }
 
 // Leitura por SNMP de cada tipo (os outros só por Telnet)
-const COLETA_SNMP = { zte: coletarZteSnmp, nokia: coletarNokiaSnmp, zte_c220: coletarZteC220Snmp, fh_an5516: coletarFhSnmp, fh_an6000: coletarFhSnmp, cianet_epon: coletarCianetSnmp, cdata_epon: coletarCdataSnmp };
+const COLETA_SNMP = { zte: coletarZteSnmp, nokia: coletarNokiaSnmp, zte_c220: coletarZteC220Snmp, fh_an5516: coletarFhSnmp, fh_an5516_rp1200: coletarFhSnmp, fh_an6000: coletarFhSnmp, cianet_epon: coletarCianetSnmp, cdata_epon: coletarCdataSnmp };
 for (const t of Object.keys(olts.TIPOS)) if (olts.ehHuawei(t)) COLETA_SNMP[t] = coletarHuaweiSnmp;
 // Quem informa tráfego por ONU (gráfico da página do dispositivo)
 const COM_TRAFEGO = new Set(["zte", "vsol", "vsol_gpon"]);
@@ -1194,7 +1198,7 @@ async function coletar(forcar = false, ids = null) {
           else if (o.tipo === "nokia") onus = await coletarNokia(o);
           else if (o.tipo === "zte_c220") onus = await coletarZteC220(o);
           else if (o.tipo === "cdata_epon") onus = await coletarCdata(o);
-          else if (o.tipo === "fh_an5516" || o.tipo === "fh_an6000") throw new Error(o.temCommunity ? `SNMP falhou (${extra.snmpErro}); a FiberHome é lida só por SNMP` : "a FiberHome é lida só por SNMP: cadastre a community");
+          else if (olts.ehFh(o.tipo)) throw new Error(o.temCommunity ? `SNMP falhou (${extra.snmpErro}); a FiberHome é lida só por SNMP` : "a FiberHome é lida só por SNMP: cadastre a community");
           else if (olts.ehHuawei(o.tipo)) throw new Error(o.temCommunity ? `SNMP falhou (${extra.snmpErro}); a Huawei é lida só por SNMP` : "a Huawei é lida só por SNMP: cadastre a community");
           else if (o.tipo === "cianet_epon") throw new Error(o.temCommunity ? `SNMP falhou (${extra.snmpErro}); a Cianet é lida só por SNMP` : "a Cianet é lida só por SNMP: cadastre a community");
           else continue;
@@ -1206,7 +1210,7 @@ async function coletar(forcar = false, ids = null) {
           try { extra.sinais = await sinaisRodizio(o, onus); } catch (e) { extra.sinalErro = e.message; }
         }
         // RX pelo Telnet (opção da OLT): FiberHome, só das ONUs ligadas a aparelhos que ficaram sem RX pelo SNMP
-        if (o.rxTelnet && o.tipo === "fh_an5516") { try { extra.rxTelnet = await rxTelnetFh(o, onus, vinc); } catch (e) { extra.rxTelnetErro = e.message; } }
+        if (o.rxTelnet && olts.FH_CLI[o.tipo]) { try { extra.rxTelnet = await rxTelnetFh(o, onus, vinc); } catch (e) { extra.rxTelnetErro = e.message; } }
         if (o.tipo === "zte") { try { await lerModulos(o, onus); } catch (e) { extra.moduloErro = e.message; } }
         // Tempo ligada (para o quadro do dashboard). V-SOL fica de fora: o agente SNMP dela trava.
         if (extra.via === "snmp") { const s = await tempoLigada(o); if (s != null) extra.ligadoSeg = s; }
@@ -1272,6 +1276,7 @@ async function coletar(forcar = false, ids = null) {
         if (boa) c.ultimaBoa = { em: boa.em, onus: boa.onus, online: boa.online, energia: boa.energia, fibra: boa.fibra };
         console.error(new Date().toISOString(), `coleta OLT ${o.descricao}: ${c.erro || "erro desconhecido"} (${Math.round((Date.now() - Date.parse(agora)) / 100) / 10} s, ${c.falhas.length} falha(s) em 24 h)`);
       }
+      if (!c.ok && o.snmpPorta === 162 && /sem resposta de/.test(c.erro || "")) c.erro += ". A porta SNMP cadastrada é a 162, que é a dos avisos (traps): o normal é 161";
       db.coletas[o.id] = c;
       for (const fn of ouvintesRes) { try { fn(o, c); } catch (e) { console.error("coleta OLT: alertas:", e.message); } }
       // Temperatura e tempo ligada: a cada STATUS_MIN (são poucas leituras, mas abrem uma sessão Telnet a mais)
@@ -1290,15 +1295,16 @@ async function coletar(forcar = false, ids = null) {
   } finally { rodando = false; }
 }
 
-// FiberHome AN5516 pelo Telnet: "cd gpononu" → "show optic_module slot S link P onu N" (campo "RECV POWER", dBm).
-// Comando conferido numa AN5516 real em 25/11/2026 (mesmo valor do SNMP); o texto exato da saída ainda a conferir.
+// FiberHome AN5516 pelo Telnet: "show optic_module" (campo "RECV POWER", dBm), com a pasta e a sintaxe da versão (olts.FH_CLI).
+// Comando e saída conferidos numa RP700 e numa RP1200 reais em 21/12/2026.
 // Máximo de 40 ONUs por leitura (1 comando por ONU) para não segurar a sessão da OLT.
 async function rxTelnetFh(o, onus, vinc) {
   const alvo = onus.filter((x) => x.online && vinc.has(`${o.id}|${x.index}`) && !(x.medida && x.medida.rx != null)).slice(0, 40);
   if (!alvo.length) return 0;
-  const cmd = (x) => { const m = x.index.match(/^(\d+)\/(\d+):(\d+)$/); return m ? `show optic_module slot ${m[1]} link ${m[2]} onu ${m[3]}` : null; };
+  const cli = olts.FH_CLI[o.tipo];
+  const cmd = (x) => { const m = x.index.match(/^(\d+)\/(\d+):(\d+)$/); return m ? `show optic_module slot ${m[1]} ${cli.pon} ${m[2]} onu ${m[3]}` : null; };
   const comAlvo = alvo.filter(cmd);
-  const r = await olts.lerComandos(o.id, ["cd gpononu", ...comAlvo.map(cmd)]);
+  const r = await olts.lerComandos(o.id, [`cd ${cli.pasta}`, ...comAlvo.map(cmd)]);
   let n = 0;
   comAlvo.forEach((x, i) => {
     const s = (r.saidas[i + 1] || {}).saida || "";

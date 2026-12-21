@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.21 — FiberHome: RP700 e RP1200 separadas, placas, PONs e uplinks
+
+- **Cadastro da OLT:** a FiberHome AN5516 agora tem dois modelos, **RP700** e **RP1200**, porque os comandos são diferentes.
+- **Atenção:** quem já tem uma FiberHome AN5516 cadastrada fica como RP700. Se a sua for RP1200, troque o tipo no cadastro da OLT.
+  O **Testar conexão** e a aba **Placas** avisam quando o modelo está trocado.
+- **Página da OLT:** mostra as **placas**, as **portas PON** (estado, potência, temperatura e ONUs) e as **uplinks** (estado,
+  velocidade, sinal e temperatura do módulo). As VLANs ainda não são lidas.
+- **ONUs:** algumas ONUs apareciam com MAC no lugar do serial; agora mostram o serial.
+- Se a leitura falhar e a porta SNMP cadastrada for a 162, o erro explica que o normal é a **161**.
+
 ## v2026.12.18-10 — Cianet: sinal das ONUs na lista
 
 - **ONUs (Cianet EPON):** a lista agora mostra o **sinal que chega na ONU** (dBm), com as mesmas cores e filtros das outras marcas.

@@ -1119,7 +1119,7 @@ async function loadEventos(id) {
   if (gu && onu) gu.innerHTML = gauge("ONU Rx 1490nm", gu.dataset.rx === "" ? null : Number(gu.dataset.rx), escalaSinal(onu.faixaOnu));
   const go = $("#gauge-olt");
   if (go) {
-    const semLeitura = !onu ? "sem OLT" : onu.rxOlt == null ? (["vsol", "vsol_gpon", "fh_an5516", "fh_an6000", "zte_c220", "cianet_epon", "cdata_epon"].includes(onu.oltTipo) ? "a OLT não informa" : "aguardando leitura") : "";
+    const semLeitura = !onu ? "sem OLT" : onu.rxOlt == null ? (["vsol", "vsol_gpon", "fh_an5516", "fh_an5516_rp1200", "fh_an6000", "zte_c220", "cianet_epon", "cdata_epon"].includes(onu.oltTipo) ? "a OLT não informa" : "aguardando leitura") : "";
     go.innerHTML = gauge(`OLT Rx 1310nm${onu && onu.faixaOlt.modulo ? ` · módulo ${esc(onu.faixaOlt.modulo)}` : ""}`, onu ? onu.rxOlt : null, escalaSinal(onu ? onu.faixaOlt : FAIXA_OLT), semLeitura);
   }
   const inst = $("#instalacao");
@@ -1867,7 +1867,7 @@ const OLT_ACAO = {
   apagar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>',
 };
 const oltTesteHtml = (t) => !t ? `<span class="muted">não testada</span>` : `
-  <div>${t.snmp && t.snmp.ok ? `<span class="badge good">SNMP ok</span> <span class="muted">${esc(t.snmp.nome || "")}</span>` : `<span class="badge bad">SNMP</span> <span class="muted">${esc((t.snmp || {}).erro || "")}</span>`}</div>
+  <div>${t.snmp && t.snmp.ok ? `<span class="badge good">SNMP ok</span> <span class="muted">${esc(t.snmp.nome || "")}</span>${t.snmp.aviso ? `<div><span class="badge warn">Modelo</span> ${esc(t.snmp.aviso)}</div>` : ""}` : `<span class="badge bad">SNMP</span> <span class="muted">${esc((t.snmp || {}).erro || "")}</span>`}</div>
   <div style="margin-top:4px">${t.telnet && t.telnet.ok ? `<span class="badge good">Telnet ok</span> <span class="muted"><code>${esc(t.telnet.prompt)}</code></span>${t.telnet.enable ? ` <span class="badge ${t.telnet.enable === "ok" ? "good" : "bad"}">enable ${t.telnet.enable === "ok" ? "ok" : ""}</span>${t.telnet.enable !== "ok" ? ` <span class="muted">${esc(t.telnet.enable)}</span>` : ""}` : ""}` : `<span class="badge bad">Telnet</span> <span class="muted">${esc((t.telnet || {}).erro || "")}</span>`}</div>
   <div class="muted" style="font-size:11.5px">${timeAgo(t.em)}</div>`;
 
@@ -2854,6 +2854,7 @@ function oltForm(o, tipos, extra = {}) {
   const RX_DICA = { vsol: "(show onu opm-diag em cada PON; é a única fonte de RX da V-SOL)",
     vsol_gpon: "(show pon onu rx-power; 2 PONs por leitura, em rodízio)",
     fh_an5516: "(show optic_module, só das ONUs ligadas a aparelhos e só quando o SNMP não trouxer o RX)" };
+  RX_DICA.fh_an5516_rp1200 = RX_DICA.fh_an5516;
   const selTipo = dlg.querySelector('[name="tipo"]'), boxRx = dlg.querySelector("#olt-rxtelnet");
   const ajustaRx = (mudouTipo) => {
     const t = selTipo.value, tem = (extra.rxTelnetTipos || ["vsol", "fh_an5516"]).includes(t);

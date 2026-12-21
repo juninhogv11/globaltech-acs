@@ -478,6 +478,7 @@ async function slots(id, forcar) {
   const o = oltPublica(id);
   if ((o.tipo === "zte" || o.tipo === "nokia") && o.temSenha) return slotsZteNokia(o, forcar);
   if (o.tipo === "cdata_epon" && o.temSenha) return slotsCdata(o, forcar);
+  if (ehFh(o)) return slotsFh(o, forcar);
   if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `A leitura das placas ainda não foi feita para ${o.tipoNome}.` };
   if (!o.temSenha) return { suportado: false, motivo: "Cadastre usuário e senha Telnet da OLT para ler as placas." };
   const hw = (await huaweiLer(o, ["placas"], forcar)).placas;
@@ -499,7 +500,14 @@ async function pons(id, forcar) {
   const o = oltPublica(id);
   const r = { em: new Date().toISOString(), avisos: [], pons: [] };
   let ifs = [];
+  let fh = null;
   if (SEM_SNMP_IF.has(o.tipo)) { /* V-SOL: PONs pela coleta + descrição pelo Telnet (abaixo) */ }
+  else if (ehFh(o)) {
+    try {
+      fh = await fhLer(o, forcar);
+      ifs = [...fh.pon].map(([, nome]) => ({ classe: "pon", fsp: normFsp(nome), nome, descricao: "", admin: null, status: OPER[fh.oper.get(nome)] || null }));
+    } catch (e) { r.avisos.push("SNMP: " + e.message); }
+  }
   else if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
   else r.avisos.push("Sem community SNMP: estado e descrição das portas não são lidos.");
   const { pons: cont, coleta } = oltcoleta.onusPorPon(o.id);
@@ -519,6 +527,10 @@ async function pons(id, forcar) {
   for (const [k, c] of Object.entries(cont)) if (!usados.has(k)) {
     r.pons.push(k === "?" ? { fsp: "?", nome: "PON não informada", descricao: "ONUs autorizadas que a OLT não liga a uma PON (em geral offline)", admin: null, status: null, onus: c, tx: null, semPon: true }
       : { fsp: k, nome: k, descricao: "", admin: null, status: null, onus: c, tx: null });
+  }
+  if (fh) for (const [i, nome] of fh.pon) {
+    const x = r.pons.find((p) => p.fsp === normFsp(nome));
+    if (x) Object.assign(x, { tx: fhCem(fh.ponTx.get(i), -4000), temp: fhCem(fh.ponTemp.get(i), 0) });
   }
   // Huawei: estado da porta e TX pelo Telnet
   if (olts.ehHuawei(o.tipo) && o.temSenha) {
@@ -558,7 +570,7 @@ async function pons(id, forcar) {
         Object.assign(alvo, { tx: v.tx, temp: v.temp });
       }
     } catch (e) { r.avisos.push("Telnet (óptica das PONs): " + e.message); }
-  } else if (!olts.ehHuawei(o.tipo)) r.avisos.push(`TX das PONs: ainda não lido para ${o.tipoNome}.`);
+  } else if (!olts.ehHuawei(o.tipo) && !fh) r.avisos.push(`TX das PONs: ainda não lido para ${o.tipoNome}.`);
   r.pons.sort((a, b) => (a.semPon ? 1 : 0) - (b.semPon ? 1 : 0) || cmpFsp(a.fsp, b.fsp));
   return r;
 }
@@ -569,6 +581,7 @@ async function uplinks(id, forcar) {
   if (ehVsol(o)) return uplinksVsol(o, r, forcar);
   if (o.tipo === "zte" || o.tipo === "nokia") return uplinksZteNokia(o, r, forcar);
   if (o.tipo === "cdata_epon") return uplinksCdata(o, r, forcar);
+  if (ehFh(o)) return uplinksFh(o, r, forcar);
   let ifs = [];
   if (o.temCommunity) { try { ifs = await ifTabela(o, forcar); } catch (e) { r.avisos.push("SNMP (IF-MIB): " + e.message); } }
   else r.avisos.push("Sem community SNMP: estado, MTU e velocidade das portas não são lidos.");
@@ -871,6 +884,54 @@ async function vlansCdata(o, forcar) {
         atributo: "", servicePorts: null, uplinks: v.portas.filter((p) => /^x?ge/.test(p.porta)).sort((a, b) => ordem(a.porta, b.porta)).map((p) => `${p.porta}${p.modo === "tag" ? " (tag)" : ""}`) };
     }),
   };
+}
+
+// ---------- FiberHome AN5516 (placas RP700/RP1000/RP1200): só SNMP, tabelas próprias 5875.800.3.9 ----------
+// Conferido em 2 OLTs reais (21/12/2026) com "showcard". Não varrer o IF-MIB dela: tem uma linha por porta de cada ONU
+// (milhares) e a gerência já travou. Índice da PON = slot·2^25 + PON·2^19; nomes "PON 1/1", "XFP 19/2".
+const FH = "1.3.6.1.4.1.5875.800.3.9";
+const ehFh = (o) => olts.ehFh(o.tipo);
+const FH_COL = {
+  placa: `${FH}.2.1.1.4`, versao: `${FH}.2.1.1.3`, ok: `${FH}.2.1.1.5`, portas: `${FH}.2.1.1.6`, // por slot
+  ctlVersao: `${FH}.8.1.1.2`, ctlPlaca: `${FH}.8.1.1.3`, ctlOk: `${FH}.8.1.1.4`, // controladoras (slots 9 e 10)
+  pon: `${FH}.3.4.1.2`, ponTx: `${FH}.3.4.1.8`, ponTemp: `${FH}.3.4.1.11`, // centésimos de dBm e de °C (0 = sem módulo)
+  up: `${FH}.3.5.1.2`, upTx: `${FH}.3.5.1.7`, upRx: `${FH}.3.5.1.8`, upTemp: `${FH}.3.5.1.9`, // -4000 = sem sinal
+};
+const fhLer = (o, forcar) => guardado(`${o.id}:fh`, 120000, forcar, async () => {
+  if (!o.temCommunity) throw bad("Cadastre a community SNMP da OLT.");
+  const t = await olts.snmpColunas(o.id, Object.values(FH_COL), 200), r = {};
+  for (const [k, oid] of Object.entries(FH_COL)) r[k] = new Map(t[oid].map((vb) => [Number(vb.oid.split(".").pop()), vb.value]));
+  // Estado das PONs e uplinks: só os índices deles (os uplinks vêm primeiro no IF-MIB)
+  const ups = new Set(r.up.values());
+  const ifs = [...r.pon].map(([i, n]) => [i, n]);
+  for (const vb of await olts.snmpWalk(o.id, IF.descr, r.up.size + 8)) if (ups.has(vb.value)) ifs.push([Number(vb.oid.split(".").pop()), vb.value]);
+  const get = async (oid) => new Map((await olts.snmpGetLote(o.id, ifs.map(([i]) => `${oid}.${i}`))).map((vb, n) => [ifs[n][1], vb.value]));
+  r.oper = await get(IF.oper); r.mbps = await get(IF.mbps); r.mtu = await get(IF.mtu);
+  return r;
+});
+const fhCem = (v, min) => (typeof v === "number" && v > min && v !== 0 ? v / 100 : null);
+async function slotsFh(o, forcar) {
+  const r = await fhLer(o, forcar);
+  const linha = (slot, placa, ok, versao, papel, funcao, portas) => ({ slot, placa: placa || "configurada, ausente", status: ok === 1 ? "Normal" : "Ausente",
+    sub: "", papel, funcao, portas: portas || null, sw: ok === 1 && versao ? String(versao) : null, pon: /^PON/.test(funcao), podeReiniciar: false });
+  const pons = new Set([...r.pon.keys()].map((i) => i >>> 25));
+  const l = [...r.placa].map(([s, p]) => linha(s, p, r.ok.get(s), r.versao.get(s), "", pons.has(s) ? "PON (GPON)" : s >= 19 && s <= 20 ? "Uplink" : "", r.portas.get(s)));
+  const ctl = [...r.ctlPlaca].filter(([s, p]) => p || r.ctlOk.get(s) === 1);
+  for (const [s, p] of ctl) l.push(linha(s, p, r.ctlOk.get(s), r.ctlVersao.get(s), "", "Controladora", null));
+  return { suportado: true, em: new Date().toISOString(), versao: null,
+    avisos: [l.length ? "" : "A OLT não listou as placas por SNMP.", olts.fhTipoErrado(o.tipo, [...r.ctlPlaca.values()])].filter(Boolean), slots: l.sort((a, b) => a.slot - b.slot) };
+}
+async function uplinksFh(o, r, forcar) {
+  let c;
+  try { c = await fhLer(o, forcar); } catch (e) { r.avisos.push("SNMP: " + e.message); return r; }
+  for (const [i, nome] of c.up) {
+    const status = OPER[c.oper.get(nome)] || null, mtu = c.mtu.get(nome), mbps = c.mbps.get(nome);
+    r.uplinks.push({ fsp: normFsp(nome), nome, descricao: "", admin: null, status, mtu: typeof mtu === "number" ? mtu : null,
+      mbps: status === "up" && mbps > 0 ? mbps : null, tx: fhCem(c.upTx.get(i), -4000), rx: fhCem(c.upRx.get(i), -4000), temp: fhCem(c.upTemp.get(i), 0) });
+  }
+  r.avisos.push(`VLANs das uplinks: ainda não lidas para ${o.tipoNome}.`);
+  r.uplinks.sort((a, b) => cmpFsp(a.fsp, b.fsp));
+  return r;
 }
 
 async function vlans(id, forcar) {

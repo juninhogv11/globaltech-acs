@@ -17,7 +17,8 @@ const TIPOS = {
   zte: "ZTE C610",
   nokia: "Nokia 7362 ISAM DF-16GW",
   zte_c220: "ZTE C220",
-  fh_an5516: "FiberHome AN5516",
+  fh_an5516: "FiberHome AN5516 (RP700)",
+  fh_an5516_rp1200: "FiberHome AN5516 (RP1200)",
   fh_an6000: "FiberHome AN6000",
   cianet_epon: "Cianet EPON (4 PON)",
   cdata_epon: "C-DATA EPON (firmware V1.4)",
@@ -28,8 +29,23 @@ const TIPOS = {
 };
 // Huawei MA5600T/MA5800: todos os modelos usam a mesma MIB (HUAWEI-XPON-MIB) e a mesma CLI
 const ehHuawei = (tipo) => String(tipo || "").startsWith("huawei_");
+// FiberHome: o SNMP é igual em todas; a CLI muda com a versão da controladora. Conferido em 2 OLTs reais (21/12/2026):
+// o comando de uma dá "Unknown command" na outra. Todo comando Telnet da FiberHome sai daqui.
+const ehFh = (tipo) => String(tipo || "").startsWith("fh_");
+const FH_CLI = {
+  fh_an5516: { versao: 700, pasta: "gpononu", pon: "link" },      // show ... slot 1 link 1 onu 1
+  fh_an5516_rp1200: { versao: 1200, pasta: "onu", pon: "pon" },   // show ... slot 1 pon 1 onu 1
+};
+const FH_CTL = "1.3.6.1.4.1.5875.800.3.9.8.1.1.3"; // nome da controladora: "RP0700", "RP1200"
+// Aviso quando o tipo cadastrado não bate com a controladora ("" = bate, ou versão que não conhecemos)
+function fhTipoErrado(tipo, controladoras) {
+  const cli = FH_CLI[tipo];
+  const v = controladoras.map((n) => Number((String(n || "").match(/^RP0*(\d+)$/i) || [])[1])).find(Boolean);
+  const certo = v && Object.keys(FH_CLI).find((t) => FH_CLI[t].versao === v);
+  return cli && certo && certo !== tipo ? `Esta OLT é uma RP${v}: troque o tipo no cadastro para "${TIPOS[certo]}" (os comandos são diferentes).` : "";
+}
 // Tipos que entram com prompt de usuário (">") e pedem "enable" com a senha admin (a Huawei entra sem senha)
-const COM_ENABLE = new Set(["vsol", "vsol_gpon", "fh_an5516", "fh_an6000", "cianet_epon", "cdata_epon", ...Object.keys(TIPOS).filter(ehHuawei)]);
+const COM_ENABLE = new Set(["vsol", "vsol_gpon", "fh_an5516", "fh_an5516_rp1200", "fh_an6000", "cianet_epon", "cdata_epon", ...Object.keys(TIPOS).filter(ehHuawei)]);
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
 function chave() {
@@ -62,7 +78,7 @@ function save(list) {
 const INTERVALOS = [5, 10, 20];
 // Quem tem leitura do RX da ONU pelo Telnet: V-SOL (show onu opm-diag; sempre foi assim) e FiberHome AN5516
 // (show optic_module, só das ONUs ligadas a aparelhos do ACS e só quando o SNMP não trouxe o RX)
-const RX_TELNET = { vsol: true, vsol_gpon: true, fh_an5516: false, cdata_epon: true };
+const RX_TELNET = { vsol: true, vsol_gpon: true, fh_an5516: false, fh_an5516_rp1200: false, cdata_epon: true };
 // Tipo de conexão dos clientes nesta OLT: só mostra nos aparelhos o que serve (ex.: quadro "WAN PPPoE").
 // Lista vazia (cadastro antigo) = não informado: mostra tudo como antes.
 const CONEXOES = ["pppoe", "ipoe"];
@@ -163,6 +179,7 @@ async function testar(id) {
     try {
       const v = await snmp.get(o.ip, o.snmpPorta, decifrar(o.community), ["1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.5.0", "1.3.6.1.2.1.1.3.0"], 3000, versaoSnmp(o));
       r.snmp = { ok: true, descricao: String(v[0].value || "").slice(0, 200), nome: v[1].value, ligadoDias: Math.round((v[2].value / 100 / 86400) * 10) / 10 };
+      if (FH_CLI[o.tipo]) try { r.snmp.aviso = fhTipoErrado(o.tipo, (await snmpWalk(o.id, FH_CTL, 4)).map((x) => x.value)); } catch {}
     } catch (e) { r.snmp = { ok: false, erro: e.message }; }
   } else r.snmp = { ok: false, erro: "community não cadastrada" };
   if (o.protocolo === "ssh") r.telnet = { ok: false, erro: "SSH ainda não é suportado pelo portal; use Telnet" };
@@ -256,4 +273,4 @@ async function snmpGetLote(id, oids) {
   });
 }
 
-module.exports = { TIPOS, INTERVALOS, RX_TELNET, ehHuawei, ativar, listar, salvar, remover, testar, lerComandos, sessaoCli, snmpWalk, snmpColunas, snmpGetLote, snmpSet };
+module.exports = { TIPOS, INTERVALOS, RX_TELNET, ehHuawei, ehFh, FH_CLI, fhTipoErrado, ativar, listar, salvar, remover, testar, lerComandos, sessaoCli, snmpWalk, snmpColunas, snmpGetLote, snmpSet };
