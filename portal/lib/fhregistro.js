@@ -3,7 +3,7 @@
 // A ONU entra na lista de liberadas (whitelist) pelo serial, numa posição livre da PON, com 1 serviço tag na porta 1
 // (é assim em todas as ONUs conferidas das duas OLTs reais). A autorização foi testada numa RP700 em 21/12/2026: ONU online
 // em menos de 1 minuto e MAC do cliente na VLAN. "save" e remoção também testados
-// nela. RP1200: comandos montados pelo "list" da CLI, ainda sem teste real.
+// nela. RP1200: só o "save" foi testado; autorizar e remover foram montados pelo "list" da CLI.
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const { rodar, erroDe, vlansFhCli } = require("./oltdetalhe");
@@ -162,17 +162,18 @@ async function plano(o, d, s) {
 
 // ---------- Execução ----------
 // "save": a RP700 leva uns 8 s, responde "Configuration saved to flash successfully." e NÃO devolve o prompt
-// (visto em 21/12/2026): só um Enter o traz de volta. Se a versão devolver o prompt sozinha, o Enter não é enviado.
+// (visto em 21/12/2026): só um Enter o traz de volta. A RP1200 leva quase 1 minuto muda, responde "save config success" e devolve o prompt.
 async function salvar(s) {
   s.silencioMax(SAVE_MS + 10000);
   s.enviar("save");
-  let t = await s.esperar(/successfully|\bfail|unknown command|[>#]\s*$/i, SAVE_MS);
+  let t = await s.esperar(/success|\bfail|unknown command|[>#]\s*$/i, SAVE_MS);
   if (!/#\s*$/.test(t)) {
     try { t += await s.esperar(/[>#]\s*$/, 2000); }
     catch { s.enviar(""); t += await s.esperar(/[>#]\s*$/, 15000); }
   }
-  if (!/successfully/i.test(t) && !erroDe(t) && !ERRO_FH.test(t)) throw new Error("a OLT não disse que salvou");
-  return t.replace(/[\x00-\x08]/g, "").split("\n").filter((l) => l.trim() && !/^\s*save\s*$|[>#]\s*$/.test(l)).join("\n");
+  const txt = t.replace(/[\x00-\x08]/g, "").split("\n").filter((l) => l.trim() && !/^\s*save\s*$|[>#]\s*$/.test(l)).join("\n");
+  if (!/success/i.test(t) && !erroDe(t) && !ERRO_FH.test(t)) throw new Error(`a OLT não disse que salvou${txt ? `; resposta: "${txt.trim().slice(-200)}"` : ""}`);
+  return txt;
 }
 const ERRO_FH = /^.*(\[\s*ERR|\berror\b|\bfail(ed|ure)?\b|can not |unknown command|invalid).*$/im;
 async function executar(o, d, guardarBackup) {
@@ -218,4 +219,4 @@ const planoPublico = async (o, d) => {
   return { ...r, etapas: r.etapas.map(({ backup, ...e }) => ({ ...e, comandos: e.comandos.map(mascarar) })) };
 };
 
-module.exports = { suporta, pendentes, opcoes, plano: planoPublico, executar, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, senhaDaLista, mascarar, salvar } };
+module.exports = { salvar, ERRO_FH, suporta, pendentes, opcoes, plano: planoPublico, executar, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, senhaDaLista, mascarar, salvar } };

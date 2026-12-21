@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.21-4 — Detalhes da OLT com foto e gráfico de CPU; Criar VLAN na FiberHome
+
+- **Foto da OLT:** a aba Detalhes tem um lugar para a foto, de uma OLT só ou de todas do mesmo modelo.
+- **Gráfico de CPU (e memória):** 6 horas, 24 horas ou 7 dias, medido a cada leitura da OLT. Começa a encher depois desta atualização.
+  Conferido em FiberHome (RP700 e RP1200), ZTE C610 e V-SOL EPON. A Cianet EPON não informa; na Nokia o medidor precisa ser iniciado
+  na própria OLT. Huawei, C-DATA, ZTE C220, V-SOL GPON e FiberHome AN6000 ainda não foram conferidas: sem leitura, a tela diz o motivo.
+- **Criar VLAN na FiberHome AN5516 (RP700 e RP1200):** na aba VLANs. O portal mostra os comandos antes de enviar, confere no fim e não mexe
+  na VLAN de gerência. A VLAN também precisa existir no equipamento ligado na uplink.
+- **FiberHome RP1200:** o portal agora reconhece a confirmação do `save` (leva quase 1 minuto) e a aba VLANs mostra também VLAN sem tag na uplink.
+
 ## v2026.12.21-3 — FiberHome: VLANs da OLT
 
 - **Aba VLANs:** a página da OLT FiberHome AN5516 (RP700 e RP1200) agora mostra as faixas de VLAN criadas, as uplinks por onde passam e

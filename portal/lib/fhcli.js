@@ -26,13 +26,13 @@ function lerFaixas(t) {
     }
     // As portas podem continuar na linha de baixo
     if (b) for (const m of l.matchAll(/(\d+):(\d+)\((\w+)\)/g)) b.uplinks.push({ porta: `${m[1]}/${m[2]}`, modo: /^untag/i.test(m[3]) ? "untag" : "tag" });
-    const r = !c && l.match(/^\s*\d+\s+(\S+)\s+([a-z]+)\s+(\d+)\s+(\d+)\s*$/i);
-    if (r) out.push({ nome: r[1], tipo: r[2], ini: Number(r[3]), fim: Number(r[4]), uplinks: [] });
+    const r = !c && l.match(/^\s*(\d+)\s+(\S+)\s+([a-z]+)\s+(\d+)\s+(\d+)\s*$/i);
+    if (r) out.push({ id: Number(r[1]), nome: r[2], tipo: r[3], ini: Number(r[4]), fim: Number(r[5]), uplinks: [] });
   }
   return out.filter((x) => x.ini > 0 && x.fim >= x.ini);
 }
-// RP1200 "show port_vlan slot 19 port 2": "1800 ~ 1850(T)." = faixa que passa na porta (T = com tag)
-const lerPortaVlan = (t) => linhas(t).flatMap((l) => [...l.matchAll(/(\d+)\s*~\s*(\d+)\s*\((\w+)\)/g)])
-  .map((m) => ({ ini: Number(m[1]), fim: Number(m[2]), modo: /^t/i.test(m[3]) ? "tag" : "untag" }));
+// RP1200 "show port_vlan slot 19 port 2": "1800 ~ 1850(T)." ou "1850(U) ." = VLANs que passam na porta (T = com tag, U = sem)
+const lerPortaVlan = (t) => linhas(t).flatMap((l) => [...l.matchAll(/(\d+)(?:\s*~\s*(\d+))?\s*\(([TU])\w*\)/gi)])
+  .map((m) => ({ ini: Number(m[1]), fim: Number(m[2] || m[1]), modo: /^t/i.test(m[3]) ? "tag" : "untag" }));
 
 module.exports = { linhas, lerServicos, lerFaixas, lerPortaVlan };

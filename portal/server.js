@@ -16,6 +16,7 @@ const backuplocal = require("./lib/backuplocal");
 const diagnostico = require("./lib/diagnostico");
 const olts = require("./lib/olts");
 const oltcoleta = require("./lib/oltcoleta");
+const oltcpu = require("./lib/oltcpu");
 const wanservico = require("./lib/wanservico");
 const marca = require("./lib/marca");
 const pppoe = require("./lib/pppoe");
@@ -665,6 +666,7 @@ api.delete("/api/olts/:id", async (req, res) => {
   olts.remover(req.params.id);
   oltcoleta.limparOrfaos(); // ONUs, quedas e séries da OLT apagada
   oltperfis.limparOrfaos(); // perfis importados da OLT apagada
+  models.remove(fotoOlt(req.params.id));
   console.log(new Date().toISOString(), `OLT ${req.params.id} removida por ${req.user.user}`);
   res.json({ ok: true });
 });
@@ -679,6 +681,32 @@ api.post("/api/olts/:id/ler", async (req, res) => {
 });
 api.post("/api/olts/:id/snmpwalk", async (req, res) => res.json(await olts.snmpWalk(req.params.id, (req.body || {}).oid, (req.body || {}).max)));
 
+// Uso de CPU (gráfico da aba Detalhes) e foto: a da própria OLT ou, sem ela, a do modelo
+api.get("/api/olts/:id/cpu", async (req, res) => res.json(oltcpu.serie(req.params.id, new URL(req.url, "http://x").searchParams.get("horas"))));
+const fotoOlt = (id) => `olt-${id}`, fotoTipoOlt = (tipo) => `olt-tipo-${tipo}`;
+const fotoDaOlt = (o) => {
+  const propria = models.imageUrl(fotoOlt(o.id));
+  return { url: propria || models.imageUrl(fotoTipoOlt(o.tipo)), propria: !!propria };
+};
+const acharOlt = (id) => {
+  const o = olts.listar().find((x) => x.id === id);
+  if (!o) throw Object.assign(new Error("OLT não encontrada."), { status: 404 });
+  return o;
+};
+api.get("/api/olts/:id/foto", async (req, res) => res.json(fotoDaOlt(acharOlt(req.params.id))));
+api.post("/api/olts/:id/foto", async (req, res) => {
+  const o = acharOlt(req.params.id), { dataUrl, modelo } = req.body || {};
+  models.setFile(modelo ? fotoTipoOlt(o.tipo) : fotoOlt(o.id), dataUrl);
+  if (modelo) models.remove(fotoOlt(o.id)); // senão a foto antiga desta OLT esconderia a do modelo
+  console.log(new Date().toISOString(), `foto da OLT ${o.descricao}${modelo ? ` (modelo ${o.tipoNome})` : ""} alterada por ${req.user.user}`);
+  res.json(fotoDaOlt(o));
+});
+api.delete("/api/olts/:id/foto", async (req, res) => {
+  const o = acharOlt(req.params.id), { propria } = fotoDaOlt(o);
+  models.remove(propria ? fotoOlt(o.id) : fotoTipoOlt(o.tipo));
+  console.log(new Date().toISOString(), `foto da OLT ${o.descricao}${propria ? "" : ` (modelo ${o.tipoNome})`} removida por ${req.user.user}`);
+  res.json(fotoDaOlt(o));
+});
 // Abas da página da OLT (leitura; ?atualizar=1 lê de novo sem o cache curto)
 const forcar = (req) => new URL(req.url, "http://x").searchParams.get("atualizar") === "1";
 api.get("/api/olts/:id/slots", async (req, res) => res.json(await oltdetalhe.slots(req.params.id, forcar(req))));
@@ -852,7 +880,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Upload de foto precisa de corpo maior que o padrão de 100 KB
-    req.body = await readJson(req, /^\/api\/models\/[^/]+\/image$|^\/api\/marca\/logo$/.test(pathname) ? 3 * 1024 * 1024 : undefined);
+    req.body = await readJson(req, /^\/api\/(models\/[^/]+\/image|marca\/logo|olts\/[^/]+\/foto)$/.test(pathname) ? 3 * 1024 * 1024 : undefined);
     // Saúde (sem login): o atualizador confere que o portal subiu e em qual versão
     if (req.method === "GET" && pathname === "/api/saude") return res.json({ ok: true, versao: env.VERSAO, verificacao: env.VERIFICAR });
     if (req.method === "POST" && pathname === "/api/login") return auth.login(req, res);

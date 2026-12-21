@@ -14,6 +14,7 @@ const fs = require("fs");
 const path = require("path");
 const { USERS_FILE } = require("./env");
 const olts = require("./olts");
+const oltcpu = require("./oltcpu");
 const onudesde = require("./onudesde");
 const telnet = require("./telnet");
 const sinal = require("./sinal");
@@ -1101,6 +1102,7 @@ function limparOrfaos() {
   for (const obj of [db.onus, db.historico, db.coletas, db.status, db.modulos, sdb]) for (const k of Object.keys(obj)) if (fora(k)) { delete obj[k]; n++; }
   for (const k of Object.keys(hwPons)) if (fora(k)) delete hwPons[k];
   if (n) { save(); saveS(); }
+  oltcpu.limparOrfaos(ids);
   return n;
 }
 
@@ -1282,6 +1284,7 @@ async function coletar(forcar = false, ids = null) {
       // Temperatura e tempo ligada: a cada STATUS_MIN (são poucas leituras, mas abrem uma sessão Telnet a mais)
       const st = db.status[o.id];
       if (c.ok && (forcar || !st || !st.em || Date.now() - Date.parse(st.em) > (STATUS_MIN - 1) * 60000)) await lerStatus(o, c);
+      if (c.ok) await oltcpu.medir(o).catch((e) => console.error(new Date().toISOString(), `CPU da OLT ${o.descricao}: ${e.message}`));
     }
     const limite = Date.now() - DIAS * 86400000;
     for (const k of Object.keys(db.historico)) {

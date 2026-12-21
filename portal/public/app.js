@@ -2511,7 +2511,7 @@ function oltResultado(titulo, r) {
   const dlg = document.createElement("dialog");
   dlg.className = "fw-dialog";
   dlg.innerHTML = `<form method="dialog"><h2>${esc(titulo)}</h2>
-    <p>${r.ok ? `<span class="badge good">concluído</span>` : `<span class="badge bad">a OLT recusou um comando</span>`}</p>
+    <p>${r.ok ? `<span class="badge good">concluído</span>` : `<span class="badge bad">${r.motivo ? "não concluído" : "a OLT recusou um comando"}</span>${r.motivo ? ` ${esc(r.motivo)}` : ""}`}</p>
     <pre class="script">${(r.passos || []).map((p) => `<b>&gt; ${esc(p.comando)}</b>\n${esc(p.saida || "")}${p.erro ? `\n<span style="color:#ff8a8a">${esc(p.erro)}</span>` : ""}`).join("\n\n")}</pre>
     <div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
   document.body.appendChild(dlg);
@@ -2547,19 +2547,104 @@ function oltAbaDetalhes(o, r, box) {
       </tbody></table>
     </div>
     <div class="olt-lado">
-      <div class="card olt-mini">
-        <div><small>ONUs online</small><b>${c && c.ok ? `${c.online}<span>/${c.onus}</span>` : "—"}</b></div>
-        ${c && c.ok ? `<div class="muted" style="font-size:12.5px">${c.energia} sem energia · ${c.fibra} sem fibra · ${c.onus - c.online - c.energia - c.fibra} outros</div>` : c ? `<div class="olt-err">${esc(c.erro || "")}</div>` : ""}
+      <div class="card olt-foto-card">
+        <div id="olt-foto"></div>
+        <div class="olt-foto-pe">
+          <div><small>Ligada há</small><b>${s.ligadoSeg != null ? fmtLigada(s.ligadoSeg) : c && c.ligadoSeg != null ? fmtLigada(c.ligadoSeg) : "—"}</b></div>
+          <div title="${esc((s.pontos || []).map((p) => `${p.nome}: ${Math.round(p.temp)}°C`).join("\n"))}"><small>Temperatura</small><b class="olt-temp ${s.nivel || ""}">${s.temp != null ? Math.round(s.temp) + "°C" : "—"}</b></div>
+        </div>
       </div>
-      <div class="card olt-mini"><div><small>Ligada há</small><b>${s.ligadoSeg != null ? fmtLigada(s.ligadoSeg) : c && c.ligadoSeg != null ? fmtLigada(c.ligadoSeg) : "—"}</b></div></div>
-      <div class="card olt-mini"><div><small>Temperatura</small><b class="olt-temp ${s.nivel || ""}">${s.temp != null ? Math.round(s.temp) + "°C" : "—"}</b></div>
-        ${(s.pontos || []).length ? `<div class="muted" style="font-size:12px">${s.pontos.map((p) => `${esc(p.nome)}: ${Math.round(p.temp)}°C`).join("<br>")}</div>` : ""}</div>
-      <div class="card olt-mini"><div><small>Última leitura</small><b style="font-size:16px">${c ? timeAgo(c.em) : "nunca"}</b></div>
-        <div class="muted" style="font-size:12px">${c && c.via ? `via ${c.via === "snmp" ? "SNMP" : "Telnet"}` : ""}${c && c.segundos != null ? ` em ${c.segundos} s` : ""}</div>
-        ${c && (c.falhas || []).length ? `<div class="olt-err" style="font-size:12px" title="${esc(c.falhas.map((t) => fmtDate(t)).join("\n"))}">${c.falhas.length} leitura(s) com falha em 24 h</div>` : ""}
-        <button class="btn sm" data-acao="coletar" style="margin-top:8px">Ler ONUs agora</button></div>
+      <div class="card olt-cpu">
+        <div class="olt-cpu-cab"><div><small>Uso de CPU</small><b id="cpu-atual">—</b></div>
+          <select id="cpu-horas" aria-label="Período do gráfico"><option value="6">6 horas</option><option value="24" selected>24 horas</option><option value="168">7 dias</option></select></div>
+        <div id="cpu-graf"></div>
+        <div class="muted" id="cpu-info"></div>
+      </div>
+      <div class="olt-lado-2">
+        <div class="card olt-mini">
+          <div><small>ONUs online</small><b>${c && c.ok ? `${c.online}<span>/${c.onus}</span>` : "—"}</b></div>
+          ${c && c.ok ? `<div class="muted" style="font-size:12px">${c.energia} sem energia<br>${c.fibra} sem fibra<br>${c.onus - c.online - c.energia - c.fibra} outros</div>` : c ? `<div class="olt-err">${esc(c.erro || "")}</div>` : ""}
+        </div>
+        <div class="card olt-mini"><div><small>Última leitura</small><b style="font-size:16px">${c ? timeAgo(c.em) : "nunca"}</b></div>
+          <div class="muted" style="font-size:12px">${c && c.via ? `via ${c.via === "snmp" ? "SNMP" : "Telnet"}` : ""}${c && c.segundos != null ? ` em ${c.segundos} s` : ""}</div>
+          ${c && (c.falhas || []).length ? `<div class="olt-err" style="font-size:12px" title="${esc(c.falhas.map((t) => fmtDate(t)).join("\n"))}">${c.falhas.length} leitura(s) com falha em 24 h</div>` : ""}
+          <button class="btn sm" data-acao="coletar" style="margin-top:8px">Ler ONUs agora</button></div>
+      </div>
     </div></div>`;
   box.querySelectorAll("[data-acao]").forEach((b) => b.addEventListener("click", () => oltAcao(b.dataset.acao, o, r.tipos, extra)));
+  oltFoto(o);
+  $("#cpu-horas").addEventListener("change", () => oltCpu(o));
+  oltCpu(o);
+}
+
+// Foto da OLT: a própria ou, sem ela, a do modelo
+async function oltFoto(o, f) {
+  const box = $("#olt-foto"), url = `/olts/${enc(o.id)}/foto`;
+  if (!f) { try { f = await api(url); } catch { f = { url: null }; } }
+  if (!box.isConnected) return;
+  box.innerHTML = `<div class="olt-foto">${f.url ? `<img src="${esc(f.url)}" alt="Foto da OLT ${esc(o.descricao)}">` : `<label class="olt-foto-vazia" for="olt-foto-file">${OLT_ICON}<span>Inserir a foto da OLT</span></label>`}
+      ${f.url ? `<button class="btn sm photo-btn" type="button" id="olt-foto-editar">✎ Foto</button>` : ""}</div>
+    <form id="olt-foto-form" class="photo-form" hidden>
+      <label>${f.url ? "Trocar a foto" : "Foto"} (PNG, JPG ou WEBP)<input type="file" id="olt-foto-file" accept="image/png,image/jpeg,image/webp"></label>
+      <label class="olt-chk"><input type="checkbox" id="olt-foto-modelo" ${f.url && f.propria ? "" : "checked"}> Usar em todas as OLTs ${esc(o.tipoNome)}</label>
+      <div class="toolbar" style="margin:0"><button class="btn sm primary" type="submit">Salvar</button>
+        ${f.url ? `<button class="btn sm danger" type="button" id="olt-foto-tirar">Remover foto</button>` : ""}
+        <button class="btn sm" type="button" id="olt-foto-cancelar">Cancelar</button></div>
+    </form>`;
+  const form = $("#olt-foto-form"), arq = $("#olt-foto-file");
+  arq.addEventListener("change", () => { if (arq.files.length) form.hidden = false; });
+  $("#olt-foto-cancelar").addEventListener("click", () => { form.reset(); form.hidden = true; });
+  if (f.url) {
+    $("#olt-foto-editar").addEventListener("click", () => (form.hidden = !form.hidden));
+    $("#olt-foto-tirar").addEventListener("click", async () => {
+      if (!confirm(f.propria ? "Remover a foto desta OLT?" : `Esta foto é usada em todas as OLTs ${o.tipoNome}. Remover de todas?`)) return;
+      try { oltFoto(o, await api(url, { method: "DELETE", loading: "Removendo a foto…" })); } catch (e) { toast(e.message, true); }
+    });
+  }
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!arq.files[0]) return toast("Escolha a foto.", true);
+    try {
+      let dataUrl = await shrinkImage(arq.files[0], 800);
+      if (dataUrl.length > 900000) dataUrl = await shrinkImage(arq.files[0], 400); // o nginx aceita até 1 MB
+      oltFoto(o, await api(url, { method: "POST", body: { dataUrl, modelo: $("#olt-foto-modelo").checked }, loading: "Salvando a foto…" }));
+      toast("Foto da OLT salva.");
+    } catch (ex) { toast(ex.message, true); }
+  });
+}
+
+let cpuGraf = null;
+async function oltCpu(o) {
+  const horas = $("#cpu-horas").value, graf = $("#cpu-graf"), info = $("#cpu-info");
+  let d;
+  try { d = await api(`/olts/${enc(o.id)}/cpu?horas=${horas}`); } catch (e) { d = { pts: [], pontos: [], erro: e.message }; }
+  if (!graf.isConnected || $("#cpu-horas").value !== horas) return;
+  if (cpuGraf) { charts = charts.filter((c) => c !== cpuGraf); cpuGraf.destroy(); cpuGraf = null; }
+  const a = d.atual;
+  $("#cpu-atual").textContent = a ? `${Math.round(a.cpu)}%` : "—";
+  $("#cpu-atual").className = a && a.cpu >= 90 ? "bad" : a && a.cpu >= 75 ? "warn" : "";
+  info.innerHTML = [a ? `lida ${timeAgo(a.em)}${a.mem != null ? ` · memória ${Math.round(a.mem)}%` : ""}` : "",
+    d.pontos.length > 1 ? d.pontos.map((p) => `${esc(p.nome)}: ${Math.round(p.cpu)}%`).join(" · ") : "",
+    a && d.erro ? `<span class="olt-err">última tentativa falhou: ${esc(d.erro)}</span>` : ""].filter(Boolean).join("<br>");
+  if (!d.pts.length) {
+    graf.innerHTML = `<div class="olt-cpu-vazio">${esc(d.motivo || (a ? "Sem leituras neste período." : d.erro ? `Não foi possível ler: ${d.erro}` : !o.ativo ? "A consulta desta OLT está desligada." : "O gráfico começa na próxima leitura da OLT."))}</div>`;
+    return;
+  }
+  graf.innerHTML = `<div class="olt-cpu-box"><canvas aria-label="Gráfico do uso de CPU da OLT"></canvas></div>`;
+  const temMem = d.pts.some((p) => p[2] != null), semana = Number(horas) > 24;
+  const rot = (t) => new Date(t).toLocaleString("pt-BR", semana ? { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  const serie = (label, i, cor, fundo) => ({ label, data: d.pts.map((p) => p[i]), borderColor: cor, backgroundColor: fundo || cor, fill: !!fundo, borderWidth: 2, pointRadius: d.pts.length < 3 ? 3 : 0, pointHoverRadius: 4, tension: 0.25 });
+  cpuGraf = new Chart(graf.querySelector("canvas"), {
+    type: "line",
+    data: { labels: d.pts.map((p) => rot(p[0])), datasets: [serie("CPU", 1, "#1f5eff", "rgba(31,94,255,.14)"), ...(temMem ? [serie("Memória", 2, "#9aa5bd")] : [])] },
+    options: {
+      maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
+      plugins: { legend: { display: temMem, position: "bottom", labels: { boxWidth: 10, boxHeight: 2 } }, tooltip: { callbacks: { label: (x) => `${x.dataset.label}: ${x.parsed.y}%` } } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: semana ? 4 : 5, maxRotation: 0 } },
+        y: { min: 0, max: 100, grid: { color: "rgba(120,130,150,.15)" }, ticks: { stepSize: 25, callback: (v) => v + "%" } } },
+    },
+  });
+  charts.push(cpuGraf);
 }
 
 function oltAbaSlots(o, r, box) {
@@ -2663,7 +2748,7 @@ function oltAbaVlans(o, r, box) {
         <input type="search" id="vlan-q" placeholder="Filtrar por número ou descrição"></div>
       <div class="table-wrap"><table><thead><tr><th>VLAN</th><th>Descrição</th><th>Tipo</th><th>Atributo</th><th>Uplinks com a VLAN</th><th>ONUs (service-ports)</th></tr></thead>
       <tbody id="vlan-corpo"></tbody></table></div>
-      <p class="muted" style="font-size:12px;margin:10px 0 0">${d.podeCriar ? 'VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.' : `VLANs e portas lidas da configuração da OLT (${esc(d.fonte || "show running-config")}).${d.formulario === "nokia" ? " ONUs = portas de ONT na VLAN." : d.formulario === "fiberhome" ? " Linha com faixa (ex.: 100–150) = VLANs de serviço criadas na OLT; as outras linhas são as VLANs em uso, com as PONs e quantas ONUs em cada uma." : ""}`}</p>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">${d.podeCriar && d.formulario !== "fiberhome" ? 'VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.' : `VLANs e portas lidas da configuração da OLT (${esc(d.fonte || "show running-config")}).${d.formulario === "nokia" ? " ONUs = portas de ONT na VLAN." : d.formulario === "fiberhome" ? " Linha com faixa (ex.: 100–150) = VLANs de serviço criadas na OLT; as outras linhas são as VLANs em uso, com as PONs e quantas ONUs em cada uma." : ""}`}</p>
       ${oltAvisos(d.avisos)}</div>`;
     const corpo = $("#vlan-corpo");
     const filtrar = (q) => {
@@ -2769,7 +2854,72 @@ Nada muda na OLT; o Autorizar volta a usar só a configuração das ONUs já reg
   oltCarregar(box, `/olts/${enc(o.id)}/perfis`, "Carregando os perfis guardados…", desenhar);
 }
 
+// FiberHome: o portal monta os comandos com a OLT lida na hora e mostra antes de enviar
+function oltVlanFormFh(o, d, depois) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog" class="olt-form">
+    <h2>Criar VLAN na OLT ${esc(o.descricao)}</h2>
+    <div class="olt-2">
+      <label>VLAN (2 a 4085)<input name="vlan" type="number" min="2" max="4085" required></label>
+      <label>Até <span class="muted" style="font-weight:400">(só para criar uma faixa)</span><input name="ate" type="number" min="2" max="4085"></label>
+    </div>
+    <label>Nome <span class="muted" style="font-weight:400">(sem espaços, até 16 letras; ex.: CLIENTES_2)</span><input name="descricao" maxlength="16" pattern="[A-Za-z][A-Za-z0-9_]{0,15}"></label>
+    <div class="olt-consulta"><b>Uplink por onde a VLAN passa (com tag)</b>
+      ${d.uplinks.length ? d.uplinks.map((u) => `<label class="olt-chk"><input type="${d.umaUplink ? "radio" : "checkbox"}" name="uplink" value="${esc(u.fsp)}"> <code>${esc(u.nome)}</code>
+        ${u.status ? `<span class="muted">(${u.status === "up" ? "ligada" : "sem link"})</span>` : ""}</label>`).join("") : `<p class="muted">Nenhuma porta lida.</p>`}
+    </div>
+    <label class="olt-chk"><input type="checkbox" name="salvar" checked> Gravar a configuração na OLT depois (<code>save</code>)</label>
+    <p class="muted" style="font-size:12.5px;margin:4px 0 0">Na próxima tela você confere os comandos antes de enviar. A VLAN também precisa existir no equipamento ligado na uplink (switch ou roteador).</p>
+    <p id="vlan-erro" hidden><span class="badge bad">não dá para criar</span> <span></span></p>
+    <div class="fw-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Ver comandos</button></div>
+  </form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", async () => {
+    if (dlg.returnValue !== "ok") return dlg.remove();
+    const f = dlg.querySelector("form");
+    const body = { vlan: Number(f.vlan.value), ate: Number(f.ate.value) || null, descricao: f.descricao.value.trim(), salvar: f.salvar.checked,
+      uplinks: [...f.querySelectorAll('[name="uplink"]:checked')].map((x) => x.value) };
+    const url = `/olts/${enc(o.id)}/vlans`;
+    try {
+      const pl = await api(url, { method: "POST", body: { ...body, simular: true }, loading: "Conferindo as VLANs na OLT…" });
+      dlg.remove();
+      oltVlanConfirmarFh(o, body, pl, url, depois);
+    } catch (e) { // volta ao formulário com o que foi digitado
+      const p = dlg.querySelector("#vlan-erro");
+      p.lastElementChild.textContent = e.message;
+      p.hidden = false;
+      dlg.returnValue = "";
+      dlg.showModal();
+    }
+  });
+  dlg.showModal();
+}
+function oltVlanConfirmarFh(o, body, pl, url, depois) {
+  const nome = `VLAN ${body.vlan}${body.ate > body.vlan ? ` a ${body.ate}` : ""}`;
+  const dlg = document.createElement("dialog");
+  dlg.className = "fw-dialog";
+  dlg.innerHTML = `<form method="dialog"><h2>${esc(nome)} na OLT ${esc(o.descricao)}</h2>
+    <p>Uplink: <b>${esc(body.uplinks.join(", "))}</b> (com tag). Comandos que vão para a OLT:</p>
+    <pre class="script">${pl.comandos.map(esc).join("\n")}</pre>
+    ${pl.avisos.map((a) => `<p><span class="badge warn">aviso</span> ${esc(a)}</p>`).join("")}
+    <p class="muted" style="font-size:12.5px">${body.salvar ? "No fim o portal grava (<code>save</code>) e confere." : "Sem o <code>save</code>: a OLT salva sozinha uma vez por dia; antes disso, a VLAN some se ela reiniciar."}</p>
+    <div class="fw-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Enviar para a OLT</button></div></form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", async () => {
+    dlg.remove();
+    if (dlg.returnValue !== "ok") return;
+    try {
+      const res = await api(url, { method: "POST", body: { ...body, comandos: pl.comandos }, loading: `Criando a ${nome}…` });
+      oltResultado(nome, res);
+      depois();
+    } catch (e) { toast(e.message, true); }
+  });
+  dlg.showModal();
+}
+
 function oltVlanForm(o, d, depois) {
+  if (d.formulario === "fiberhome") return oltVlanFormFh(o, d, depois);
   const vsol = d.formulario === "vsol";
   const dlg = document.createElement("dialog");
   dlg.className = "fw-dialog";
