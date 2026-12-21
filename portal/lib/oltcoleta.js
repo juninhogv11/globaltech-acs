@@ -483,6 +483,27 @@ async function liberadasCianet(o, online) {
     return g ? g.lista : minhas.map((x) => ({ pon: Number(ponDoIndex(x.index, o.tipo).split("/").pop()), mac: x.mac })).filter((x) => x.pon);
   }
 }
+// Modelo (.5): lido uma vez por ONU, com GET só das online que ainda não têm, até 40 por coleta. A gerência destas OLTs é fraca
+// (a SERTAO parou de responder com varredura, 21/12/2026): nunca ler a coluna toda nem a do firmware (.6).
+const CIANET_MODELO = `${CIANET_CAD}.5`, MODELO_MS = 6 * 3600000;
+const semModelo = new Map(); // olt|mac -> hora da última tentativa sem resposta útil
+// A OLT põe "V" na frente ("VXC220-G3"); quando o que vem é só versão ("V2.8S"), fica como está
+const modeloCianet = (v) => String(v ?? "").replace(/[^\x20-\x7e]/g, "").trim().slice(0, 32).replace(/^V(?=[A-Z])/i, "");
+async function modelosCianet(o, onus) {
+  const ant = new Map(Object.values(load().onus).filter((x) => x.olt === o.id && x.mac && x.modelo).map((x) => [x.mac, x.modelo]));
+  for (const x of onus) if (ant.has(x.mac)) x.modelo = ant.get(x.mac);
+  const k = (x) => `${o.id}|${x.mac}`, agora = Date.now();
+  const alvo = onus.filter((x) => x.online && x.ref && !x.modelo && !(agora - semModelo.get(k(x)) < MODELO_MS)).slice(0, 40);
+  if (!alvo.length) return;
+  for (const x of alvo) semModelo.set(k(x), agora);
+  try {
+    const v = new Map((await olts.snmpGetLote(o.id, alvo.map((x) => `${CIANET_MODELO}.${x.ref}`))).map((vb) => [vb.oid, vb.value]));
+    for (const x of alvo) {
+      const t = v.get(`${CIANET_MODELO}.${x.ref}`), m = t && typeof t === "object" ? "" : modeloCianet(t);
+      if (m) { x.modelo = m; semModelo.delete(k(x)); }
+    }
+  } catch (e) { console.error(new Date().toISOString(), `coleta OLT ${o.descricao}: modelo das ONUs: ${e.message}`); }
+}
 async function coletarCianetSnmp(o) {
   const t = await olts.snmpColunas(o.id, [CIANET_ONLINE, CIANET_AUTORIZADOS, CIANET_MAC]);
   const onus = [], vistos = new Set();
@@ -515,6 +536,7 @@ async function coletarCianetSnmp(o) {
       onus.push({ index, mac, sn: "", online: false, estadoOlt: "offline", causa: "outro", soLista: true });
     }
   }
+  await modelosCianet(o, onus);
   return onus;
 }
 
@@ -1247,6 +1269,7 @@ async function coletar(forcar = false, ids = null) {
           const desde = desdeDe(o.id, x, (porMac && porMac.get(x.mac)) || ant, agora, jaTemDesde);
           db.onus[key] = { olt: o.id, oltNome: o.descricao, oltTipo: o.tipo, index: x.index, sn: x.sn || "", mac: x.mac || "", ...desde,
             online: x.online, estadoOlt: x.estadoOlt, causa: x.causa, motivo: x.motivo || null, rx: x.rx ?? null, visto: agora,
+            ...(x.modelo ? { modelo: x.modelo } : {}),
             ...(x.soLista ? { soLista: true } : {}), // só o cadastro: offline na lista branca da Cianet
             // RX da ONU medido na OLT e distância (só das ONUs ligadas a aparelhos do ACS; V-SOL informa a distância de todas)
             rxOlt: (x.medida && x.medida.rxOlt) ?? null, distancia: x.distancia ?? (x.medida && x.medida.dist) ?? null,
@@ -1471,7 +1494,7 @@ function listarOnus(f = {}, clienteDe = () => null) {
   let lista = Object.entries(db.onus).filter(([k]) => ativas.has(k.split("|")[0])).map(([key, x]) => {
     const estado = x.online ? "online" : x.causa === "energia" ? "energia" : x.causa === "fibra" ? "fibra" : "offline";
     return { key, olt: x.olt, oltNome: nomes[x.olt], oltTipo: x.oltTipo, index: x.index, pon: ponDoIndex(x.index, x.oltTipo),
-      sn: x.sn || "", mac: x.mac || "", descricao: x.descricao || "", endereco: x.endereco || "", estado, estadoOlt: x.estadoOlt, motivo: x.motivo,
+      sn: x.sn || "", mac: x.mac || "", modelo: x.modelo || "", descricao: x.descricao || "", endereco: x.endereco || "", estado, estadoOlt: x.estadoOlt, motivo: x.motivo,
       sinal: x.sinal ?? null, sinalLado: x.sinalLado || null, sinalEm: x.sinalEm || null, nivel: sinal.nivel(x.sinal ?? null, faixaDe(x)), faixa: faixaDe(x), distancia: x.distancia ?? null,
       visto: x.visto, desde: x.desde || null, desdeAprox: !!x.desdeAprox, autorizadaPor: x.autorizadaPor || null,
       aparelho: x.aparelho || null, cliente: clienteDe(key, x) };
@@ -1485,7 +1508,7 @@ function listarOnus(f = {}, clienteDe = () => null) {
   if (f.estado === "off") lista = lista.filter((x) => x.estado !== "online");
   else if (f.estado) lista = lista.filter((x) => x.estado === f.estado);
   if (f.sinal) lista = lista.filter((x) => x.nivel === f.sinal);
-  if (q) lista = lista.filter((x) => `${x.descricao} ${x.endereco || ""} ${x.sn} ${x.mac} ${x.index} ${x.oltNome} ${(x.aparelho || {}).cliente || ""} ${x.cliente ? `${x.cliente.nome} ${x.cliente.login} ${x.cliente.id}` : ""}`.toLowerCase().includes(q));
+  if (q) lista = lista.filter((x) => `${x.descricao} ${x.endereco || ""} ${x.sn} ${x.mac} ${x.modelo} ${x.index} ${x.oltNome} ${(x.aparelho || {}).cliente || ""} ${x.cliente ? `${x.cliente.nome} ${x.cliente.login} ${x.cliente.id}` : ""}`.toLowerCase().includes(q));
   // desde: mais novas primeiro (sem data no fim)
   const cmp = { sinal: (a, b) => (a.sinal ?? 99) - (b.sinal ?? 99), desde: (a, b) => String(b.desde || "").localeCompare(String(a.desde || "")) };
   lista.sort(cmp[f.ordem] || ((a, b) => a.oltNome.localeCompare(b.oltNome) || ordemIdx(a.index).localeCompare(ordemIdx(b.index))));

@@ -4,6 +4,11 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.21-8 — Modelo da ONU na Cianet EPON
+
+- **Lista de ONUs, OLT Cianet EPON:** o modelo da ONU aparece embaixo do MAC, e a busca também encontra por ele. Algumas ONUs informam só a versão (ex.: V2.8S) ou nada.
+- O portal lê o modelo uma vez por ONU, com ela online, para não pesar na OLT; depois ele continua aparecendo mesmo com a ONU offline.
+
 ## v2026.12.21-7 — Restaurar ONUs na FiberHome
 
 - **Restaurar ONUs na FiberHome (AN5516 RP700 e RP1200):** a cópia diária passa a guardar a posição, o serial, o tipo e a VLAN de cada ONU dessas OLTs. Se a OLT perder os cadastros, o portal avisa e recadastra em lotes, na mesma posição quando ela estiver livre, e confere cada ONU depois de gravar.
