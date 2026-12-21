@@ -2658,18 +2658,18 @@ function oltAbaVlans(o, r, box) {
   const url = `/olts/${enc(o.id)}/vlans`, msg = "Lendo as VLANs na OLT (Telnet)…";
   const desenhar = (d) => {
     if (!d.suportado) { box.innerHTML = oltNaoSuportado(d); return; }
-    box.innerHTML = `<div class="card">${oltCabAba(`VLANs <span class="olt-cnt" style="color:var(--muted)">${d.vlans.length}</span>`, d)}
+    box.innerHTML = `<div class="card">${oltCabAba(`VLANs <span class="olt-cnt" style="color:var(--muted)">${d.contagem ?? d.vlans.length}</span>`, d)}
       <div class="toolbar">${d.podeCriar ? `<button class="btn primary" id="vlan-nova">+ Criar VLAN</button>` : `<span class="muted" style="align-self:center">Criar VLAN ainda não é feito pelo portal neste modelo.</span>`}
         <input type="search" id="vlan-q" placeholder="Filtrar por número ou descrição"></div>
       <div class="table-wrap"><table><thead><tr><th>VLAN</th><th>Descrição</th><th>Tipo</th><th>Atributo</th><th>Uplinks com a VLAN</th><th>ONUs (service-ports)</th></tr></thead>
       <tbody id="vlan-corpo"></tbody></table></div>
-      <p class="muted" style="font-size:12px;margin:10px 0 0">${d.podeCriar ? 'VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.' : `VLANs e portas lidas da configuração da OLT (${esc(d.fonte || "show running-config")}).${d.formulario === "nokia" ? " ONUs = portas de ONT na VLAN." : ""}`}</p>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">${d.podeCriar ? 'VLAN criada aqui só passa pelas uplinks marcadas no cadastro (como no "port vlan" da Huawei). ONUs = service-ports na VLAN.' : `VLANs e portas lidas da configuração da OLT (${esc(d.fonte || "show running-config")}).${d.formulario === "nokia" ? " ONUs = portas de ONT na VLAN." : d.formulario === "fiberhome" ? " Linha com faixa (ex.: 100–150) = VLANs de serviço criadas na OLT; as outras linhas são as VLANs em uso, com as PONs e quantas ONUs em cada uma." : ""}`}</p>
       ${oltAvisos(d.avisos)}</div>`;
     const corpo = $("#vlan-corpo");
     const filtrar = (q) => {
       q = q.trim().toLowerCase();
-      corpo.innerHTML = d.vlans.filter((v) => !q || String(v.vlan).includes(q) || (v.descricao || "").toLowerCase().includes(q)).map((v) => `<tr>
-        <td><b>${v.vlan}</b></td><td>${esc(v.descricao || "") || `<span class="muted">—</span>`}</td><td>${esc(v.tipo || "")}</td><td class="muted">${esc(v.atributo || "")}</td>
+      corpo.innerHTML = d.vlans.filter((v) => !q || String(v.vlan).includes(q) || (v.descricao || "").toLowerCase().includes(q) || (v.ate && Number(q) >= v.vlan && Number(q) <= v.ate)).map((v) => `<tr>
+        <td><b>${v.vlan}${v.ate > v.vlan ? `–${v.ate}` : ""}</b></td><td>${esc(v.descricao || "") || `<span class="muted">—</span>`}</td><td>${esc(v.tipo || "")}</td><td class="muted">${esc(v.atributo || "")}</td>
         <td>${v.uplinks.length ? v.uplinks.map((u) => `<code>${esc(u)}</code>`).join(" ") : `<span class="muted">nenhuma</span>`}</td>
         <td>${v.servicePorts != null ? v.servicePorts : `<span class="muted">—</span>`}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Nenhuma VLAN.</td></tr>`;
     };

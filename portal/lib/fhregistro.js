@@ -6,11 +6,11 @@
 // nela. RP1200: comandos montados pelo "list" da CLI, ainda sem teste real.
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
-const { rodar, erroDe } = require("./oltdetalhe");
+const { rodar, erroDe, vlansFhCli } = require("./oltdetalhe");
+const { linhas, lerServicos } = require("./fhcli");
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const PASTA_SERVICO = { fh_an5516: ["epononu", "qinq"], fh_an5516_rp1200: ["onu", "lan"] };
-const CMD_VLANS = { fh_an5516: "show service vlan", fh_an5516_rp1200: "show service_vlan all" };
 const MAX_ONU = 128;
 const SAVE_MS = 120000;
 // A senha física da ONU nunca aparece na tela nem no resultado
@@ -23,8 +23,6 @@ const tipoCli = (t) => String(t || "").replace(/^AN(?=\d)/i, "");
 const alvo = (o, fsp) => { const [s, p] = fsp.split("/"); return `slot ${s} ${olts.FH_CLI[o.tipo].pon} ${p}`; };
 
 // ---------- Leitores ----------
-// O paginador da OLT deixa " --     " grudado no começo da linha seguinte: sem tirar, a ONU daquela linha sumiria da lista
-const linhas = (t) => String(t || "").replace(/[\x00-\x08\x0b-\x1f]/g, "").split("\n").map((l) => l.replace(/^\s*--\s+(?=\S)/, ""));
 function lerAutorizadas(t) {
   const onts = [];
   let total = 0, soma = 0;
@@ -54,24 +52,6 @@ function lerPendentes(t) {
   }
   return out;
 }
-// "NO. SL/LI/ONU PORT ID TYPE MODE CVID COS TPID ...": "1  8 /5 /4   1    1  unica tag  1631 0 33024 ..."
-function lerServicos(t) {
-  return linhas(t).map((l) => l.match(/^\s*\d+\s+(\d+)\s*\/(\d+)\s*\/(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+(\S+)\s+(\d+)\s/)).filter(Boolean)
-    .map((m) => ({ fsp: `${m[1]}/${m[2]}`, id: Number(m[3]), porta: Number(m[4]), servico: Number(m[5]), modo: m[6], vlan: Number(m[7]) }));
-}
-// Faixas de VLAN de serviço que a OLT leva até as uplinks
-function lerFaixas(t) {
-  const out = [];
-  let ini = null;
-  for (const l of linhas(t)) {
-    const b = l.match(/begin vid\s*:\s*(\d+)/i), e = l.match(/end vid\s*:\s*(\d+)/i), r = l.match(/^\s*\d+\s+\S+\s+[a-z]+\s+(\d+)\s+(\d+)\s*$/i);
-    if (b) ini = Number(b[1]);
-    else if (e && ini != null) { out.push([ini, Number(e[1])]); ini = null; }
-    else if (r) out.push([Number(r[1]), Number(r[2])]);
-  }
-  return out;
-}
-
 // ---------- Leitura da OLT (sessão começa e termina na raiz da CLI) ----------
 async function naPasta(s, pastas, fn) {
   for (const p of pastas) await rodar(s, `cd ${p}`);
@@ -96,7 +76,7 @@ const pendentes = (o) => olts.sessaoCli(o.id, async (s) => ({ em: new Date().toI
 async function lerPon(o, s, fsp) {
   const l = await lerListas(o, s);
   const servicos = await lerServicosPon(o, s, fsp);
-  const faixas = await naPasta(s, ["vlan"], async () => lerFaixas(await rodar(s, CMD_VLANS[o.tipo])));
+  const faixas = await vlansFhCli(o, s);
   return { ...l, servicos, faixas };
 }
 const contar = (l) => Object.entries(l.reduce((c, x) => ({ ...c, [x]: (c[x] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
@@ -161,7 +141,7 @@ async function plano(o, d, s) {
     if (!id) throw bad(`A PON ${fsp} não tem posição livre.`);
     const [mais] = contar(e.servicos.map((x) => x.vlan));
     if (mais && Number(mais[0]) !== vlan) avisos.push(`A VLAN mais usada na PON ${fsp} é ${mais[0]}; você escolheu ${vlan}.`);
-    if (!e.faixas.some(([a, b]) => vlan >= a && vlan <= b)) avisos.push(`A VLAN ${vlan} não está nas VLANs de serviço desta OLT: o cliente pode ficar sem internet.`);
+    if (!e.faixas.some((x) => x.uplinks.length && vlan >= x.ini && vlan <= x.fim)) avisos.push(`A VLAN ${vlan} não passa por nenhuma uplink desta OLT: o cliente pode ficar sem internet.`);
     if (tipo !== onu.modelo) avisos.push(`A OLT identificou a ONU como ${onu.modelo}; você escolheu ${tipo}.`);
     Object.assign(etapa, { titulo: `Autorizar a ONU ${onu.sn} na OLT ${o.descricao} (PON ${fsp}, posição ${id}, VLAN ${vlan})`,
       comandos: cmdsAutorizar(o, { fsp, sn: onu.sn, id, tipo, vlan }), id });
@@ -238,4 +218,4 @@ const planoPublico = async (o, d) => {
   return { ...r, etapas: r.etapas.map(({ backup, ...e }) => ({ ...e, comandos: e.comandos.map(mascarar) })) };
 };
 
-module.exports = { suporta, pendentes, opcoes, plano: planoPublico, executar, _teste: { lerAutorizadas, lerPendentes, lerServicos, lerFaixas, cmdsAutorizar, cmdsRemover, senhaDaLista, mascarar, salvar } };
+module.exports = { suporta, pendentes, opcoes, plano: planoPublico, executar, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, senhaDaLista, mascarar, salvar } };

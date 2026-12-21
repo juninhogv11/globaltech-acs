@@ -12,6 +12,7 @@
 // (colunas, maiúsculas) e o que não reconhecem vira aviso, nunca erro da página.
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
+const fhcli = require("./fhcli");
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const num = (v) => { const m = String(v ?? "").match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
@@ -929,15 +930,87 @@ async function uplinksFh(o, r, forcar) {
     r.uplinks.push({ fsp: normFsp(nome), nome, descricao: "", admin: null, status, mtu: typeof mtu === "number" ? mtu : null,
       mbps: status === "up" && mbps > 0 ? mbps : null, tx: fhCem(c.upTx.get(i), -4000), rx: fhCem(c.upRx.get(i), -4000), temp: fhCem(c.upTemp.get(i), 0) });
   }
-  r.avisos.push(`VLANs das uplinks: ainda não lidas para ${o.tipoNome}.`);
+  r.avisos.push(olts.FH_CLI[o.tipo] ? "As VLANs de cada uplink estão na aba VLANs." : `VLANs das uplinks: ainda não lidas para ${o.tipoNome}.`);
   r.uplinks.sort((a, b) => cmpFsp(a.fsp, b.fsp));
   return r;
+}
+
+// VLANs pela CLI, na sessão aberta (raiz da CLI): faixas de serviço com as uplinks por onde passam.
+// Na RP1200 as uplinks vêm de cada porta; faixa que está na porta mas não é serviço entra com servico = false.
+async function vlansFhCli(o, s) {
+  await rodar(s, "cd vlan");
+  const novo = o.tipo === "fh_an5516_rp1200";
+  const t = await rodar(s, novo ? "show service_vlan all" : "show service vlan");
+  if (erroDe(t)) throw bad(`A OLT não aceitou o comando da ${o.tipoNome}: confira o tipo no cadastro (${erroDe(t)}).`);
+  const faixas = fhcli.lerFaixas(t).map((x) => ({ ...x, servico: true }));
+  if (novo) {
+    // Uplinks: slots 19 e 20, até 6 portas (porta inexistente não traz faixa). Sem SNMP aqui: ele espera a mesma fila desta sessão
+    for (const sl of [19, 20]) for (let p = 1; p <= 6; p++) {
+      const porta = `${sl}/${p}`;
+      for (const f of fhcli.lerPortaVlan(await rodar(s, `show port_vlan slot ${sl} port ${p}`))) {
+        const dentro = faixas.filter((x) => x.ini <= f.fim && x.fim >= f.ini);
+        if (!dentro.length) faixas.push({ nome: "", tipo: "", ini: f.ini, fim: f.fim, servico: false, uplinks: [{ porta, modo: f.modo }] });
+        else for (const x of dentro) x.uplinks.push({ porta, modo: f.modo, parte: f.ini > x.ini || f.fim < x.fim });
+      }
+    }
+  }
+  await rodar(s, "cd ..");
+  return faixas;
+}
+async function vlansFh(o, forcar) {
+  // 10 min: na RP1200 a leitura das ONUs leva ~1 s por PON (só as PONs com ONU, uma por vez, para não prender a gerência)
+  const r = await guardado(`${o.id}:vlans-fh`, 600000, forcar, () => olts.sessaoCli(o.id, async (s) => {
+    const faixas = await vlansFhCli(o, s), novo = o.tipo === "fh_an5516_rp1200", pastas = novo ? ["onu", "lan"] : ["epononu", "qinq"];
+    const pons = Object.keys(oltcoleta.onusPorPon(o.id).pons).filter((k) => /^\d+\/\d+$/.test(k)).sort(cmpFsp);
+    const alvos = novo && pons.length ? pons.map((k) => k.split("/")) : [["all", "all"]];
+    for (const p of pastas) await rodar(s, `cd ${p}`);
+    const servicos = [];
+    for (const [sl, p] of alvos) servicos.push(...fhcli.lerServicos(await rodar(s, `show onufe_service slot ${sl} ${olts.FH_CLI[o.tipo].pon} ${p} onu all`, { ms: 60000 })));
+    for (const _ of pastas) await rodar(s, "cd ..");
+    return { em: new Date().toISOString(), faixas, servicos };
+  }));
+  const usadas = new Map();
+  for (const x of r.servicos) {
+    const u = usadas.get(x.vlan) || { onus: new Set(), pons: {}, transp: 0 };
+    u.onus.add(`${x.fsp}:${x.id}`);
+    (u.pons[x.fsp] = u.pons[x.fsp] || new Set()).add(x.id);
+    if (/^tran/i.test(x.modo)) u.transp++;
+    usadas.set(x.vlan, u);
+  }
+  const nomes = (l) => l.map((u) => `${u.porta}${u.modo === "tag" ? " (tag)" : ""}${u.parte ? " (parte)" : ""}`);
+  const nasPons = (u) => `PON: ${Object.entries(u.pons).sort((a, b) => cmpFsp(a[0], b[0])).map(([k, l]) => `${k} (${l.size})`).join(", ")}`;
+  const lista = r.faixas.map((x) => {
+    const n = x.fim - x.ini + 1, dela = [...usadas].filter(([v]) => v >= x.ini && v <= x.fim);
+    return { vlan: x.ini, ate: x.fim, descricao: x.nome, tipo: n === 1 && dela.length ? nasPons(dela[0][1]) : x.tipo, atributo: `${x.servico ? "serviço" : "só na uplink"}${n > 1 ? `, ${n} VLANs` : ""}`,
+      servicePorts: new Set(dela.flatMap(([, u]) => [...u.onus])).size, uplinks: nomes(x.uplinks) };
+  });
+  const semUplink = [];
+  for (const [v, u] of usadas) {
+    const f = r.faixas.filter((x) => v >= x.ini && v <= x.fim);
+    if (!f.some((x) => x.uplinks.length)) semUplink.push(v);
+    if (f.some((x) => x.ini === x.fim)) continue;
+    lista.push({ vlan: v, descricao: "", tipo: nasPons(u), atributo: `em uso${u.transp ? `, ${u.transp} transparente(s)` : ""}`, servicePorts: u.onus.size, uplinks: nomes(f.flatMap((x) => x.uplinks)) });
+  }
+  const comServico = new Set(r.servicos.map((x) => `${x.fsp}:${x.id}`));
+  const semServico = r.servicos.length ? oltcoleta.todasOnus().map(([, x]) => x).filter((x) => x.olt === o.id && !comServico.has(x.index)).map((x) => x.index) : [];
+  const paradas = r.faixas.filter((x) => !x.uplinks.length).map((x) => `${x.nome} (${x.ini}${x.fim > x.ini ? ` a ${x.fim}` : ""})`);
+  return {
+    suportado: true, podeCriar: false, formulario: "fiberhome", em: r.em, fonte: "VLANs de serviço, portas uplink e serviço de cada ONU", contagem: usadas.size,
+    avisos: [r.faixas.length ? "" : "A OLT não listou VLANs de serviço.",
+      semUplink.length ? `VLANs usadas por ONUs que não passam por nenhuma uplink: ${semUplink.sort((a, b) => a - b).join(", ")}. Esses clientes podem estar sem internet.` : "",
+      semServico.length ? `${semServico.length} ONU(s) sem VLAN na porta LAN (podem usar VEIP ou estar sem serviço): ${semServico.slice(0, 20).join(", ")}${semServico.length > 20 ? "…" : ""}.` : "",
+      paradas.length ? `Faixas de serviço sem uplink: ${paradas.join(", ")}.` : ""].filter(Boolean),
+    uplinks: [...new Set(r.faixas.flatMap((x) => x.uplinks.map((u) => u.porta)))].sort(cmpFsp).map((p) => ({ fsp: p, nome: p, status: null })),
+    // A faixa vem antes das VLANs em uso dela
+    vlans: lista.sort((a, b) => a.vlan - b.vlan || (b.ate || 0) - (a.ate || 0)),
+  };
 }
 
 async function vlans(id, forcar) {
   const o = oltPublica(id);
   if (o.tipo === "cianet_epon" && o.temSenha) return vlansCianet(o, forcar);
   if (o.tipo === "cdata_epon" && o.temSenha) return vlansCdata(o, forcar);
+  if (olts.FH_CLI[o.tipo] && o.temSenha) return vlansFh(o, forcar);
   if (ehVsol(o) && o.temSenha) return vlansVsol(o, forcar);
   if ((o.tipo === "zte" || o.tipo === "nokia") && o.temSenha) return vlansZteNokia(o, forcar);
   if (!olts.ehHuawei(o.tipo)) return { suportado: false, motivo: `As VLANs ainda não são lidas para ${o.tipoNome}.` };
@@ -1072,5 +1145,5 @@ async function reiniciarPlaca(id, slot, usuario) {
   return { ok: !erro, placa: p.placa, passos };
 }
 
-module.exports = { slots, pons, uplinks, vlans, criarVlan, reiniciarPlaca, rodar, erroDe, lerVlanAll, lerVsolConfig, vlansDeTexto,
+module.exports = { slots, pons, uplinks, vlans, vlansFhCli, criarVlan, reiniciarPlaca, rodar, erroDe, lerVlanAll, lerVsolConfig, vlansDeTexto,
   _teste: { rodar, huaweiLer, lerVsolConfig, lerVsolInterface, lerZteVlans, lerZteBrief, lerNokiaVlans, lerCianetVlan, lerZteCard, lerNokiaSlot, vlansDeTexto, lerBoard, lerVersao, lerPortState, lerVlanAll, lerVlanConfig, lerOptica, faixas, modoPorta, expandir, normFsp, nomeCurto } };

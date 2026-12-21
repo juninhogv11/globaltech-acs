@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.21-3 — FiberHome: VLANs da OLT
+
+- **Aba VLANs:** a página da OLT FiberHome AN5516 (RP700 e RP1200) agora mostra as faixas de VLAN criadas, as uplinks por onde passam e
+  cada VLAN em uso, com as PONs e quantas ONUs. Na RP1200 a leitura pode levar uns 20 segundos.
+- A aba avisa quando uma VLAN usada por ONUs não passa por nenhuma uplink, e quais ONUs estão sem VLAN na porta LAN.
+- **Registrar ONU (FiberHome):** corrigida uma falha em que o portal podia perder uma linha da lista da OLT e parar com erro.
+  O portal também avisa quando a VLAN escolhida não passa por nenhuma uplink.
+
 ## v2026.12.21-2 — FiberHome: Registrar e Remover ONU
 
 - **Registrar ONU:** a FiberHome AN5516 (RP700 e RP1200) entrou na página. O portal lista as ONUs esperando autorização, sugere a VLAN
