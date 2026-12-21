@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.21-6 — Resync de ONU na FiberHome
+
+- **Resync na FiberHome AN5516 (RP700 e RP1200):** botão na lista de ONUs, com a ONU online. A OLT reenvia a VLAN gravada e reinicia só aquela ONU,
+  sem apagar nem alterar o cadastro; o cliente fica sem internet até ela voltar. No fim o portal confere se ela voltou e se a VLAN é a mesma.
+  Testado de verdade na RP700; na RP1200, só em simulação: confira o resultado na primeira vez.
+- **FiberHome RP700:** corrigido o aviso errado de que a OLT não confirmou o `save`, que aparecia às vezes ao autorizar, remover ou mover ONU e ao criar VLAN.
+
 ## v2026.12.21-5 — Mover ONU na FiberHome
 
 - **Mover ONU na FiberHome AN5516 (RP700 e RP1200):** na página Registrar ONU, quando a ONU que está esperando já tem cadastro em outra porta,

@@ -1,11 +1,12 @@
 "use strict";
-// Registrar/Remover/Mover ONU na FiberHome AN5516 (RP700 e RP1200) pelo Telnet. Usado só por oltregistro.js.
+// Registrar/Remover/Mover/Resync de ONU na FiberHome AN5516 (RP700 e RP1200) pelo Telnet. Usado só por oltregistro.js.
 // A ONU entra na lista de liberadas (whitelist) pelo serial, numa posição livre da PON, com 1 serviço tag na porta 1
 // (é assim em todas as ONUs conferidas das duas OLTs reais). A autorização foi testada numa RP700 em 21/12/2026: ONU online
 // em menos de 1 minuto e MAC do cliente na VLAN. "save" e remoção também testados
 // nela. RP1200: só o "save" foi testado; autorizar e remover foram montados pelo "list" da CLI.
 // Mover = Remover (só offline) + Autorizar; quem junta as duas etapas é o oltregistro.js. Mover testado na RP700 em 21/12/2026 (PON 1/6 -> 1/10): ONU online em menos
 // de 40 s. Com cadastro em outra PON e desligada lá, a ONU continua na lista das que esperam (é o que o Mover precisa).
+// Resync: não apaga nem regrava nada. A OLT reenvia à ONU a VLAN já gravada ("apply onu ... vlan") e reinicia só aquela ONU.
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const { rodar, erroDe, vlansFhCli } = require("./oltdetalhe");
@@ -16,6 +17,7 @@ const PASTA_SERVICO = { fh_an5516: ["epononu", "qinq"], fh_an5516_rp1200: ["onu"
 const MAX_ONU = 128;
 const SAVE_MS = 120000;
 const ESPERA_MS = 5000;
+const VOLTA_MS = 180000, CAIR_MS = 75000; // Resync: tempo para a ONU voltar e para ser vista caindo
 // A senha física da ONU nunca aparece na tela nem no resultado
 const mascarar = (t) => String(t || "").replace(/(\bpassword\s+)(?!null\b)\S+/gi, "$1******");
 const SN_RE = /^[A-Z0-9]{4}[0-9A-F]{8}$/i;
@@ -125,6 +127,15 @@ function cmdsRemover(o, t, senha) {
       : `set whitelist phy_addr address ${t.sn} password ${senha || "null"} action delete ${alvo(o, t.fsp)} onu ${t.id} type ${t.tipo}`,
     "cd ..", "save"];
 }
+// Só estes reiniciam UMA ONU. Na RP1200 o "reboot" da raiz reinicia a OLT: o comando só vai com slot, PON e ONU, no menu maintenance
+const REINICIAR = { fh_an5516: { pasta: "gpononu", cmd: "reset" }, fh_an5516_rp1200: { pasta: "maintenance", cmd: "reboot" } };
+const RE_REINICIAR = /^(reset|reboot) slot \d+ (link|pon) \d+ onulist \d+$/;
+function cmdsResync(o, t) {
+  const [s, n] = t.fsp.split("/"), pastas = PASTA_SERVICO[o.tipo], r = REINICIAR[o.tipo];
+  return [...pastas.map((x) => `cd ${x}`), `apply onu ${s} ${n} ${t.id} vlan`, ...pastas.map(() => "cd .."),
+    `cd ${r.pasta}`, `${r.cmd} ${alvo(o, t.fsp)} onulist ${t.id}`, "cd .."];
+}
+const resumoServicos = (l) => l.map((x) => `porta ${x.porta} serviço ${x.servico} ${x.modo} VLAN ${x.vlan}`).sort().join("; ");
 function senhaDaLista(t, onu) {
   for (const l of linhas(t)) {
     const m = l.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+([A-Z0-9]{4}[0-9A-F]{8})(?:\s+(\S+))?/i);
@@ -168,11 +179,18 @@ async function plano(o, d, s, opt = {}) {
       comandos: cmdsAutorizar(o, { fsp, sn: onu.sn, id, tipo, vlan }), id });
     return { acao: "autorizar", etapas: [etapa], avisos, onu: { fsp, id, sn: onu.sn, vlan }, ja: ja || null };
   }
-  if (d.acao !== "remover") throw bad("Ação inválida para a FiberHome.");
+  if (!["remover", "resync"].includes(d.acao)) throw bad("Ação inválida para a FiberHome.");
   const id = Number(d.id), { onts } = await lerListas(o, s, { pendentes: false });
   const t = onts.find((x) => x.fsp === fsp && x.id === id);
   if (!t) throw bad(`A ONU ${fsp}:${id} não está mais na OLT ${o.descricao} (já foi removida?). Atualize a lista.`);
-  if (!igual(t.sn, sn)) throw bad(`A posição ${fsp}:${id} agora é de outra ONU (${t.sn || "sem serial"}), não de ${sn}: nada foi removido. Atualize a lista.`);
+  if (!igual(t.sn, sn)) throw bad(`A posição ${fsp}:${id} agora é de outra ONU (${t.sn || "sem serial"}), não de ${sn}: nada foi feito. Atualize a lista.`);
+  if (d.acao === "resync") {
+    if (!t.online) throw bad(`A ONU ${fsp}:${id} está offline: o Resync só é feito com ela online.`);
+    const sv = (await lerServicosPon(o, s, fsp, id)).filter((x) => x.fsp === fsp && x.id === id);
+    if (!sv.length) throw bad(`A ONU ${fsp}:${id} não tem VLAN gravada na OLT: não há o que reenviar. Remova e autorize de novo.`);
+    Object.assign(etapa, { titulo: `Resync da ONU ${fsp}:${id} (${t.sn}) na OLT ${o.descricao}`, comandos: cmdsResync(o, t), id });
+    return { acao: "resync", reinicia: true, etapas: [etapa], avisos, onu: { fsp, id, sn: t.sn, servicos: resumoServicos(sv) } };
+  }
   const senha = o.tipo === "fh_an5516" ? await naPasta(s, [olts.FH_CLI[o.tipo].pasta], async () => senhaDaLista(await rodar(s, "show whitelist phy_addr", { ms: 60000 }), t)) : "";
   const servicos = (await lerServicosPon(o, s, fsp, id)).filter((x) => x.fsp === fsp && x.id === id);
   if (t.online && opt.offline) throw bad(`A ONU está online na OLT ${o.descricao} (${fsp}:${id}): só é removida offline.`);
@@ -190,6 +208,8 @@ async function salvar(s) {
   s.silencioMax(SAVE_MS + 10000);
   s.enviar("save");
   let t = await s.esperar(/success|\bfail|unknown command|[>#]\s*$/i, SAVE_MS);
+  // O prompt pode aparecer no meio da gravação (visto na RP700): se ela só disse que começou, continua esperando o resultado
+  if (/trying save/i.test(t) && !/success|\bfail/i.test(t)) t += await s.esperar(/success|\bfail/i, SAVE_MS);
   if (!/#\s*$/.test(t)) {
     try { t += await s.esperar(/[>#]\s*$/, 2000); }
     catch { s.enviar(""); t += await s.esperar(/[>#]\s*$/, 15000); }
@@ -199,6 +219,25 @@ async function salvar(s) {
   return txt;
 }
 const ERRO_FH = /^.*(\[\s*ERR|\berror\b|\bfail(ed|ure)?\b|can not |unknown command|invalid).*$/im;
+// Espera a ONU cair e voltar, e confere que as VLANs dela continuam as mesmas
+async function conferirResync(o, s, { fsp, id, sn, servicos }, passos) {
+  const t0 = Date.now();
+  let caiu = false, online = false, passou = 0;
+  s.silencioMax(60000);
+  for (;;) {
+    const t = (await lerListas(o, s, { pendentes: false })).onts.find((x) => x.fsp === fsp && x.id === id && igual(x.sn, sn));
+    online = !!t && t.online; caiu = caiu || !online; passou = Date.now() - t0;
+    if ((online && (caiu || passou > CAIR_MS)) || passou > VOLTA_MS) break;
+    await new Promise((r) => setTimeout(r, ESPERA_MS));
+  }
+  const seg = Math.round(passou / 1000);
+  const agora = resumoServicos((await lerServicosPon(o, s, fsp, id)).filter((x) => x.fsp === fsp && x.id === id)), igualVlan = agora === servicos;
+  passos.push({ comando: "conferir na OLT (reinício e VLAN)", saida: `${!online ? `ainda offline depois de ${seg} s` : caiu ? `reiniciou e voltou online em ${seg} s` : `online, sem ser vista caindo em ${seg} s`}; ${agora || "sem VLAN"}`,
+    erro: online && igualVlan ? null : "resultado diferente do esperado" });
+  if (!igualVlan) return { motivo: `A VLAN da ONU mudou: era "${servicos}" e agora é "${agora || "nenhuma"}".`, aviso: null };
+  if (!online) return { motivo: `A ONU reiniciou, mas não voltou online em ${seg} s. Confira na lista de ONUs em alguns minutos.`, aviso: null };
+  return { motivo: null, aviso: caiu ? null : "A OLT aceitou os comandos, mas o portal não viu a ONU cair: ela pode não ter reiniciado." };
+}
 async function executar(o, d, guardarBackup, opt = {}) {
   let pl = null, motivo = null, gravou = false, aviso = null;
   const passos = [];
@@ -209,7 +248,7 @@ async function executar(o, d, guardarBackup, opt = {}) {
       if (e.backup) guardarBackup({ acao: pl.acao, olt: o.id, oltNome: o.descricao, fsp, id, sn, config: e.backup });
       for (const c of e.comandos) {
         let saida = "", erro = null;
-        try { saida = c === "save" ? await salvar(s) : await rodar(s, c); erro = erroDe(saida) || (saida.match(ERRO_FH) || [null])[0]; }
+        try { saida = c === "save" ? await salvar(s) : await rodar(s, c, { sim: RE_REINICIAR.test(c) }); erro = erroDe(saida) || (saida.match(ERRO_FH) || [null])[0]; }
         catch (err) { if (c !== "save") throw err; erro = err.message; }
         passos.push({ comando: mascarar(c), saida: mascarar(saida.trim()), erro });
         if (!erro) { if (/ whitelist /.test(c)) gravou = true; continue; }
@@ -228,6 +267,7 @@ async function executar(o, d, guardarBackup, opt = {}) {
         if (t) motivo = "A OLT aceitou os comandos, mas a ONU continua autorizada.";
         return;
       }
+      if (pl.acao === "resync") { ({ motivo, aviso } = await conferirResync(o, s, pl.onu, passos)); return; }
       const sv = (await lerServicosPon(o, s, fsp, id)).find((x) => x.fsp === fsp && x.id === id && x.porta === 1);
       const certo = !!t && !!sv && sv.vlan === pl.onu.vlan;
       passos.push({ comando: "conferir na OLT (autorização e VLAN)", saida: `${t ? `autorizada em ${fsp}:${id}` : "não autorizada"}; VLAN ${sv ? sv.vlan : "nenhuma"}`, erro: certo ? null : "resultado diferente do esperado" });
@@ -245,4 +285,4 @@ const planoPublico = async (o, d) => {
   return { ...r, etapas: r.etapas.map(({ backup, ...e }) => ({ ...e, comandos: e.comandos.map(mascarar) })) };
 };
 
-module.exports = { salvar, ERRO_FH, suporta, pendentes, opcoes, plano: planoPublico, planoInterno, achar, mascarar, executar, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, senhaDaLista, mascarar, salvar } };
+module.exports = { salvar, ERRO_FH, suporta, pendentes, opcoes, plano: planoPublico, planoInterno, achar, mascarar, executar, _teste: { lerAutorizadas, lerPendentes, cmdsAutorizar, cmdsRemover, cmdsResync, senhaDaLista, mascarar, salvar } };

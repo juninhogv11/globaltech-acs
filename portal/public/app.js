@@ -2003,7 +2003,7 @@ const ONU_ICO = {
 const onuBarras = (nivel) => `<span class="onu-barras ${nivel}">${[1, 2, 3, 4].map((i) => `<i style="height:${i * 25}%"></i>`).join("")}</span>`;
 
 // Marcas com Resync pelo portal (lib/oltregistro.js)
-const RESYNC_TIPOS = /^(huawei_|vsol$|vsol_gpon$|zte$|nokia$)/; // V-SOL GPON: reaplica os perfis e reinicia a ONU; Nokia: "Reenviar configuração" (não apaga a ONT)
+const RESYNC_TIPOS = /^(huawei_|vsol$|vsol_gpon$|zte$|nokia$|fh_an5516)/; // FiberHome: reenvia a VLAN e reinicia a ONU; V-SOL GPON: reaplica os perfis e reinicia a ONU; Nokia: "Reenviar configuração" (não apaga a ONT)
 // Índice da ONU: "F/S/P:ID" (Huawei/ZTE), "0/1:ID" (V-SOL) ou "1/1/1/2/5" (Nokia: rack/shelf/slot/PON/ONT)
 const RESYNC_INDEX = /^\d+\/\d+(\/\d+)?:\d+$|^\d+\/\d+\/\d+\/\d+\/\d+$/;
 // Remover ONU da OLT (só administrador): Cianet/C-DATA EPON pelo MAC (só offline); as outras pela posição (online ou não)
@@ -2071,7 +2071,7 @@ async function pageOnus() {
             <td>${x.sinal != null ? `<div class="onu-sinal ${x.nivel}" title="RX ${x.sinalLado === "olt" ? `da ONU medido na OLT${x.faixa.modulo ? ` (módulo ${esc(x.faixa.modulo)})` : ""}` : "na ONU"} · limite ${x.faixa.ruim} dBm${x.sinalEm ? ` · lido ${timeAgo(x.sinalEm)}` : ""}">${onuBarras(x.nivel)}<b>${String(x.sinal).replace(".", ",")}</b><small>dBm</small></div>`
               : `<span class="muted" title="${x.estado === "online" ? "A OLT não informou o sinal desta ONU" : "ONU fora do ar"}">—</span>`}</td>
             <td class="muted" style="font-size:12px">${x.visto ? timeAgo(x.visto) : ""}</td>
-            <td class="onu-acoes">${RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}" title="${x.oltTipo === "vsol_gpon" ? "Reaplica os perfis e reinicia a ONU, sem apagá-la" : x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}${PERFIL === "admin" ? onuBotaoRemover(x) : ""}</td></tr>`;
+            <td class="onu-acoes">${RESYNC_TIPOS.test(x.oltTipo) && RESYNC_INDEX.test(x.index) ? `<button class="btn sm" data-resync="${esc(x.olt)}|${esc(x.index)}|${esc(x.sn || "")}" title="${/^fh_/.test(x.oltTipo) ? "Reenvia a VLAN à ONU e reinicia ela, sem apagá-la" : x.oltTipo === "vsol_gpon" ? "Reaplica os perfis e reinicia a ONU, sem apagá-la" : x.oltTipo === "nokia" ? "Manda para a OLT só o que falta na configuração da ONT, sem apagá-la" : "Apaga e cadastra de novo a ONU na OLT com a mesma configuração"}">${x.oltTipo === "nokia" ? "Reenviar" : "Resync"}</button>` : ""}${PERFIL === "admin" ? onuBotaoRemover(x) : ""}</td></tr>`;
         }).join("")}</tbody></table></div>
         <div class="onu-topo" style="margin-top:12px">${paginas()}</div>`
       : `<div class="empty">${c.total ? "Nenhuma ONU com esses filtros." : r.olts.length ? "Nenhuma ONU lida ainda. Clique em \"Importar de todas as OLTs\" (as OLTs também são lidas sozinhas a cada 5-20 min)." : `Nenhuma OLT cadastrada. <a href="#/olts">Cadastrar OLT</a>`}</div>`}
@@ -2106,8 +2106,8 @@ async function pageOnus() {
     regPlano({ acao: "remover", olt, fsp, id: Number(id), sn }, () => route(true));
   }));
   view.querySelectorAll("[data-resync]").forEach((b) => b.addEventListener("click", () => {
-    const [olt, index] = b.dataset.resync.split("|"), [fsp, id] = indexParaFspId(index);
-    regPlano({ acao: "resync", olt, fsp, id: Number(id) }, () => route(true));
+    const [olt, index, sn] = b.dataset.resync.split("|"), [fsp, id] = indexParaFspId(index);
+    regPlano({ acao: "resync", olt, fsp, id: Number(id), sn }, () => route(true));
   }));
   view.querySelectorAll("[data-pg]").forEach((b) => b.addEventListener("click", () => { aplicar({ pagina: Number(b.dataset.pg) }); view.scrollIntoView(); }));
   // Foco volta para a busca depois de filtrar (a página é redesenhada)
@@ -2321,14 +2321,14 @@ async function regPlano(body, depois) {
     ${(pl.avisos || []).map((a) => `<p class="reg-aviso">${esc(a)}</p>`).join("")}
     ${pl.etapas.map((e, i) => `<h3 class="reg-etapa">${pl.etapas.length > 1 ? `${i + 1}. ` : ""}${esc(e.titulo)}</h3><pre class="script">${e.comandos.map(esc).join("\n")}</pre>`).join("")}
     <p class="muted" style="font-size:12.5px">${pl.acao === "autorizar_mac" ? (pl.etapas[0] && /^(cdata_epon|cianet_lista)$/.test(pl.etapas[0].marca) ? "Os comandos acima vão pela CLI (Telnet); antes de enviar, o portal lê a OLT de novo." : "O MAC entra na lista de autorização da OLT (por SNMP).") : pl.acao === "remover_mac" ? (pl.etapas[0] && /^(cdata_epon|cianet_lista)$/.test(pl.etapas[0].marca) ? "A ONU é apagada da OLT pela CLI (só offline); a configuração dela fica guardada no servidor." : "O MAC sai da lista de autorização da OLT (por SNMP); a ONU só é removida offline.") : pl.acao === "remover" ? "A autorização da ONU é apagada da OLT (com o que for dela: service-ports, VLAN, perfis) e a OLT grava a configuração." : pl.reenviar ? "Só as linhas acima são enviadas; a ONT não é apagada nem reiniciada." : pl.reinicia ? "A ONU não é apagada: ela reinicia e o cliente fica sem conexão até ela voltar." : pl.acao === "resync" ? "A ONU é apagada e cadastrada de novo com a mesma configuração: o cliente fica sem conexão por alguns segundos." : "Antes de enviar, o portal confere de novo na OLT se a ONU continua esperando autorização."}
-      A configuração apagada fica guardada no servidor (data/onu-backups.json).</p>
+      ${pl.reinicia ? "" : "A configuração apagada fica guardada no servidor (data/onu-backups.json)."}</p>
     <div class="fw-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Executar na OLT</button></div></form>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", async () => {
     const ok = dlg.returnValue === "ok";
     dlg.remove();
     if (!ok) return;
-    if (!confirm(`${nome} agora na OLT?\n\n${pl.etapas.map((e) => "• " + e.titulo).join("\n")}\n\nOs comandos serão enviados e a configuração gravada (save).`)) return;
+    if (!confirm(`${nome} agora na OLT?\n\n${pl.etapas.map((e) => "• " + e.titulo).join("\n")}\n\n${pl.reinicia ? "A ONU reinicia e o cliente fica sem conexão até ela voltar." : "Os comandos serão enviados e a configuração gravada (save)."}`)) return;
     try {
       const r = await api("/registro/executar", { method: "POST", body, loading: `${nome}: enviando os comandos à OLT…` });
       regResultado(nome, r);
@@ -2347,7 +2347,7 @@ function regResultado(nome, r) {
       ${e.motivo ? `<p class="reg-aviso">${esc(e.motivo)}</p>` : ""}
       <details ${e.ok ? "" : "open"}><summary>Comandos e respostas da OLT (${(e.passos || []).length})</summary>
       <pre class="script">${(e.passos || []).map((p) => `<b>&gt; ${esc(p.comando)}</b>\n${esc(p.saida || "")}${p.erro ? `\n<span style="color:#ff8a8a">${esc(p.erro)}</span>` : ""}`).join("\n\n")}</pre></details>`).join("")}
-    ${r.ok && /^remover/.test(r.acao) ? `<p class="muted" style="font-size:12.5px">${r.etapas.some((e) => e.motivo) ? `A ONU sai da lista na próxima leitura da OLT (ou em "Importar desta OLT").` : "O portal leu a OLT de novo, conferiu que a ONU foi removida e já a tirou da lista."}</p>` : r.ok ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT", na página ONUs).</p>` : ""}
+    ${r.ok && /^remover/.test(r.acao) ? `<p class="muted" style="font-size:12.5px">${r.etapas.some((e) => e.motivo) ? `A ONU sai da lista na próxima leitura da OLT (ou em "Importar desta OLT").` : "O portal leu a OLT de novo, conferiu que a ONU foi removida e já a tirou da lista."}</p>` : r.ok && r.acao !== "resync" ? `<p class="muted" style="font-size:12.5px">A ONU aparece na lista de ONUs na próxima leitura da OLT (ou em "Importar desta OLT", na página ONUs).</p>` : ""}
     <div class="fw-actions"><button class="btn primary" value="ok">Fechar</button></div></form>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => dlg.remove());
