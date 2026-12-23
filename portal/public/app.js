@@ -3537,12 +3537,22 @@ function mapaIcone(e) {
   return ic;
 }
 
+// Abas da página Mapa da Rede. O editor só aparece para o administrador (salvar no mapa é só dele)
+const mapaAbas = (aba) => PERFIL === "admin" ? `<nav class="olt-abas">${[["mapa", "Mapa"], ["editor-kmz", "Editor de Mapa KMZ"]].map(([k, n]) =>
+  `<a href="#/${k}" class="${k === aba ? "on" : ""}">${n}</a>`).join("")}</nav>` : "";
+// Editor de Mapa KMZ: aplicativo separado em public/ftth (o CSS dele é global), num iframe
+async function pageEditorKmz(params) {
+  if (PERFIL !== "admin") throw new Error("Só o administrador edita o mapa.");
+  const id = params.get("camada") || "";
+  view.innerHTML = `${mapaAbas("editor-kmz")}<iframe class="card mapa-editor" title="Editor de Mapa KMZ" src="/ftth/index.html${id ? "?camada=" + enc(id) : ""}"></iframe>`;
+}
+
 async function pageMapa() {
   await carregarLeaflet();
   const [r, cli, otdrs] = await Promise.all([api("/mapa"), api("/mapa/clientes"), api("/mapa/otdr")]);
   const vis = mapaVis();
   const ligado = (k, padrao = true) => (vis[k] === undefined ? padrao : !!vis[k]);
-  view.innerHTML = `<div class="mapa-wrap">
+  view.innerHTML = `${mapaAbas("mapa")}<div class="mapa-wrap">
     <aside class="card mapa-painel">
       <div class="mapa-sec"><b>Fundo do mapa</b>
         <label><input type="radio" name="mapa-fundo" value="ruas" ${vis.fundo !== "satelite" ? "checked" : ""}> Ruas (OpenStreetMap)</label>
@@ -3594,7 +3604,7 @@ async function pageMapa() {
         pointToLayer: (f, ll) => {
           const e = c.geo.estilos[f.properties.estilo] || {};
           // Camada importada antes da v2026.12.11-4: o ícone de dentro do KMZ não foi guardado (fica o círculo até reimportar)
-          if (!/^(\/api\/mapa\/|https?:\/\/)/.test(e.icone || "")) return L.circleMarker(ll, { radius: 5, color: "#fff", weight: 1, fillColor: e.ponto || e.linha || "#1f5eff", fillOpacity: 0.95 });
+          if (!/^(\/api\/mapa\/|https?:\/\/)/.test(e.icone || "")) return L.circleMarker(ll, { radius: e.raio || 5, color: "#fff", weight: 1, fillColor: e.ponto || e.linha || "#1f5eff", fillOpacity: 0.95 });
           return L.marker(ll, { icon: mapaIcone(e) });
         },
         onEachFeature: (f, l) => {
@@ -3666,6 +3676,7 @@ async function pageMapa() {
       ${camadas.map((c) => `<li><div class="mapa-cam"><label><input type="checkbox" data-cam="${c.id}" ${ligado(c.id) ? "checked" : ""}> <b>${esc(c.nome)}</b></label>
         <span class="muted">${c.itens}</span>
         <button class="btn sm ghost" data-zoom="${c.id}" title="Aproximar">⌖</button>
+        ${PERFIL === "admin" ? `<a class="btn sm ghost" href="#/editor-kmz?camada=${c.id}" title="Abrir no Editor de Mapa KMZ">Editar</a>` : ""}
         <button class="btn sm ghost" data-ren="${c.id}" title="Renomear">✎</button>
         <button class="btn sm ghost" data-del="${c.id}" title="Apagar">✕</button></div>
         ${c.geo && c.geo.pastas.length ? `<details ${ligado("abrir/" + c.id, false) ? "open" : ""} data-abrir="${c.id}"><summary class="muted">pastas</summary><ul>${ramo(c, null)}</ul></details>` : ""}</li>`).join("")}
@@ -3910,9 +3921,20 @@ async function pageMapa() {
     if (!f) return;
     showLoading(`Importando ${f.name}…`);
     try {
-      const res = await fetch("/api/mapa/camadas?" + new URLSearchParams({ nome: f.name }), { method: "POST", headers: { "X-Requested-With": "portal", "Content-Type": "application/octet-stream" }, body: f });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || res.statusText);
+      if (!f.size) throw new Error("Arquivo vazio");
+      if (f.size > 30 * 1048576) throw new Error("Arquivo muito grande (máximo 30 MB)");
+      const enviar = async (caminho, corpo) => {
+        const res = await fetch("/api/mapa/" + caminho, { method: "POST", headers: { "X-Requested-With": "portal", "Content-Type": "application/octet-stream" }, body: corpo });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || res.statusText);
+        return d;
+      };
+      const PEDACO = 900 * 1024; // o nginx do portal aceita até 1 MB por pedido
+      for (let i = 0; i < f.size; i += PEDACO) {
+        $("#overlay-msg").textContent = `Importando ${f.name}… ${Math.round((i / f.size) * 100)}%`;
+        await enviar(`envio?inicio=${i}`, f.slice(i, i + PEDACO));
+      }
+      const d = await enviar("camadas?" + new URLSearchParams({ nome: f.name, tam: f.size }));
       marcar(d.id, true);
       toast(`"${d.nome}" importado: ${d.itens} itens.`);
       hideLoading();
@@ -3939,6 +3961,7 @@ async function pageMapa() {
 const ROUTES = {
   usuarios: ["usuarios", "Usuários", pageUsuarios],
   mapa: ["mapa", "Mapa da Rede", pageMapa],
+  "editor-kmz": ["mapa", "Mapa da Rede", pageEditorKmz],
   personalizacao: ["personalizacao", "Personalização", pagePersonalizacao],
   alertas: ["alertas", "Alertas", pageAlertas],
   conferir: ["conferir", "Conferir instalação", pageConferir],

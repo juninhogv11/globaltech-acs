@@ -4,6 +4,16 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.23 — Editor de Mapa KMZ
+
+- **Mapa da Rede, aba nova "Editor de Mapa KMZ"** (só administrador): abra uma camada importada pelo botão **Editar** e mude CTOs, caixas de emenda,
+  postes, cabos e áreas direto no portal. Também dá para começar um projeto do zero, gerar postes pelas ruas, ligar cabos aos postes e exportar KMZ.
+- **Salvar no mapa** atualiza a camada; **Salvar como nova** cria outra. O KMZ importado fica guardado: **Voltar ao original** desfaz as edições.
+- O que ainda não foi salvo fica como rascunho no navegador. Se outra pessoa salvou a mesma camada antes, o portal avisa em vez de gravar por cima.
+- Ao salvar, ícones e pastas passam para o padrão do editor. Pontos sem tipo identificado entram como Caixa de Emenda: confira antes de salvar.
+- **Importar KMZ/KML:** corrigido o erro com arquivos acima de 1 MB; agora aceita até 30 MB.
+- **Atenção:** camadas importadas antes desta versão podem abrir no editor com tipos errados. Nesse caso, importe o KMZ de novo.
+
 ## v2026.12.21-8 — Modelo da ONU na Cianet EPON
 
 - **Lista de ONUs, OLT Cianet EPON:** o modelo da ONU aparece embaixo do MAC, e a busca também encontra por ele. Algumas ONUs informam só a versão (ex.: V2.8S) ou nada.

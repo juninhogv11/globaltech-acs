@@ -711,6 +711,8 @@ tr.olt-vazio td { opacity: .55; }
 
 /* Mapa da Rede */
 .mapa-wrap { display: grid; grid-template-columns: 300px 1fr; gap: 16px; height: calc(100vh - 120px); min-height: 480px; }
+.olt-abas + .mapa-wrap { height: calc(100vh - 185px); }
+.mapa-editor { display: block; width: 100%; height: calc(100vh - 185px); min-height: 520px; padding: 0; overflow: hidden; }
 .mapa-painel { padding: 14px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
 .mapa-sec { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .mapa-sec label { cursor: pointer; }
@@ -731,6 +733,6 @@ tr.olt-vazio td { opacity: .55; }
 .mapa-otdr-item { padding: 4px 0; border-bottom: 1px solid var(--line, #e5e7eb); }
 .leaflet-popup-content { font-size: 13px; line-height: 1.4; }
 @media (max-width: 860px) {
-  .mapa-wrap { grid-template-columns: 1fr; height: auto; }
+  .mapa-wrap, .olt-abas + .mapa-wrap { grid-template-columns: 1fr; height: auto; }
   .mapa-area { height: 70vh; }
 }

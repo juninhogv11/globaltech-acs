@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- O portal manda Referrer-Policy same-origin; OpenStreetMap e Nominatim recusam pedidos sem Referer -->
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Gerador KMZ FTTH</title>
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <header id="portal">
+      <label>Camada do Mapa da Rede <select id="ptCamada"></select></label>
+      <div class="btns">
+        <button id="ptSalvar" class="primario">Salvar no mapa</button>
+        <button id="ptNova">Salvar como nova</button>
+        <button id="ptOriginal" hidden title="Desfaz todas as edições salvas e volta o KMZ importado">Voltar ao original</button>
+      </div>
+      <div id="ptStatus" class="status"></div>
+    </header>
+    <header>
+      <input id="projNome" title="Nome do projeto">
+      <div class="btns">
+        <button id="btnNovo" title="Novo projeto">Novo</button>
+        <button id="btnAbrir" title="Abrir projeto (.json)">Abrir .json</button>
+        <button id="btnSalvar" title="Baixar o projeto (.json) no computador">Baixar .json</button>
+        <button id="btnImportar" title="Importar KMZ/KML existente para o projeto">Importar KMZ</button>
+        <button id="btnKML" title="Exportar KML sem compactar">KML</button>
+        <button id="btnKMZ" class="primario">Exportar KMZ</button>
+        <input type="file" id="fileAbrir" accept=".json" hidden>
+        <input type="file" id="fileImportar" accept=".kmz,.kml" hidden>
+      </div>
+    </header>
+
+    <section>
+      <h3>Camadas <button id="btnNovaCidade" class="mini">+ Cidade</button></h3>
+      <div id="arvore"></div>
+    </section>
+
+    <section id="ferramentas">
+      <h3>Ferramentas <small id="areaAtivaNome"></small></h3>
+      <div class="grade">
+        <button data-modo="area">▱ Perímetro</button>
+        <button data-modo="ponto:olts"><i class="sw mk-quadrado" style="background:#c62828"></i> OLT</button>
+        <button data-modo="ponto:dios"><i class="sw mk-losango" style="background:#6a1b9a"></i> DIO</button>
+        <button data-modo="ponto:ceos"><i class="sw mk-triangulo" style="background:#ef6c00"></i> CEO</button>
+        <button data-modo="ponto:ctos"><i class="sw mk-circulo" style="background:#2e7d32"></i> CTO</button>
+        <button data-modo="ponto:postes"><i class="sw mk-circulo" style="background:#546e7a"></i> Poste</button>
+        <button data-modo="cabo">〰 Cabo</button>
+        <button data-modo="apagar">✕ Apagar</button>
+      </div>
+      <div id="caboOpts" class="linha-form">
+        <label>Tipo <select id="caboTipo"></select></label>
+        <label>Fibras <select id="caboFibras"></select></label>
+        <label class="chk"><input type="checkbox" id="caboSnap" checked> Ímã nos postes/caixas</label>
+      </div>
+
+      <details id="autoPostes" open>
+        <summary>Postes automáticos (perímetro urbano)</summary>
+        <div class="linha-form">
+          <label>Espaçamento (m) <input type="number" id="apEsp" value="50" min="5" step="1"></label>
+          <label>Unificar até (m) <input type="number" id="apFusao" value="12" min="0" step="1" title="Postes mais próximos que isso viram um só"></label>
+          <label>Curva a partir de (°) <input type="number" id="apAng" value="35" min="5" max="180" step="5"></label>
+          <label>Posição do poste
+            <select id="apLado">
+              <option value="norte">Calçada norte/leste</option>
+              <option value="sul">Calçada sul/oeste</option>
+              <option value="eixo">Eixo da rua</option>
+            </select>
+          </label>
+          <label>Distância do eixo (m) <input type="number" id="apAfast" value="5" min="0" step="0.5" title="Do centro da rua até o poste. Vias secundárias +1 m, primárias +2 m, rodovias +3 m."></label>
+          <label>Distribuição
+            <select id="apModo">
+              <option value="uniforme">Vãos iguais (≤ espaçamento)</option>
+              <option value="fixo">Fixo a cada espaçamento</option>
+            </select>
+          </label>
+        </div>
+        <div id="apVias" class="vias"></div>
+        <label class="chk"><input type="checkbox" id="apSubst" checked> Substituir postes gerados anteriormente</label>
+        <label class="chk"><input type="checkbox" id="apCaixas" checked> Poste em cada CTO/CEO (no ponto exato da caixa)</label>
+        <div class="status">Área sem perímetro? É criado um automático em volta das CTOs/CEOs.</div>
+        <button id="btnGerarPostes" class="primario largo">Gerar postes na área ativa</button>
+        <div id="apStatus" class="status"></div>
+      </details>
+
+      <details id="ligarCabos">
+        <summary>Ligar cabos aos postes</summary>
+        <div class="linha-form">
+          <label>Tolerância (m) <input type="number" id="lcTol" value="10" min="1" max="50" step="1"
+            title="Vértice a até essa distância vai para o poste; poste a até essa distância do cabo vira ponto de fixação"></label>
+        </div>
+        <button id="btnLigarCabos" class="primario largo">Ligar cabos da área ativa</button>
+        <div class="linha-form">
+          <label>Postes nos cabos: vão máx. (m) <input type="number" id="pcEsp" value="80" min="20" max="200" step="5"
+            title="Onde o cabo passa sem postes (ex.: estrada rural): poste nas curvas e a cada vão deste tamanho"></label>
+        </div>
+        <button id="btnPostesCabos" class="largo">Gerar postes ao longo dos cabos (área ativa)</button>
+        <div class="status">Para todas as áreas: clique na cidade na árvore. Postes nos cabos só são criados onde não há
+          poste a menos de ~36 m (trechos urbanos já cobertos não mudam); cabos Drop são ignorados.</div>
+        <div id="lcStatus" class="status"></div>
+      </details>
+    </section>
+
+    <section id="props"></section>
+    <section id="resumo"></section>
+  </aside>
+
+  <main>
+    <div id="map"></div>
+    <form id="busca">
+      <input id="buscaTxt" placeholder="Buscar cidade ou endereço...">
+      <button>Ir</button>
+    </form>
+    <div id="dica" hidden></div>
+    <div id="toast" hidden></div>
+  </main>
+
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="js/zip.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/geo.js"></script>
+  <script src="js/kml.js"></script>
+  <script src="js/postes.js"></script>
+  <script src="js/importar.js"></script>
+  <script src="js/ligar.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/portal.js"></script>
+</body>
+</html>

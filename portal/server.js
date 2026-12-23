@@ -443,10 +443,10 @@ api.delete("/api/devices/:id/pppoe", async (req, res) => {
 api.get("/api/mapa", (req, res) => res.json({ camadas: mapa.listar() }));
 api.get("/api/mapa/camadas/:id", (req, res) => sendFile(res, mapa.camada(req.params.id), 0));
 api.get("/api/mapa/camadas/:id/icones/:arq", (req, res) => sendFile(res, mapa.icone(req.params.id, req.params.arq), 86400));
-// Corpo binário (o .kmz/.kml); o nome do arquivo vem na URL
+// O .kmz/.kml chega antes, em pedaços, por /api/mapa/envio; aqui vêm o nome e o tamanho na URL
 api.post("/api/mapa/camadas", async (req, res) => {
-  const nome = new URL(req.url, "http://localhost").searchParams.get("nome");
-  const c = await mapa.importar(req, nome, req.user.user);
+  const q = new URL(req.url, "http://localhost").searchParams;
+  const c = await mapa.importar(req, q.get("nome"), q.get("tam"), req.user.user);
   console.log(new Date().toISOString(), `mapa: camada "${c.nome}" importada (${c.itens} itens) por ${req.user.user}`);
   res.json(c);
 });
@@ -455,6 +455,22 @@ api.delete("/api/mapa/camadas/:id", (req, res) => {
   const c = mapa.apagar(req.params.id);
   console.log(new Date().toISOString(), `mapa: camada "${c.nome}" apagada por ${req.user.user}`);
   res.json({ ok: true });
+});
+// Editor de Mapa KMZ (página em public/ftth, dentro de um iframe do portal)
+api.get("/api/mapa/editor/:id", (req, res) => res.json(mapa.abrirEditor(req.params.id)));
+api.post("/api/mapa/envio", async (req, res) => res.json(await mapa.receberPedaco(req, new URL(req.url, "http://localhost").searchParams.get("inicio"), req.user.user)));
+const salvarEditor = (req, res) => {
+  const q = new URL(req.url, "http://localhost").searchParams;
+  const c = mapa.salvarEditor(req.params.id || "", q.get("rev"), q.get("tam"), req.user.user);
+  console.log(new Date().toISOString(), `mapa: camada "${c.nome}" ${req.params.id ? "editada" : "criada"} no editor (${c.itens} itens) por ${req.user.user}`);
+  res.json(c);
+};
+api.post("/api/mapa/editor", salvarEditor);
+api.post("/api/mapa/editor/:id", salvarEditor);
+api.post("/api/mapa/editor/:id/original", (req, res) => {
+  const c = mapa.voltarOriginal(req.params.id);
+  console.log(new Date().toISOString(), `mapa: camada "${c.nome}" voltou ao original por ${req.user.user}`);
+  res.json(c);
 });
 api.get("/api/mapa/otdr", (req, res) => res.json(otdr.lista()));
 api.post("/api/mapa/otdr", async (req, res) => {
@@ -802,6 +818,8 @@ const server = http.createServer(async (req, res) => {
   decorate(req, res);
   res.set({ "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin" });
   const { pathname } = new URL(req.url, "http://localhost");
+  // O editor de KMZ abre num iframe do próprio portal (e só dele)
+  if (pathname.startsWith("/ftth/")) res.setHeader("X-Frame-Options", "SAMEORIGIN");
 
   try {
     // Upload do teste de velocidade: quem envia é o roteador, autorizado pelo token da URL

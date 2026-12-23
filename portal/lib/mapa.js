@@ -218,8 +218,9 @@ function lerArquivo(req, max) {
   });
 }
 
-async function importar(req, nomeArq, usuario) {
-  const buf = await lerArquivo(req, MAX_ARQUIVO);
+// tam = tamanho do arquivo já enviado em pedaços; sem ele, o arquivo vem no corpo (tela da versão anterior ainda aberta)
+async function importar(req, nomeArq, tam, usuario) {
+  const buf = tam ? concluirEnvio(tam, usuario) : await lerArquivo(req, MAX_ARQUIVO);
   if (!buf.length) throw bad("Arquivo vazio");
   const ehZip = buf.readUInt32LE(0) === 0x04034b50;
   if (!ehZip && !/^\s*(<\?xml|<kml)/i.test(buf.toString("utf8", 0, 200).replace(/^﻿/, ""))) throw bad("Envie um arquivo .kmz ou .kml");
@@ -231,9 +232,14 @@ async function importar(req, nomeArq, usuario) {
   const nome = String(nomeArq || "Rede").replace(/\.(kmz|kml)$/i, "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80) || "Rede";
   const c = { id, nome, tipo: "kml", em: new Date().toISOString(), por: usuario, itens: geo.features.length, pastas: geo.pastas.length };
   gravar(path.join(DIR, id + ".json"), geo);
+  // KML como veio (o GeoJSON do mapa perde campos e nomes de ícone): é dele que o Editor de Mapa KMZ parte
+  fs.writeFileSync(arqKml(id), zlib.gzipSync(kmz ? kmz.kml : buf), { mode: 0o600 });
   gravar(INDICE, [...indice(), c]);
   return c;
 }
+const arqKml = (id) => path.join(DIR, id + "-original.kml.gz");
+const arqOriginal = (id) => path.join(DIR, id + "-original.json");
+const arqProjeto = (id) => path.join(DIR, id + "-projeto.json");
 function camada(id) {
   if (!/^[0-9a-f]{12}$/.test(id) || !indice().some((c) => c.id === id)) throw bad("Camada não encontrada", 404);
   return path.join(DIR, id + ".json");
@@ -249,9 +255,111 @@ function apagar(id) {
   const f = camada(id), c = indice().find((x) => x.id === id);
   gravar(INDICE, indice().filter((x) => x.id !== id));
   try { fs.unlinkSync(f); } catch {}
-  for (const x of fs.readdirSync(DIR)) if (x.startsWith(id + "-i")) try { fs.unlinkSync(path.join(DIR, x)); } catch {}
+  for (const x of fs.readdirSync(DIR)) if (x.startsWith(id + "-")) try { fs.unlinkSync(path.join(DIR, x)); } catch {}
   return c;
 }
+
+// ---------- Editor de Mapa KMZ (public/ftth) ----------
+// O editor envia um .kmz com doc.kml (vira o GeoJSON do mapa, como numa importação) e projeto.json (o formato dele,
+// para abrir de novo sem perder nada). Na primeira edição o GeoJSON importado fica guardado em <id>-original.json.
+const escXml = (s) => String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const revisao = (c) => c.editadoEm || c.em;
+
+// Camada importada antes do editor existir: não há o KML original, monta um a partir do GeoJSON
+function geoParaKml(nome, geo) {
+  const cor = (hex, op = 1) => Math.round(op * 255).toString(16).padStart(2, "0") + hex.slice(5, 7) + hex.slice(3, 5) + hex.slice(1, 3);
+  const linha = (cs) => cs.map((c) => `${c[0]},${c[1]},0`).join(" ");
+  const estilos = geo.estilos.map((e, i) => `<Style id="e${i}">${e.ponto || /^https?:/.test(e.icone || "")
+    ? `<IconStyle>${e.ponto ? `<color>${cor(e.ponto)}</color>` : ""}${/^https?:/.test(e.icone || "") ? `<Icon><href>${escXml(e.icone)}</href></Icon>` : ""}</IconStyle>` : ""}${
+    e.linha ? `<LineStyle><color>${cor(e.linha, e.linhaOp)}</color><width>${e.largura || 2}</width></LineStyle>` : ""}${
+    e.area ? `<PolyStyle><color>${cor(e.area, e.areaOp)}</color></PolyStyle>` : ""}</Style>`).join("\n");
+  const geometria = (g) => g.type === "Point" ? `<Point><coordinates>${linha([g.coordinates])}</coordinates></Point>`
+    : g.type === "LineString" ? `<LineString><coordinates>${linha(g.coordinates)}</coordinates></LineString>`
+    : `<Polygon>${g.coordinates.map((r, i) => { const b = i ? "innerBoundaryIs" : "outerBoundaryIs"; return `<${b}><LinearRing><coordinates>${linha(r)}</coordinates></LinearRing></${b}>`; }).join("")}</Polygon>`;
+  const itens = new Map(), subpastas = new Map();
+  const juntar = (m, k, x) => { if (!m.has(k)) m.set(k, []); m.get(k).push(x); };
+  for (const f of geo.features) juntar(itens, f.properties.pasta, f);
+  geo.pastas.forEach((p, i) => juntar(subpastas, p.pai ?? -1, i));
+  const pasta = (i) => (itens.get(i) || []).map(({ properties: p, geometry: g }) => `<Placemark><name>${escXml(p.nome)}</name>${
+    p.desc ? `<description>${escXml(p.desc)}</description>` : ""}${p.estilo != null ? `<styleUrl>#e${p.estilo}</styleUrl>` : ""}${geometria(g)}</Placemark>`).join("\n")
+    + (subpastas.get(i) || []).map((j) => `<Folder><name>${escXml(geo.pastas[j].nome)}</name>${pasta(j)}</Folder>`).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${escXml(nome)}</name>${estilos}${pasta(-1)}</Document></kml>`;
+}
+
+function abrirEditor(id) {
+  const f = camada(id), c = indice().find((x) => x.id === id);
+  const r = { camada: { ...c, rev: revisao(c) }, projeto: lerJson(arqProjeto(id), null), kml: null };
+  if (r.projeto) return r;
+  try { r.kml = zlib.gunzipSync(fs.readFileSync(arqKml(id)), { maxOutputLength: MAX_KML }).toString("utf8"); }
+  catch { r.semKml = true; r.kml = geoParaKml(c.nome, lerJson(f, { features: [], pastas: [], estilos: [] })); }
+  return r;
+}
+
+function nomeCamada(s) { return String(s || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80); }
+// O nginx dos servidores instalados aceita até 1 MB por pedido: a importação e o editor mandam o arquivo em pedaços,
+// juntados na memória (um envio por usuário; some ao concluir ou depois de 10 min)
+const MAX_PEDACO = 900 * 1024;
+const envios = new Map();
+async function receberPedaco(req, inicio, usuario) {
+  const buf = await lerArquivo(req, MAX_PEDACO), pos = Number(inicio);
+  for (const [u, e] of envios) if (Date.now() - e.em > 600000) envios.delete(u);
+  const e = pos === 0 ? { partes: [], tam: 0 } : envios.get(usuario);
+  if (!e || e.tam !== pos) throw bad("O envio foi interrompido. Tente de novo.", 409);
+  if (pos + buf.length > MAX_ARQUIVO) { envios.delete(usuario); throw bad(`Arquivo muito grande (máximo ${MAX_ARQUIVO / 1048576} MB)`, 413); }
+  e.partes.push(buf); e.tam += buf.length; e.em = Date.now();
+  envios.set(usuario, e);
+  return { recebido: e.tam };
+}
+function concluirEnvio(tam, usuario) {
+  const e = envios.get(usuario);
+  envios.delete(usuario);
+  if (!e || e.tam !== Number(tam)) throw bad("O envio foi interrompido. Tente de novo.", 409);
+  return Buffer.concat(e.partes);
+}
+// id vazio = camada nova; rev = versão que o editor abriu (se outra pessoa salvou depois, recusa em vez de sobrescrever)
+function salvarEditor(id, rev, tam, usuario) {
+  if (id) camada(id);
+  const buf = concluirEnvio(tam, usuario);
+  if (buf.length < 22 || buf.readUInt32LE(0) !== 0x04034b50) throw bad("Projeto inválido");
+  const { kml, entradas } = abrirKmz(buf);
+  const ep = entradas.find((x) => x.nome === "projeto.json");
+  let projeto = null;
+  try { projeto = JSON.parse(extrair(buf, ep, MAX_KML).toString("utf8")); } catch {}
+  if (!projeto || !Array.isArray(projeto.cidades)) throw bad("Projeto inválido");
+  const geo = kmlParaGeo(kml);
+  // Os ícones do editor são brancos, coloridos só pelo Google Earth: no mapa do portal vira o círculo com a cor do tipo
+  for (const e of geo.estilos) { delete e.icone; if (e.escala < 0.8) e.raio = 3; }
+  const l = indice(), agora = new Date().toISOString();
+  let c = id ? l.find((x) => x.id === id) : null;
+  if (id && !c) throw bad("Camada não encontrada", 404);
+  if (c && revisao(c) !== rev) throw bad(`Esta camada foi alterada${c.editadoPor ? ` por ${c.editadoPor}` : ""} depois que você a abriu. Use "Salvar como nova" para não perder o seu trabalho.`, 409);
+  if (!c) { c = { id: crypto.randomBytes(6).toString("hex"), nome: "Rede", tipo: "kml", em: agora, por: usuario }; l.push(c); }
+  else if (!c.criadaNoEditor && !fs.existsSync(arqOriginal(c.id))) {
+    fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+    fs.copyFileSync(path.join(DIR, c.id + ".json"), arqOriginal(c.id));
+  }
+  if (!id) c.criadaNoEditor = true;
+  Object.assign(c, { nome: nomeCamada(projeto.nome) || c.nome, editadoEm: agora, editadoPor: usuario, itens: geo.features.length, pastas: geo.pastas.length });
+  gravar(arqProjeto(c.id), projeto);
+  gravar(path.join(DIR, c.id + ".json"), geo);
+  gravar(INDICE, l);
+  return { ...c, rev: revisao(c) };
+}
+// Desfaz as edições: volta o que foi importado
+function voltarOriginal(id) {
+  const f = camada(id), l = indice(), c = l.find((x) => x.id === id);
+  if (!fs.existsSync(arqOriginal(id))) throw bad("Esta camada não tem original guardado", 404);
+  const geo = lerJson(arqOriginal(id), null);
+  if (!geo) throw bad("O original guardado está ilegível", 500);
+  gravar(f, geo);
+  fs.rmSync(arqProjeto(id), { force: true });
+  fs.rmSync(arqOriginal(id), { force: true });
+  delete c.editadoPor;
+  Object.assign(c, { editadoEm: new Date().toISOString(), itens: geo.features.length, pastas: geo.pastas.length });
+  gravar(INDICE, l);
+  return c;
+}
+const listar = () => indice().map((c) => ({ ...c, temOriginal: fs.existsSync(arqOriginal(c.id)) }));
 
 // ---------- Clientes (SGP/Hubsoft) ----------
 // "lat,long" (endereco_ll do SGP) ou par de números -> [lat, lng] dentro do Brasil e arredores, senão null
@@ -429,5 +537,5 @@ function apagarClientes(oltId) {
   try { fs.unlinkSync(oltId ? arqOlt(oltId) : CLIENTES); } catch {}
 }
 
-module.exports = { listar: indice, importar, camada, icone, renomear, apagar, importarClientes, clientes, apagarClientes, lerArquivo,
-  _teste: { kmlParaGeo, abrirKmz, latLng, acharLatLng } };
+module.exports = { listar, abrirEditor, receberPedaco, salvarEditor, voltarOriginal, importar, camada, icone, renomear, apagar, importarClientes, clientes, apagarClientes, lerArquivo,
+  _teste: { geoParaKml, kmlParaGeo, abrirKmz, latLng, acharLatLng } };

@@ -1,0 +1,110 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font: 13px/1.4 system-ui, "Segoe UI", sans-serif; color: #1f2933; }
+body { display: flex; }
+
+#sidebar { width: 370px; min-width: 370px; height: 100%; overflow-y: auto; background: #f7f8fa; border-right: 1px solid #d5d9e0; }
+#sidebar section, #sidebar header { padding: 10px 12px; border-bottom: 1px solid #e3e6eb; }
+#sidebar h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #52606d; display: flex; align-items: center; gap: 6px; }
+#sidebar h3 small { text-transform: none; letter-spacing: 0; color: #2563eb; font-weight: 600; }
+#sidebar h3 .mini { margin-left: auto; }
+
+main { flex: 1; position: relative; }
+#map { position: absolute; inset: 0; }
+#map.cursor-mira { cursor: crosshair; }
+#map.cursor-mira .leaflet-interactive { cursor: crosshair; }
+
+button { font: inherit; padding: 5px 9px; border: 1px solid #c4cad3; background: #fff; border-radius: 5px; cursor: pointer; }
+button:hover { background: #eef2f7; }
+button.primario { background: #2563eb; border-color: #2563eb; color: #fff; }
+button.primario:hover { background: #1d4ed8; }
+button.ativo { background: #fde68a; border-color: #d97706; }
+button.mini { padding: 1px 6px; font-size: 12px; }
+button.largo { width: 100%; margin-top: 8px; }
+button:disabled { opacity: .5; cursor: default; }
+
+input, select { font: inherit; padding: 4px 6px; border: 1px solid #c4cad3; border-radius: 4px; background: #fff; }
+#projNome { width: 100%; font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+.btns { display: flex; flex-wrap: wrap; gap: 5px; }
+.btns .primario { margin-left: auto; }
+
+.grade { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.grade button { padding: 6px 4px; font-size: 12px; white-space: nowrap; }
+.linha-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.linha-form label { display: flex; flex-direction: column; font-size: 12px; color: #52606d; gap: 2px; }
+.linha-form input, .linha-form select { width: 100%; }
+label.chk { flex-direction: row !important; align-items: center; gap: 5px; font-size: 12px; color: #334; grid-column: span 2; }
+#caboOpts { display: none; }
+#caboOpts.visivel { display: grid; }
+
+details { margin-top: 10px; background: #fff; border: 1px solid #e3e6eb; border-radius: 6px; padding: 6px 8px; }
+summary { cursor: pointer; font-weight: 600; }
+.vias { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin: 8px 0 4px; font-size: 12px; }
+.vias label { display: flex; gap: 4px; align-items: center; }
+.status { margin-top: 6px; font-size: 12px; color: #52606d; white-space: pre-line; }
+.status.erro { color: #b91c1c; }
+
+/* Árvore de camadas */
+#arvore .vazio { color: #7b8794; font-style: italic; }
+.no-linha { display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 4px; }
+.no-linha:hover { background: #eef2f7; }
+.no-linha .nome { flex: 1; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.no-linha .acoes { display: none; gap: 2px; }
+.no-linha:hover .acoes { display: flex; }
+.no-linha .acoes button { padding: 0 5px; font-size: 11px; }
+.no-linha .tog { width: 14px; cursor: pointer; color: #7b8794; user-select: none; }
+.no-linha .cnt { color: #7b8794; font-size: 12px; }
+.no-cidade > .no-linha .nome { font-weight: 700; }
+.no-area > .no-linha.ativa { background: #dbeafe; }
+.no-area > .no-linha.ativa .nome { font-weight: 700; color: #1d4ed8; }
+.no-linha.sel { outline: 1px solid #2563eb; }
+.filhos { margin-left: 16px; }
+.sw { display: inline-block; width: 11px; height: 11px; vertical-align: -1px; }
+.sw.linha { height: 4px; vertical-align: 3px; border-radius: 2px; }
+
+/* Propriedades */
+#props:empty, #resumo:empty { display: none; }
+#props table, #resumo table { width: 100%; border-collapse: collapse; }
+#props td { padding: 3px 0; vertical-align: middle; }
+#props td:first-child { color: #52606d; width: 40%; font-size: 12px; }
+#props input, #props select { width: 100%; }
+#props .acoes-prop { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
+#resumo td { padding: 2px 0; }
+#resumo td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Marcadores do mapa */
+.mk { background: none; border: none; }
+.mk > div, i.sw[class*="mk-"] { box-shadow: 0 0 0 1.5px #fff, 0 1px 3px rgba(0,0,0,.5); }
+.mk-quadrado { width: 14px; height: 14px; }
+.mk-losango { width: 12px; height: 12px; transform: rotate(45deg); margin: 1px; }
+.mk-circulo { width: 14px; height: 14px; border-radius: 50%; }
+.mk-triangulo { width: 16px; height: 14px; clip-path: polygon(50% 0, 100% 100%, 0 100%); box-shadow: none !important; }
+i.sw.mk-quadrado, i.sw.mk-circulo { width: 11px; height: 11px; }
+i.sw.mk-losango { width: 9px; height: 9px; }
+i.sw.mk-triangulo { width: 12px; height: 11px; }
+.mk.sel > div { outline: 3px solid #facc15; outline-offset: 2px; }
+.rotulo { background: rgba(255,255,255,.85); border: none; box-shadow: none; padding: 0 3px; font-size: 11px; font-weight: 600; }
+.rotulo::before { display: none; }
+
+/* Busca, dica e toast */
+#busca { position: absolute; top: 10px; left: 55px; z-index: 1000; display: flex; gap: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.3); border-radius: 5px; }
+#busca input { width: 280px; border: none; padding: 7px 10px; border-radius: 5px 0 0 5px; }
+#busca button { border: none; border-radius: 0 5px 5px 0; }
+#dica { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 1000; background: rgba(17,24,39,.9); color: #fff; padding: 8px 14px; border-radius: 6px; max-width: 80%; text-align: center; }
+#dica button { margin-left: 8px; padding: 2px 8px; }
+#toast { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); z-index: 1001; background: #1f2933; color: #fff; padding: 8px 14px; border-radius: 6px; }
+#toast.erro { background: #b91c1c; }
+
+/* Portal: camada do Mapa da Rede em edição */
+#portal { background: #e8efff; }
+#portal label { display: block; font-size: 12px; color: #52606d; margin-bottom: 6px; }
+#portal select { width: 100%; font-weight: 600; }
+#portal .btns .primario { margin-left: 0; }
+/* O quadro do portal é mais estreito que uma tela inteira */
+main { min-width: 0; overflow: hidden; }
+#busca { max-width: calc(100% - 120px); }
+#busca input { flex: 1; min-width: 0; }
+@media (max-width: 1000px) { #sidebar { width: 310px; min-width: 310px; } }
+@media (max-width: 700px) {
+  body { flex-direction: column-reverse; }
+  #sidebar { width: 100%; min-width: 0; height: 50%; border-right: 0; }
+}
