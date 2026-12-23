@@ -111,6 +111,7 @@ main { min-width: 0; overflow: hidden; }
 
 /* Vértices do cabo ou da área selecionada */
 .vertice { background: #facc15; border: 2px solid #1f2933; border-radius: 50%; cursor: move; }
+.vertice.ponta { background: #16a34a; border-color: #fff; color: #fff; font: 700 14px/13px system-ui, sans-serif; text-align: center; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
 .vertice.meio { background: #fff; border-color: #64748b; opacity: .8; }
 #dicaVertices { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 999; background: rgba(17,24,39,.85); color: #fff; padding: 6px 12px; border-radius: 6px; font-size: 12px; max-width: 80%; text-align: center; }
 
@@ -121,3 +122,4 @@ main { min-width: 0; overflow: hidden; }
 #ptEscolha button { display: flex; justify-content: space-between; gap: 12px; width: 100%; margin-top: 8px; padding: 10px 12px; text-align: left; }
 #ptEscolha button span { color: #52606d; white-space: nowrap; }
 #ptEscolha button b { overflow-wrap: anywhere; }
+#dica, #dicaVertices { width: max-content; }

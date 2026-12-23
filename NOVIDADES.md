@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.23-3 — Editor de Mapa KMZ: aumentar um cabo
+
+- **Continuar um cabo existente:** clique no cabo e depois na ponta verde (+), marque o caminho novo no mapa e conclua com duplo clique ou Enter.
+  O trecho entra no mesmo cabo, e o editor mostra quantos metros foram acrescentados. Também pelos botões **Continuar do início** e **Continuar do fim**.
+- Se o trecho terminar numa caixa, CTO, DIO ou OLT, ela é preenchida como origem ou destino do cabo.
+
 ## v2026.12.23-2 — Editor de Mapa KMZ: abrir o importado e mudar o traçado
 
 - **Escolha do KMZ:** ao entrar na aba Editor de Mapa KMZ, o portal pergunta qual KMZ importado você quer editar. Antes abria um projeto vazio.
