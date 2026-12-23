@@ -196,13 +196,24 @@ const Importar = (() => {
       }
     } else {
       const cid = novaCidade(nomeDoc);
-      for (const f of topo) {
+      const solta = novaArea(topo.length ? 'Geral' : nomeDoc);
+      // Uma pasta só, com tudo dentro (comum no Google Earth): cada subpasta dela é que vira uma área
+      let pastas = topo, acima = '';
+      while (pastas.length === 1 && filhos(pastas[0], 'Folder').length) {
+        const unica = pastas[0];
+        acima += ` ${texto(unica, 'name')}`;
+        for (const c of unica.children) {
+          if (c.localName === 'Placemark') addPlacemark(solta, c, acima, null);
+          else if (c.localName === 'Document') preencher(solta, c, `${acima} ${texto(c, 'name')}`);
+        }
+        pastas = filhos(unica, 'Folder');
+      }
+      for (const f of pastas) {
         const a = novaArea(texto(f, 'name') || 'Área');
         a.aberto = false;
-        preencher(a, f, texto(f, 'name'));
+        preencher(a, f, `${acima} ${texto(f, 'name')}`);
         cid.areas.push(a);
       }
-      const solta = novaArea(topo.length ? 'Geral' : nomeDoc);
       for (const c of raiz.children) {
         if (c.localName === 'Placemark') addPlacemark(solta, c, '', null);
         else if (c.localName === 'Document') preencher(solta, c, texto(c, 'name'));

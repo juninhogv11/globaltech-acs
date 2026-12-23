@@ -97,6 +97,19 @@ const Portal = (() => {
     if (cs.length) enquadrar(cs);
   }
 
+  // Entrou pela aba, sem camada: pergunta qual KMZ importado editar em vez de deixar um projeto vazio na tela
+  function escolher() {
+    const el = $('#ptEscolha');
+    el.innerHTML = `<div><h2>Qual KMZ você quer editar?</h2>${camadas.map(c =>
+      `<button data-id="${esc(c.id)}"><b>${esc(c.nome)}</b><span>${+c.itens} itens</span></button>`).join('')}
+      <button data-id=""><b>Começar um projeto novo</b></button></div>`;
+    el.hidden = false;
+    el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      el.hidden = true;
+      if (b.dataset.id) comEspera(() => abrir(b.dataset.id));
+    }));
+  }
+
   async function comEspera(fn) {
     if (ocupado) return;
     ocupado = true; barra();
@@ -186,13 +199,14 @@ const Portal = (() => {
     });
   });
   // O rascunho da camada que estava aberta continua guardado e é oferecido quando ela for aberta de novo
-  $('#ptCamada').addEventListener('change', e => { const id = e.target.value; comEspera(() => abrir(id)); });
+  $('#ptCamada').addEventListener('change', e => { const id = e.target.value; $('#ptEscolha').hidden = true; comEspera(() => abrir(id)); });
   window.addEventListener('beforeunload', e => { if (sujo && semRascunho) e.preventDefault(); });
 
   comEspera(async () => {
     await atualizarLista();
     const id = new URLSearchParams(location.search).get('camada') || '';
     await abrir(camadas.some(c => c.id === id) ? id : '');
+    if (!atual && !P.cidades.length && camadas.length) escolher();
   });
 
   return {

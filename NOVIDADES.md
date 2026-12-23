@@ -4,6 +4,15 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.23-2 — Editor de Mapa KMZ: abrir o importado e mudar o traçado
+
+- **Escolha do KMZ:** ao entrar na aba Editor de Mapa KMZ, o portal pergunta qual KMZ importado você quer editar. Antes abria um projeto vazio.
+- **Traçado de cabos e áreas:** clique no cabo (ou escolha a área) e os pontos aparecem no mapa. Arraste para mover, arraste o ponto claro do meio para
+  criar outro e use o botão direito para apagar. Ctrl+Z desfaz.
+- **Pastas do KMZ:** quando tudo está dentro de uma pasta só, cada subpasta vira uma área. Antes ia tudo para a mesma área.
+- **Atenção:** um KMZ desse tipo já salvo pelo editor na versão anterior continua com uma área só. Para separar as pastas, use **Voltar ao original**
+  (apaga as edições feitas nele).
+
 ## v2026.12.23 — Editor de Mapa KMZ
 
 - **Mapa da Rede, aba nova "Editor de Mapa KMZ"** (só administrador): abra uma camada importada pelo botão **Editar** e mude CTOs, caixas de emenda,

@@ -108,3 +108,16 @@ main { min-width: 0; overflow: hidden; }
   body { flex-direction: column-reverse; }
   #sidebar { width: 100%; min-width: 0; height: 50%; border-right: 0; }
 }
+
+/* Vértices do cabo ou da área selecionada */
+.vertice { background: #facc15; border: 2px solid #1f2933; border-radius: 50%; cursor: move; }
+.vertice.meio { background: #fff; border-color: #64748b; opacity: .8; }
+#dicaVertices { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 999; background: rgba(17,24,39,.85); color: #fff; padding: 6px 12px; border-radius: 6px; font-size: 12px; max-width: 80%; text-align: center; }
+
+/* Entrada pela aba, sem camada escolhida */
+#ptEscolha { position: absolute; inset: 0; z-index: 1100; background: rgba(15,23,42,.45); overflow: auto; padding: 24px; }
+#ptEscolha > div { background: #fff; border-radius: 10px; padding: 18px; max-width: 460px; margin: 0 auto; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+#ptEscolha h2 { margin: 0 0 12px; font-size: 16px; }
+#ptEscolha button { display: flex; justify-content: space-between; gap: 12px; width: 100%; margin-top: 8px; padding: 10px 12px; text-align: left; }
+#ptEscolha button span { color: #52606d; white-space: nowrap; }
+#ptEscolha button b { overflow-wrap: anywhere; }
