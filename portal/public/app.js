@@ -3595,6 +3595,9 @@ async function pageMapa() {
   async function montar(c) {
     if (c.grupos) return;
     c.geo = await (await fetch(`/api/mapa/camadas/${c.id}`)).json();
+    // Cabos (linhas) ligam e desligam um a um; a chave guardada é "<camada>/f<número do item>"
+    c.linhas = [];
+    c.geo.features.forEach((f, i) => { f.id = i; });
     const porPasta = {};
     for (const f of c.geo.features) (porPasta[f.properties.pasta] = porPasta[f.properties.pasta] || []).push(f);
     c.grupos = {};
@@ -3609,6 +3612,7 @@ async function pageMapa() {
         },
         onEachFeature: (f, l) => {
           const pasta = f.properties.pasta >= 0 ? c.geo.pastas[f.properties.pasta].nome : c.nome;
+          if (f.geometry.type === "LineString") c.linhas.push({ i: f.id, k: `${c.id}/f${f.id}`, f, l, pasta: f.properties.pasta });
           l.bindPopup(`<b>${esc(f.properties.nome || "(sem nome)")}</b><div class="muted">${esc(c.nome)} › ${esc(pasta)}</div>${f.properties.desc ? `<div class="mapa-desc">${mapaTexto(f.properties.desc)}</div>` : ""}`);
         },
       });
@@ -3616,6 +3620,10 @@ async function pageMapa() {
   }
   function aplicar(c) {
     if (!c.grupos) return;
+    for (const x of c.linhas) {
+      const g = c.grupos[x.pasta];
+      if (ligado(x.k)) { if (!g.hasLayer(x.l)) g.addLayer(x.l); } else if (g.hasLayer(x.l)) g.removeLayer(x.l);
+    }
     for (const [p, g] of Object.entries(c.grupos)) {
       const on = ligado(c.id) && (Number(p) < 0 || pastaVisivel(c, Number(p)));
       if (on && !map.hasLayer(g)) g.addTo(map); else if (!on && map.hasLayer(g)) map.removeLayer(g);
@@ -3642,6 +3650,25 @@ async function pageMapa() {
   const cliRodando = () => { const t = cli.trabalho || {}; return !!((t.olt && !t.fim) || (t.fila || []).length); };
   const cliNaFila = (id) => { const t = cli.trabalho || {}; return (t.olt === id && !t.fim) || (t.fila || []).some((f) => f.olt === id); };
   const descendentes = (c, i) => c.geo.pastas.flatMap((p, j) => (p.pai === i ? [j, ...descendentes(c, j)] : []));
+  const linhasDe = (c, pastas) => c.linhas.filter((x) => pastas.includes(x.pasta));
+  const pastaLigada = (c, x) => x.pasta < 0 || ligado(`${c.id}/${x.pasta}`);
+  const marcarVarios = (ks, on) => { for (const k of ks) vis[k] = on; mapaSalvarVis(vis); };
+  const metros = (f) => f.geometry.coordinates.reduce((s, p, k, v) => (k ? s + L.latLng(v[k - 1][1], v[k - 1][0]).distanceTo([p[1], p[0]]) : 0), 0);
+  const kmTxt = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2).replace(".", ",")} km`);
+  // Destaca um cabo por cima dos outros; devolve a função que apaga o destaque
+  function destacar(f) {
+    const h = L.polyline(f.geometry.coordinates.map(([lng, lat]) => [lat, lng]), { color: "#facc15", weight: 9, opacity: 0.75, interactive: false }).addTo(map);
+    return () => map.removeLayer(h);
+  }
+  const itemCabo = (c, x) => `<li><div class="mapa-cam"><label title="${esc(x.f.properties.nome)}"><input type="checkbox" data-cabo="${x.k}" ${ligado(x.k) && pastaLigada(c, x) ? "checked" : ""}>
+    <i class="mapa-traco" style="background:${esc(estiloDe(c, x.f).color)}"></i> ${esc(x.f.properties.nome || "(sem nome)")}</label><span class="muted">${kmTxt(metros(x.f))}</span>
+    <button class="btn sm ghost" data-cabo-zoom="${x.k}" title="Mostrar este cabo no mapa">⌖</button></div></li>`;
+  function listaCabos(c, pasta) {
+    const l = linhasDe(c, [pasta]), k = `${c.id}/cabos/${pasta}`;
+    return l.length ? `<details class="mapa-cabos" ${ligado("abrir/" + k, l.length <= 20) ? "open" : ""} data-abrir="${k}"><summary class="muted">${l.length} ${l.length === 1 ? "cabo" : "cabos"}</summary><ul>${l.map((x) => itemCabo(c, x)).join("")}</ul></details>` : "";
+  }
+  const acharLinha = (k) => { const c = camadas.find((y) => y.id === k.split("/")[0]); return [c, c.linhas.find((x) => x.k === k)]; };
+
   // Caixas da árvore conforme o que está guardado; "meio marcada" quando alguma pasta de dentro está desligada
   function sincronizar(c) {
     const caixa = (k) => $(`#mapa-arvore [data-${k.includes("/") ? "pasta" : "cam"}="${k}"]`);
@@ -3653,14 +3680,18 @@ async function pageMapa() {
       const el = caixa(`${c.id}/${i}`);
       if (!el) return;
       el.checked = ligado(`${c.id}/${i}`);
-      el.indeterminate = el.checked && meio(descendentes(c, i).map((j) => `${c.id}/${j}`));
+      const ds = descendentes(c, i);
+      el.indeterminate = el.checked && meio([...ds.map((j) => `${c.id}/${j}`), ...linhasDe(c, [i, ...ds]).map((x) => x.k)]);
     });
-    if (raiz) raiz.indeterminate = raiz.checked && meio(c.geo.pastas.map((_, i) => `${c.id}/${i}`));
+    for (const x of c.linhas) { const el = $(`#mapa-arvore [data-cabo="${x.k}"]`); if (el) el.checked = ligado(x.k) && pastaLigada(c, x); }
+    if (raiz) raiz.indeterminate = raiz.checked && meio([...c.geo.pastas.map((_, i) => `${c.id}/${i}`), ...c.linhas.map((x) => x.k)]);
   }
 
   function arvore() {
-    const ramo = (c, pai) => c.geo.pastas.map((p, i) => [p, i]).filter(([p]) => p.pai === pai).map(([p, i]) =>
-      `<li><label><input type="checkbox" data-pasta="${c.id}/${i}" ${ligado(`${c.id}/${i}`) ? "checked" : ""}> ${esc(p.nome)}</label>${ramo(c, i) ? `<ul>${ramo(c, i)}</ul>` : ""}</li>`).join("");
+    const ramo = (c, pai) => c.geo.pastas.map((p, i) => [p, i]).filter(([p]) => p.pai === pai).map(([p, i]) => {
+      const dentro = ramo(c, i);
+      return `<li><label><input type="checkbox" data-pasta="${c.id}/${i}" ${ligado(`${c.id}/${i}`) ? "checked" : ""}> ${esc(p.nome)}</label>${listaCabos(c, i)}${dentro ? `<ul>${dentro}</ul>` : ""}</li>`;
+    }).join("");
     const cont = {}, porGrupo = {};
     for (const x of cli.itens) { cont[x.estado] = (cont[x.estado] || 0) + 1; porGrupo[x.grupo] = (porGrupo[x.grupo] || 0) + 1; }
     const t = cli.trabalho || {};
@@ -3679,7 +3710,7 @@ async function pageMapa() {
         ${PERFIL === "admin" ? `<a class="btn sm ghost" href="#/editor-kmz?camada=${c.id}" title="Abrir no Editor de Mapa KMZ">Editar</a>` : ""}
         <button class="btn sm ghost" data-ren="${c.id}" title="Renomear">✎</button>
         <button class="btn sm ghost" data-del="${c.id}" title="Apagar">✕</button></div>
-        ${c.geo && c.geo.pastas.length ? `<details ${ligado("abrir/" + c.id, false) ? "open" : ""} data-abrir="${c.id}"><summary class="muted">pastas</summary><ul>${ramo(c, null)}</ul></details>` : ""}</li>`).join("")}
+        ${c.geo ? listaCabos(c, -1) : ""}${c.geo && c.geo.pastas.length ? `<details ${ligado("abrir/" + c.id, false) ? "open" : ""} data-abrir="${c.id}"><summary class="muted">pastas</summary><ul>${ramo(c, null)}</ul></details>` : ""}</li>`).join("")}
       <li><div class="mapa-cam"><label><input type="checkbox" data-cam="clientes" ${ligado("clientes") ? "checked" : ""}> <b>Clientes</b></label><span class="muted">${cli.itens.length}</span></div>
         <ul>${Object.keys(MAPA_ESTADOS).filter((e) => cont[e]).map((e) => `<li><label><input type="checkbox" data-cli="${e}" ${ligado("cli/" + e) ? "checked" : ""}>
           <i class="mapa-bola" style="background:${MAPA_CORES[e]}"></i> ${MAPA_ESTADOS[e]} <span class="muted">${cont[e]}</span></label></li>`).join("")}
@@ -3694,17 +3725,36 @@ async function pageMapa() {
       marcar(x.dataset.cam, x.checked);
       if (x.dataset.cam === "clientes") return montarClientes();
       const c = camadas.find((y) => y.id === x.dataset.cam);
-      if (c.geo) c.geo.pastas.forEach((_, i) => marcar(`${c.id}/${i}`, x.checked));
+      if (c.geo) marcarVarios([...c.geo.pastas.map((_, i) => `${c.id}/${i}`), ...c.linhas.map((y) => y.k)], x.checked);
       if (x.checked && !c.grupos) { await montar(c); arvore(); }
       sincronizar(c);
       aplicar(c);
     }));
     $("#mapa-arvore").querySelectorAll("[data-pasta]").forEach((x) => x.addEventListener("change", () => {
       const [id, n] = x.dataset.pasta.split("/"), c = camadas.find((y) => y.id === id), i = Number(n);
-      for (const j of [i, ...descendentes(c, i)]) marcar(`${id}/${j}`, x.checked);
+      const ps = [i, ...descendentes(c, i)];
+      marcarVarios([...ps.map((j) => `${id}/${j}`), ...linhasDe(c, ps).map((y) => y.k)], x.checked);
       if (x.checked) { for (let p = c.geo.pastas[i].pai; p != null && p >= 0; p = c.geo.pastas[p].pai) marcar(`${id}/${p}`, true); marcar(id, true); }
       sincronizar(c);
       aplicar(c);
+    }));
+    // Um cabo só. Marcar um cabo de uma pasta desligada liga a pasta sem trazer junto os outros cabos dela
+    $("#mapa-arvore").querySelectorAll("[data-cabo]").forEach((el) => el.addEventListener("change", () => {
+      const [c, x] = acharLinha(el.dataset.cabo);
+      if (el.checked) {
+        if (!pastaLigada(c, x)) marcarVarios(linhasDe(c, [x.pasta]).map((y) => y.k), false);
+        const acima = [c.id];
+        for (let p = x.pasta; p != null && p >= 0; p = c.geo.pastas[p].pai) acima.push(`${c.id}/${p}`);
+        marcarVarios(acima, true);
+      }
+      marcar(x.k, el.checked);
+      sincronizar(c);
+      aplicar(c);
+    }));
+    $("#mapa-arvore").querySelectorAll("[data-cabo-zoom]").forEach((el) => el.addEventListener("click", () => {
+      const [, x] = acharLinha(el.dataset.caboZoom);
+      map.fitBounds(x.l.getBounds(), { padding: [30, 30] });
+      setTimeout(destacar(x.f), 4000);
     }));
     camadas.forEach(sincronizar);
     $("#mapa-arvore").querySelectorAll("[data-abrir]").forEach((x) => x.addEventListener("toggle", () => marcar("abrir/" + x.dataset.abrir, x.open)));
@@ -3817,22 +3867,45 @@ async function pageMapa() {
       });
     }
   }
-  // Clique no mapa: acha o cabo (linha visível do KMZ) mais perto, até 25 px
-  function acharCabo(ll) {
-    const alvo = map.latLngToLayerPoint(ll);
-    let melhor = null;
+  // Clique no mapa: cabos (linhas visíveis do KMZ) até 25 px, do mais perto ao mais longe. Volta mais de um quando
+  // passam praticamente no mesmo lugar (até 8 px além do mais perto)
+  function acharCabos(ll) {
+    const alvo = map.latLngToLayerPoint(ll), achados = [];
     for (const c of camadas) {
       if (!c.geo || !ligado(c.id)) continue;
       c.geo.features.forEach((f, fi) => {
-        if (f.geometry.type !== "LineString" || (f.properties.pasta >= 0 && !pastaVisivel(c, f.properties.pasta))) return;
+        let melhor = null;
+        if (f.geometry.type !== "LineString" || !ligado(`${c.id}/f${fi}`) || (f.properties.pasta >= 0 && !pastaVisivel(c, f.properties.pasta))) return;
         const ps = f.geometry.coordinates.map(([lng, lat]) => map.latLngToLayerPoint([lat, lng]));
         for (let i = 0; i < ps.length - 1; i++) {
           const q = L.LineUtil.closestPointOnSegment(alvo, ps[i], ps[i + 1]), d = q.distanceTo(alvo);
-          if (!melhor || d < melhor.d) { const seg = ps[i].distanceTo(ps[i + 1]); melhor = { d, camada: c.id, f: fi, i, t: seg ? ps[i].distanceTo(q) / seg : 0, linha: f.geometry.coordinates }; }
+          if (!melhor || d < melhor.d) { const seg = ps[i].distanceTo(ps[i + 1]); melhor = { d, camada: c.id, f: fi, i, t: seg ? ps[i].distanceTo(q) / seg : 0, linha: f.geometry.coordinates, item: f, cor: estiloDe(c, f).color,
+            onde: f.properties.pasta >= 0 ? c.geo.pastas[f.properties.pasta].nome : c.nome }; }
         }
+        if (melhor && melhor.d <= 25) achados.push(melhor);
       });
     }
-    return melhor && melhor.d <= 25 ? melhor : null;
+    achados.sort((a, b) => a.d - b.d);
+    return achados.filter((x) => x.d <= achados[0].d + 8);
+  }
+  // Vários cabos no mesmo lugar: pergunta qual. Passar o mouse destaca o cabo no mapa. null = fechou sem escolher
+  function escolherCabo(ll, cabos) {
+    return new Promise((ok) => {
+      const el = document.createElement("div");
+      el.className = "mapa-escolha";
+      el.innerHTML = `<b>Em qual cabo o OTDR foi ligado?</b>${cabos.map((x, i) => `<button class="btn sm" data-i="${i}"><i class="mapa-traco" style="background:${esc(x.cor)}"></i>
+        <span>${esc(x.item.properties.nome || "(sem nome)")}</span><span class="muted">${esc(x.onde)} · ${kmTxt(metros(x.item))}</span></button>`).join("")}`;
+      const pop = L.popup({ minWidth: 280, maxWidth: 340, maxHeight: 280, autoClose: false, closeOnClick: false }).setLatLng(ll).setContent(el);
+      let apagar = () => {}, escolhido = null;
+      el.querySelectorAll("button").forEach((b) => {
+        const x = cabos[b.dataset.i];
+        b.addEventListener("mouseenter", () => { apagar(); apagar = destacar(x.item); });
+        b.addEventListener("mouseleave", () => apagar());
+        b.addEventListener("click", () => { escolhido = x; map.closePopup(pop); });
+      });
+      pop.on("remove", () => { apagar(); ok(escolhido); });
+      pop.openOn(map);
+    });
   }
   function pararMarcacao() {
     marcando = null;
@@ -3840,12 +3913,14 @@ async function pageMapa() {
     painelOtdr();
   }
   map.getContainer().addEventListener("click", async (ev) => {
-    if (!marcando) return;
+    if (!marcando || ev.target.closest(".leaflet-popup, .leaflet-control")) return;
     ev.stopPropagation();
     map.closePopup();
-    const cabo = acharCabo(map.mouseEventToLatLng(ev));
-    if (!cabo) return toast("Clique em cima de uma linha (cabo) do KMZ.", true);
+    const ll = map.mouseEventToLatLng(ev), cabos = acharCabos(ll);
+    if (!cabos.length) return toast("Clique em cima de uma linha (cabo) do KMZ.", true);
+    const cabo = cabos.length > 1 ? await escolherCabo(ll, cabos) : cabos[0];
     const m = otdrs.find((x) => x.id === marcando);
+    if (!cabo || !m) return;
     // Sentido padrão: para o lado com mais cabo pela frente
     const pos = { linha: cabo.linha, i: cabo.i, t: cabo.t };
     const sentido = comprimento(otdrCaminho(pos, 1)) >= comprimento(otdrCaminho(pos, -1)) ? 1 : -1;

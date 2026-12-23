@@ -110,7 +110,7 @@ function renderMapa() {
       }
       if (!a.ocultar.cabos) {
         for (const cb of a.itens.cabos) {
-          if (a.ocultar['cabo_' + cb.tipo]) continue;
+          if (a.ocultar['cabo_' + cb.tipo] || cb.oculto) continue;
           const def = CABOS[cb.tipo];
           const sel = cb.id === selecionado;
           eventosElemento(L.polyline(cb.coords, {
@@ -527,6 +527,12 @@ async function gerarPostesCidade(c) {
 }
 
 // ===================== Painéis =====================
+function linhaCabo(cb) {
+  return `<div class="no-linha${selecionado === cb.id ? ' sel' : ''}"><input type="checkbox" data-acao="visCabo" data-id="${cb.id}" ${cb.oculto ? '' : 'checked'}>
+    <i class="sw linha" style="background:${cb.cor || CABOS[cb.tipo].cor}"></i><span class="nome" data-acao="sel" data-id="${cb.id}" title="${esc(cb.nome)} — clique para selecionar">${esc(cb.nome)}</span>
+    <span class="cnt">${(Geo.comprimento(cb.coords) / 1000).toFixed(2)} km</span>
+    <span class="acoes"><button data-acao="zoom" data-id="${cb.id}" title="Enquadrar">⌖</button><button data-acao="excluir" data-id="${cb.id}" title="Excluir">✕</button></span></div>`;
+}
 function renderArvore() {
   const el = $('#arvore');
   if (!P.cidades.length) {
@@ -567,8 +573,10 @@ function renderArvore() {
                 const sub = lista.filter(cb => cb.tipo === k);
                 if (!sub.length) continue;
                 const km = sub.reduce((s, cb) => s + Geo.comprimento(cb.coords), 0) / 1000;
-                h += `<div class="no-linha"><input type="checkbox" data-acao="visCamada" data-id="${a.id}" data-camada="cabo_${k}" ${a.ocultar['cabo_' + k] ? '' : 'checked'}>
+                const lista1 = a.cabosAbertos?.[k] ?? sub.length <= 20; // cabos um a um, dentro do tipo
+                h += `<div class="no-linha"><span class="tog" data-acao="abrirCabos" data-id="${a.id}" data-camada="${k}" title="Mostrar os cabos">${lista1 ? '▾' : '▸'}</span><input type="checkbox" data-acao="visCamada" data-id="${a.id}" data-camada="cabo_${k}" ${a.ocultar['cabo_' + k] ? '' : 'checked'}>
                   <i class="sw linha" style="background:${def.cor}"></i><span class="nome">${def.label}</span><span class="cnt">${sub.length} · ${km.toFixed(2)} km</span></div>`;
+                if (lista1) h += `<div class="filhos">${sub.map(linhaCabo).join('')}</div>`;
               }
               h += '</div>';
             }
@@ -596,10 +604,12 @@ $('#arvore').addEventListener('click', e => {
     case 'abrir': o.aberto = !o.aberto; salvarLocal(); renderArvore(); break;
     case 'vis': mutar(() => { o.oculto = !alvo.checked; }); break;
     case 'visCamada': mutar(() => { o.ocultar[camada] = !alvo.checked; }); break;
+    case 'visCabo': mutar(() => { o.oculto = !alvo.checked; }); break;
+    case 'abrirCabos': o.cabosAbertos = { ...o.cabosAbertos, [camada]: alvo.textContent !== '▾' }; salvarLocal(); renderArvore(); break;
     case 'sel': selecionar(id); break;
     case 'ativar': P.ativo = id; salvarLocal(); selecionar(id); renderFerramentas(); renderResumo(); break;
     case 'novaArea': criarArea(id); break;
-    case 'zoom': enquadrar(r.tipo === 'cidade' ? o.areas.flatMap(coordsDaArea) : coordsDaArea(o)); break;
+    case 'zoom': enquadrar(r.tipo === 'cabos' ? o.coords : r.tipo === 'cidade' ? o.areas.flatMap(coordsDaArea) : coordsDaArea(o)); break;
     case 'excluir': excluir(id); break;
   }
 });

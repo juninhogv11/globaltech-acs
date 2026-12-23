@@ -148,13 +148,27 @@ const Portal = (() => {
 
   async function atualizarLista() { camadas = (await fetch('/api/mapa').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })).camadas; }
 
-  // As pastas mudam de número quando a camada é regravada: esquece as que estavam escondidas no Mapa da Rede
-  function esquecerPastas(id) {
-    try {
-      const v = JSON.parse(localStorage.getItem('mapa:vis')) || {};
-      for (const k of Object.keys(v)) if (k.startsWith(id + '/')) delete v[k];
-      localStorage.setItem('mapa:vis', JSON.stringify(v));
-    } catch {}
+  // Pastas e cabos mudam de número quando a camada é regravada. O que estava escondido no Mapa da Rede é achado de novo
+  // pelo caminho de nomes; o que mudou de nome ou de pasta volta a aparecer
+  const lerVis = () => { try { return JSON.parse(localStorage.getItem('mapa:vis')) || {}; } catch { return {}; } };
+  async function numeros(id) {
+    const g = await (await fetch(`/api/mapa/camadas/${id}`)).json(), m = new Map(), vezes = {};
+    const caminho = i => (i == null || i < 0 ? '' : `${caminho(g.pastas[i].pai)}/${g.pastas[i].nome}`);
+    const por = (c, n) => { vezes[c] = (vezes[c] || 0) + 1; m.set(`${c}#${vezes[c]}`, n); };
+    g.pastas.forEach((_, i) => por('p' + caminho(i), String(i)));
+    g.features.forEach((f, i) => { if (f.geometry.type === 'LineString') por(`f${caminho(f.properties.pasta)}/${f.properties.nome}`, 'f' + i); });
+    return m;
+  }
+  async function escondidos(id) {
+    const v = lerVis();
+    if (!Object.keys(v).some(k => k.startsWith(id + '/') && !v[k])) return [];
+    try { return [...await numeros(id)].filter(([, n]) => v[`${id}/${n}`] === false).map(([c]) => c); } catch { return []; }
+  }
+  async function reaplicar(id, nomes) {
+    const v = lerVis();
+    for (const k of Object.keys(v)) if (k.startsWith(id + '/')) delete v[k];
+    try { if (nomes.length) { const m = await numeros(id); for (const c of nomes) if (m.has(c)) v[`${id}/${m.get(c)}`] = false; } } catch {}
+    try { localStorage.setItem('mapa:vis', JSON.stringify(v)); } catch {}
   }
 
   const salvar = nova => comEspera(async () => {
@@ -168,13 +182,14 @@ const Portal = (() => {
       $('#ptStatus').textContent = `Enviando… ${Math.round(i / corpo.size * 100)}%`;
       await api(`/envio?inicio=${i}`, corpo.slice(i, i + PEDACO));
     }
+    const ocultos = id ? await escondidos(id) : [];
     const c = await api(id ? `/editor/${id}?rev=${encodeURIComponent(atual.rev)}&tam=${corpo.size}` : `/editor?tam=${corpo.size}`, null);
     localStorage.removeItem(chave());
     atual = { id: c.id, rev: c.rev };
     avisoAbertura = '';
     sujo = JSON.stringify(P) !== enviado; // mexeu enquanto enviava
     salvarLocal();
-    esquecerPastas(c.id);
+    await reaplicar(c.id, ocultos);
     endereco();
     toast(`"${c.nome}" salvo no Mapa da Rede: ${c.itens} itens`);
     await atualizarLista();
@@ -192,7 +207,7 @@ const Portal = (() => {
     comEspera(async () => {
       await api(`/editor/${atual.id}/original`, null);
       localStorage.removeItem(chave());
-      esquecerPastas(atual.id);
+      await reaplicar(atual.id, []);
       await atualizarLista();
       await abrir(atual.id);
       toast('Camada de volta ao original');

@@ -123,3 +123,7 @@ main { min-width: 0; overflow: hidden; }
 #ptEscolha button span { color: #52606d; white-space: nowrap; }
 #ptEscolha button b { overflow-wrap: anywhere; }
 #dica, #dicaVertices { width: max-content; }
+
+.escolha-cabo { display: flex; flex-direction: column; gap: 5px; }
+.escolha-cabo button { display: flex; align-items: center; gap: 7px; text-align: left; }
+.escolha-cabo small { margin-left: auto; color: #52606d; }

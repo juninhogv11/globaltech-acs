@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.23-4 — Mapa da Rede: cabos um a um
+
+- **Aba Mapa:** cada cabo do KMZ aparece na lista com nome, cor e tamanho, e pode ser escondido sozinho. O botão ⌖ mostra onde ele passa.
+- **OTDR:** quando há mais de um cabo no ponto clicado, o portal pergunta em qual deles o OTDR foi ligado.
+- **Editor de Mapa KMZ:** os cabos também aparecem um a um; clique no nome para selecionar. Ao clicar onde passam vários cabos, o editor pergunta qual.
+- Ao salvar no editor, o que estava escondido na aba Mapa continua escondido.
+- Correção: as mensagens do portal ficavam atrás do mapa.
+
 ## v2026.12.23-3 — Editor de Mapa KMZ: aumentar um cabo
 
 - **Continuar um cabo existente:** clique no cabo e depois na ponta verde (+), marque o caminho novo no mapa e conclua com duplo clique ou Enter.

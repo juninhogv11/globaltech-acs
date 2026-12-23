@@ -11,7 +11,7 @@ const Vertices = (() => {
   function alvos() {
     const r = IDX.get(selecionado);
     if (!r || modo || r.cidade?.oculto || (r.area || r.obj).oculto) return [];
-    if (r.tipo === 'cabos') return r.area.ocultar.cabos || r.area.ocultar['cabo_' + r.obj.tipo] ? [] : [{ pts: r.obj.coords, min: 2, cabo: r.obj }];
+    if (r.tipo === 'cabos') return r.obj.oculto || r.area.ocultar.cabos || r.area.ocultar['cabo_' + r.obj.tipo] ? [] : [{ pts: r.obj.coords, min: 2, cabo: r.obj }];
     if (r.tipo === 'area') return aneisDaArea(r.obj).map(pts => ({ pts, fechado: true, min: 3 }));
     return [];
   }
