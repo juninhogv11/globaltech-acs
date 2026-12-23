@@ -111,6 +111,11 @@ const Vertices = (() => {
       b.addEventListener('click', () => continuar(r.obj, inicio));
       $('#props .acoes-prop').prepend(b);
     }
+    const p = document.createElement('button');
+    p.textContent = 'Gerar postes neste cabo';
+    p.title = 'Usa o vão máximo de "Ligar cabos aos postes"';
+    p.addEventListener('click', () => postesNosCabos(r.cidade, [r.area], r.obj));
+    $('#props .acoes-prop').prepend(p);
   };
 
   const renderApp = renderMapa;

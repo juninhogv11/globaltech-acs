@@ -4,6 +4,12 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.23-5 — Editor de Mapa KMZ: postes em um cabo só
+
+- **Gerar postes neste cabo:** botão novo ao selecionar um cabo. Cria postes só nele, sem mudar o traçado nem mexer nos outros cabos.
+- **Gerar postes ao longo dos cabos** agora deixa de fora os cabos escondidos e avisa quantos foram.
+- O botão "Gerar postes na área ativa" passou a se chamar **Gerar postes nas ruas da área**, que é o que ele faz.
+
 ## v2026.12.23-4 — Mapa da Rede: cabos um a um
 
 - **Aba Mapa:** cada cabo do KMZ aparece na lista com nome, cor e tamanho, e pode ser escondido sozinho. O botão ⌖ mostra onde ele passa.

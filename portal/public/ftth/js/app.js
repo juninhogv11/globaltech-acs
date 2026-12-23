@@ -448,15 +448,18 @@ function ligarCabos(cidade, areas) {
   toast(`${r.ligados} cabos ligados aos postes`);
 }
 
-// Postes ao longo dos cabos (onde não há postes) e religação dos cabos
-function postesNosCabos(cidade, areas) {
+const caboEscondido = (a, cb) => !!(cb.oculto || a.oculto || a.ocultar.cabos || a.ocultar['cabo_' + cb.tipo]);
+
+// Postes ao longo dos cabos (onde não há postes) e religação dos cabos. Cabos escondidos ficam de fora.
+// "so": apenas este cabo. Nesse caso o traçado não muda: só os postes que já estão em cima dele são ligados
+function postesNosCabos(cidade, areas, so = null) {
   const st = $('#lcStatus');
   $('#ligarCabos').open = true;
   const esp = Math.max(20, +$('#pcEsp').value || 80);
   const tol = Math.max(1, +$('#lcTol').value || 10);
   let r, lig;
   mutar(() => {
-    r = Ligar.postesNosCabos(cidade, areas, esp, tol);
+    r = Ligar.postesNosCabos(cidade, areas, esp, tol, (a, cb) => (so ? cb === so : cb.tipo !== 'drop' && !caboEscondido(a, cb)));
     for (const [a, lista] of r.porArea) {
       let n = proximoNumero(a, 'postes');
       for (const p of lista) {
@@ -466,12 +469,19 @@ function postesNosCabos(cidade, areas) {
         });
       }
     }
-    lig = Ligar.ligar(cidade, areas, tol);
+    lig = Ligar.ligar(cidade, areas, so ? 0.5 : tol, (a, cb) => (so ? cb === so : !caboEscondido(a, cb)));
   });
   st.classList.remove('erro');
+  if (so) {
+    st.textContent = r.novos ? `${so.nome}: ${r.novos} postes criados (vão máx. ${esp} m). O traçado do cabo não mudou.\nCtrl+Z desfaz.`
+      : `${so.nome}: nenhum poste novo, o cabo já tem postes no caminho.`;
+    return toast(r.novos ? `${so.nome}: ${r.novos} postes criados` : 'Este cabo já tem postes no caminho', !r.novos);
+  }
+  const fora = areas.reduce((s, a) => s + a.itens.cabos.filter(cb => caboEscondido(a, cb)).length, 0);
   st.textContent = `${r.novos} postes criados ao longo dos cabos (vão máx. ${esp} m) em ${r.porArea.size} área(s).\n` +
     `Cabos religados: ${lig.ligados} de ${lig.cabos} (${lig.fixacoes} fixações).` +
-    (lig.semPoste ? `\n${lig.semPoste} cabos ainda sem poste (Drop ou muito curtos).` : '') + '\nCtrl+Z desfaz.';
+    (lig.semPoste ? `\n${lig.semPoste} cabos ainda sem poste (Drop ou muito curtos).` : '') +
+    (fora ? `\n${fora} cabos escondidos ficaram de fora.` : '') + '\nCtrl+Z desfaz.';
   toast(`${r.novos} postes criados ao longo dos cabos`);
 }
 

@@ -75,7 +75,7 @@ const Ligar = (() => {
   }
 
   // Liga todos os cabos das áreas informadas aos postes da cidade. Altera os cabos.
-  function ligar(cidade, areas, tol = 10) {
+  function ligar(cidade, areas, tol = 10, usar = () => true) {
     const postes = cidade.areas.flatMap(a => a.itens.postes);
     const equip = cidade.areas.flatMap(a => [...a.itens.ctos, ...a.itens.ceos, ...a.itens.dios, ...a.itens.olts]);
     const st = { cabos: 0, ligados: 0, semPoste: 0, fixacoes: 0, origens: 0 };
@@ -85,6 +85,7 @@ const Ligar = (() => {
     const gradeEq = indice(equip, pr);
     for (const a of areas) {
       for (const cb of a.itens.cabos) {
+        if (!usar(a, cb)) continue;
         st.cabos++;
         const r = ligarCabo(cb.coords, grade, pr, tol);
         cb.coords = r.coords;
@@ -105,8 +106,8 @@ const Ligar = (() => {
   //  - poste em cada curva do cabo (desvio >= 25°) e nas pontas;
   //  - entre esses pontos, vãos iguais de no máximo "esp" metros;
   //  - não cria poste a menos de "minimo" metros de outro poste (urbano já coberto fica igual).
-  // Os postes vão para a área do cabo. Retorna { novos, porArea: Map(area -> [{lat,lng,tipo}]) }.
-  function postesNosCabos(cidade, areas, esp = 80, tol = 10, tiposIgnorados = ['drop']) {
+  // "usar(area, cabo)" escolhe os cabos. Os postes vão para a área do cabo. Retorna { novos, porArea: Map(area -> [{lat,lng,tipo}]) }.
+  function postesNosCabos(cidade, areas, esp = 80, tol = 10, usar = (a, cb) => cb.tipo !== 'drop') {
     const minimo = Math.max(25, esp * 0.45);
     const existentes = cidade.areas.flatMap(a => a.itens.postes.map(p => [p.lat, p.lng]));
     const todos = [...existentes, ...areas.flatMap(a => a.itens.cabos.flatMap(c => c.coords))];
@@ -147,7 +148,7 @@ const Ligar = (() => {
     for (const a of areas) {
       const lista = [];
       for (const cb of a.itens.cabos) {
-        if (tiposIgnorados.includes(cb.tipo) || cb.coords.length < 2) continue;
+        if (!usar(a, cb) || cb.coords.length < 2) continue;
         const cs = cb.coords;
         const linha = cs.map(pr);
         // âncoras: pontas e curvas

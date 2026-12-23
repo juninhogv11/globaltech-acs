@@ -82,7 +82,7 @@
         <label class="chk"><input type="checkbox" id="apSubst" checked> Substituir postes gerados anteriormente</label>
         <label class="chk"><input type="checkbox" id="apCaixas" checked> Poste em cada CTO/CEO (no ponto exato da caixa)</label>
         <div class="status">Área sem perímetro? É criado um automático em volta das CTOs/CEOs.</div>
-        <button id="btnGerarPostes" class="primario largo">Gerar postes na área ativa</button>
+        <button id="btnGerarPostes" class="primario largo">Gerar postes nas ruas da área</button>
         <div id="apStatus" class="status"></div>
       </details>
 
@@ -99,7 +99,8 @@
         </div>
         <button id="btnPostesCabos" class="largo">Gerar postes ao longo dos cabos (área ativa)</button>
         <div class="status">Para todas as áreas: clique na cidade na árvore. Postes nos cabos só são criados onde não há
-          poste a menos de ~36 m (trechos urbanos já cobertos não mudam); cabos Drop são ignorados.</div>
+          poste a menos de ~36 m (trechos urbanos já cobertos não mudam); cabos Drop e os escondidos são ignorados.
+          Para um cabo só: clique no cabo e use "Gerar postes neste cabo".</div>
         <div id="lcStatus" class="status"></div>
       </details>
     </section>
