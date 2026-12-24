@@ -4,6 +4,10 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.24 — Editor de Mapa KMZ: legenda e instruções
+
+- Botão **? Legenda** no canto do mapa: mostra os símbolos, os tipos de cabo, o passo a passo de cada tarefa e as teclas de atalho.
+
 ## v2026.12.23-5 — Editor de Mapa KMZ: postes em um cabo só
 
 - **Gerar postes neste cabo:** botão novo ao selecionar um cabo. Cria postes só nele, sem mudar o traçado nem mexer nos outros cabos.
