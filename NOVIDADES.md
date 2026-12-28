@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.28 — API de consulta
+
+- **Configurações > API:** outros sistemas (Zabbix, planilhas, atendimento) podem consultar os dados do portal. É só leitura: não altera nada na OLT nem nos aparelhos.
+- **O que dá para consultar:** OLTs, quantidade de ONUs por PON, ONUs com filtros, ONU e sinal pelo código do cliente ou do contrato, e alertas abertos.
+- **Tokens:** o administrador cria um para cada sistema e remove quando quiser. O token aparece uma vez só, ao criar.
+- A tela tem botões para testar cada consulta e copiar o comando pronto. As respostas usam a última leitura das OLTs.
+- **Atenção:** as respostas trazem nome e login dos clientes. Entregue o token só a quem pode ver esses dados.
+
 ## v2026.12.24 — Editor de Mapa KMZ: legenda e instruções
 
 - Botão **? Legenda** no canto do mapa: mostra os símbolos, os tipos de cabo, o passo a passo de cada tarefa e as teclas de atalho.
