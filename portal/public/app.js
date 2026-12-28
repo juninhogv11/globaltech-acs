@@ -89,7 +89,7 @@ const statusBadge = (d) =>
 // Nome do sistema de gestão de clientes (SGP, Hubsoft...), vem de /api/me. As tags continuam SGP_*/ERRO_SGP.
 let SISTEMA = "SGP";
 let PERFIL = "admin", USUARIO = "";
-const CONFIG_SUB = ["usuarios", "personalizacao", "conferir"];
+const CONFIG_SUB = ["usuarios", "personalizacao", "api", "conferir"];
 
 // Situação do provisionamento IPoE (tags Provisioned / ERRO_SGP)
 const PROV_ICONS = {
@@ -3376,6 +3376,94 @@ function aplicarMarca(m) {
 // ---------- Configurações › Usuários: admin (tudo) e suporte (vê tudo; autoriza/move/resync ONU, reinicia,
 // reprovisiona, Wi-Fi/canal/PPPoE; não remove nada). O servidor é quem confere (lib/auth.js); aqui só a tela.
 const PERFIS = { admin: "Administrador", suporte: "Suporte" };
+// ---------- API de consulta ----------
+const apiRotas = (olt) => [
+  ["/olts", "OLTs, quantidade de ONUs, sinal e última leitura"],
+  [`/olts/${olt}`, "Uma OLT, pelo nome ou pelo id"],
+  [`/olts/${olt}/pons`, "Quantas ONUs há em cada PON"],
+  [`/olts/${olt}/pons/1`, "Quantas ONUs há na PON 1 e quais são. Vale \"1\", \"0/1\" ou \"1/3/8\""],
+  ["/clientes/1234", "ONU e sinal do cliente (código do cliente no sistema de gestão)"],
+  ["/contratos/1234", "ONU e sinal pelo número do contrato"],
+  [`/onus?olt=${olt}&pon=1&sinal=ruim`, "ONUs com filtros: olt, pon, estado, sinal, q (busca), ordem, limite e pagina"],
+  ["/alertas", "Alertas abertos agora"],
+];
+// O portal costuma rodar em http, onde navigator.clipboard não existe
+async function copiarTexto(txt) {
+  try { await navigator.clipboard.writeText(txt); }
+  catch {
+    const t = document.createElement("textarea");
+    t.value = txt; t.style.cssText = "position:fixed;opacity:0";
+    document.body.append(t); t.select();
+    const ok = document.execCommand("copy");
+    t.remove();
+    if (!ok) return toast("Não consegui copiar. Selecione o texto e copie.", true);
+  }
+  toast("Copiado.");
+}
+async function pageApi() {
+  const admin = PERFIL === "admin", lista = admin ? await api("/tokens") : [], base = `${location.origin}/api/v0`;
+  // Exemplos com uma OLT deste provedor
+  const olt = ((await api("/olts")).olts.find((o) => o.ativo) || {}).descricao, rotas = apiRotas(enc((olt || "centro").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()));
+  const curl = (rota) => `curl -H "X-Auth-Token: SEU_TOKEN" "${base}${rota}"`;
+  view.innerHTML = `
+    <div class="page-head"><h1>API</h1></div>
+    <p class="muted" style="margin:-6px 0 14px">Para outros sistemas consultarem os dados do portal. É só leitura: não altera nada na OLT nem nos aparelhos. As respostas usam a última leitura das OLTs.</p>
+    ${admin ? `<div class="card api-card"><div class="card-head"><h2>Tokens</h2></div>
+      <form id="tk-form" class="api-linha"><input id="tk-nome" maxlength="60" required placeholder="Nome de quem vai usar (ex.: Zabbix)" aria-label="Nome do token"><button class="btn primary" type="submit">Criar token</button></form>
+      <div id="tk-novo" class="api-novo" hidden><b>Copie o token agora. Ele não aparece de novo.</b>
+        <div class="api-linha"><code id="tk-valor"></code><button class="btn sm" id="tk-copiar" type="button">Copiar</button></div></div>
+      <div class="table-wrap" id="tk-lista"></div></div>` : `<div class="card api-card"><p class="muted" style="margin:0">Só administradores criam e removem tokens.</p></div>`}
+    <div class="card api-card"><div class="card-head"><h2>Consultas</h2></div>
+      <p class="muted" style="margin:0 0 10px">Mande o token no cabeçalho <code>X-Auth-Token</code>. Endereço: <code>${esc(base)}</code></p>
+      <div class="table-wrap"><table><thead><tr><th>Consulta</th><th>O que devolve</th><th></th></tr></thead><tbody>
+        ${rotas.map(([r, d]) => `<tr><td class="api-rota"><code>${esc(r)}</code></td><td class="api-desc">${esc(d)}</td>
+          <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-usar="${esc(r)}">Testar</button> <button class="btn sm" data-curl="${esc(r)}">Copiar curl</button></td></tr>`).join("")}
+      </tbody></table></div>
+      <p class="muted" style="font-size:13px"><b>estado:</b> online, energia, fibra, offline ou off (todas as caídas). <b>sinal:</b> bom, limite, ruim ou sem_leitura. <b>ordem:</b> sinal (pior primeiro) ou desde (mais novas primeiro).</p></div>
+    <div class="card api-card" id="api-teste"><div class="card-head"><h2>Testar</h2></div>
+      <form id="ap-form" class="api-linha"><input id="ap-token" type="password" autocomplete="off" required placeholder="Token" aria-label="Token"><input id="ap-rota" required value="/olts" aria-label="Consulta"><button class="btn primary" type="submit">Consultar</button></form>
+      <pre class="script" id="ap-saida" hidden></pre></div>`;
+
+  view.querySelectorAll("[data-curl]").forEach((b) => b.addEventListener("click", () => copiarTexto(curl(b.dataset.curl))));
+  view.querySelectorAll("[data-usar]").forEach((b) => b.addEventListener("click", () => {
+    $("#ap-rota").value = b.dataset.usar;
+    $("#api-teste").scrollIntoView({ behavior: "smooth", block: "start" });
+    if ($("#ap-token").value) $("#ap-form").requestSubmit(); else $("#ap-token").focus({ preventScroll: true });
+  }));
+  $("#ap-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const out = $("#ap-saida");
+    out.hidden = false; out.textContent = "Consultando…";
+    try {
+      const r = await fetch(`/api/v0/${$("#ap-rota").value.trim().replace(/^\/?(api\/v0)?\/?/, "")}`, { headers: { "X-Auth-Token": $("#ap-token").value.trim() } });
+      out.textContent = JSON.stringify(await r.json(), null, 2);
+    } catch (ex) { out.textContent = `Não consegui consultar: ${ex.message}`; }
+  });
+  if (!admin) return;
+
+  const desenhar = (l) => {
+    $("#tk-lista").innerHTML = l.length ? `<table><thead><tr><th>Nome</th><th>Token</th><th>Criado</th><th>Último uso</th><th></th></tr></thead><tbody>
+      ${l.map((t) => `<tr><td>${esc(t.nome)}</td><td><code>…${esc(t.fim)}</code></td><td>${esc(fmtDate(t.criadoEm))} <span class="muted">por ${esc(t.criadoPor)}</span></td>
+        <td>${t.ultimoUso ? `${esc(fmtDate(t.ultimoUso))} <span class="muted">de ${esc(t.ultimoIp || "")}</span>` : `<span class="muted">nunca</span>`}</td>
+        <td style="text-align:right"><button class="btn sm danger" data-tk-del="${esc(t.id)}" data-nome="${esc(t.nome)}">Remover</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nenhum token criado.</p>`;
+    $("#tk-lista").querySelectorAll("[data-tk-del]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm(`Remover o token "${b.dataset.nome}"? O sistema que usa esse token para de consultar na hora.`)) return;
+      try { await api(`/tokens/${enc(b.dataset.tkDel)}`, { method: "DELETE", loading: "Removendo…" }); toast("Token removido."); desenhar(await api("/tokens")); } catch (ex) { toast(ex.message, true); }
+    }));
+  };
+  desenhar(lista);
+  $("#tk-copiar").addEventListener("click", () => copiarTexto($("#tk-valor").textContent));
+  $("#tk-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const t = await api("/tokens", { method: "POST", body: { nome: $("#tk-nome").value }, loading: "Criando…" });
+      e.target.reset();
+      $("#tk-valor").textContent = t.token; $("#tk-novo").hidden = false; $("#ap-token").value = t.token;
+      desenhar(await api("/tokens"));
+    } catch (ex) { toast(ex.message, true); }
+  });
+}
+
 async function pageUsuarios() {
   const admin = PERFIL === "admin";
   const lista = admin ? await api("/usuarios") : [];
@@ -4035,6 +4123,7 @@ async function pageMapa() {
 
 const ROUTES = {
   usuarios: ["usuarios", "Usuários", pageUsuarios],
+  api: ["api", "API", pageApi],
   mapa: ["mapa", "Mapa da Rede", pageMapa],
   "editor-kmz": ["mapa", "Mapa da Rede", pageEditorKmz],
   personalizacao: ["personalizacao", "Personalização", pagePersonalizacao],

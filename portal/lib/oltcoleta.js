@@ -1512,7 +1512,7 @@ function listarOnus(f = {}, clienteDe = () => null) {
   // desde: mais novas primeiro (sem data no fim)
   const cmp = { sinal: (a, b) => (a.sinal ?? 99) - (b.sinal ?? 99), desde: (a, b) => String(b.desde || "").localeCompare(String(a.desde || "")) };
   lista.sort(cmp[f.ordem] || ((a, b) => a.oltNome.localeCompare(b.oltNome) || ordemIdx(a.index).localeCompare(ordemIdx(b.index))));
-  const porPagina = 100, paginas = Math.max(1, Math.ceil(lista.length / porPagina));
+  const porPagina = f.porPagina || 100, paginas = Math.max(1, Math.ceil(lista.length / porPagina));
   const pagina = Math.min(Math.max(1, Number(f.pagina) || 1), paginas);
   const pons = f.olt ? [...new Set(Object.values(db.onus).filter((x) => x.olt === f.olt).map((x) => ponDoIndex(x.index, x.oltTipo)))].sort((a, b) => ordemIdx(a).localeCompare(ordemIdx(b))) : [];
   return { onus: lista.slice((pagina - 1) * porPagina, pagina * porPagina), filtradas: lista.length, pagina, paginas, porPagina,

@@ -3,6 +3,8 @@ const http = require("http");
 const path = require("path");
 const env = require("./lib/env");
 const auth = require("./lib/auth");
+const apitokens = require("./lib/apitokens");
+const apiconsulta = require("./lib/apiconsulta");
 const nbi = require("./lib/nbi");
 const devices = require("./lib/devices");
 const lan = require("./lib/lan");
@@ -73,6 +75,18 @@ api.post("/api/usuarios/:u", (req, res) => {
 api.delete("/api/usuarios/:u", (req, res) => {
   auth.removerUsuario(req.params.u, req.user.user);
   console.log(new Date().toISOString(), `usuário ${req.params.u} removido por ${req.user.user}`);
+  res.json({ ok: true });
+});
+// ---------- Tokens da API de consulta (só admin) ----------
+api.get("/api/tokens", (req, res) => res.json(apitokens.listar()));
+api.post("/api/tokens", (req, res) => {
+  const t = apitokens.criar((req.body || {}).nome, req.user.user);
+  console.log(new Date().toISOString(), `token da API "${t.nome}" criado por ${req.user.user}`);
+  res.json(t);
+});
+api.delete("/api/tokens/:id", (req, res) => {
+  const nome = apitokens.remover(req.params.id);
+  console.log(new Date().toISOString(), `token da API "${nome}" removido por ${req.user.user}`);
   res.json({ ok: true });
 });
 api.post("/api/me/senha", (req, res) => {
@@ -896,6 +910,9 @@ const server = http.createServer(async (req, res) => {
       }
       return serveStatic(PUBLIC, pathname, res);
     }
+
+    // API de consulta: entra com token, não com a sessão do portal
+    if (/^\/api\/v0(\/|$)/.test(pathname)) return await apiconsulta.atender(req, res, new URL(req.url, "http://localhost"));
 
     // Upload de foto precisa de corpo maior que o padrão de 100 KB
     req.body = await readJson(req, /^\/api\/(models\/[^/]+\/image|marca\/logo|olts\/[^/]+\/foto)$/.test(pathname) ? 3 * 1024 * 1024 : undefined);
