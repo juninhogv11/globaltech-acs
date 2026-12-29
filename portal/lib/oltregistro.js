@@ -692,6 +692,20 @@ async function naoAutorizadas(forcar = false, ids = null) {
   return { olts: res, todas };
 }
 
+// Para a API de consulta: uma OLT por vez, guardada por 5 min (2 min se deu erro) e com uma leitura só, mesmo com vários pedidos juntos.
+// Fica no mesmo cache da tela: autorizar, mover ou remover pela tela já descarta (esquecer).
+const lendoApi = new Map(); // OLT -> promessa
+function pendentesParaApi(id) {
+  const k = `${id}:api`, c = cache.get(k);
+  if (c && Date.now() - c.em < (c.v.erro ? 2 : 5) * 60000) return Promise.resolve(c.v);
+  if (!lendoApi.has(id)) lendoApi.set(id, naoAutorizadas(false, [id]).then((r) => {
+    const v = r.olts[0] || { olt: id, suportado: false };
+    cache.set(k, { em: Date.now(), v });
+    return v;
+  }).finally(() => lendoApi.delete(id)));
+  return lendoApi.get(id);
+}
+
 // ---------- Montagem dos comandos ----------
 // V-SOL e ZTE: sem espaço, só letras, números, ponto, hífen e sublinhado (o "?" da CLI mostraria a ajuda)
 const limparDesc = (d, o) => {
@@ -1695,5 +1709,5 @@ async function executarAcao(d, usuario) {
 module.exports = {
   // Peças usadas pelo Restaurar ONUs (onurestaurar.js)
   base: { oltDe, suportada, estadoCdata, estadoCianet, lerLiberadasCianet, ehVsolG, lerEstado, esquecer, normId, chaveColeta, vlanDe, limparNokia, limparDesc, cmdsAutorizarNokia, lerConfigVsol, presaVsol, ESPERA_VSOL, MAX_SOLTAR, mascarar, espera, PRIVADO },
-  naoAutorizadas, opcoes, clienteDaOnu, plano: async (d) => (d && fh.suporta(oltDe(d.olt)) ? planoFh(oltDe(d.olt), d) : planoPublico(await plano(d))), executar,
+  naoAutorizadas, pendentesParaApi, opcoes, clienteDaOnu, plano: async (d) => (d && fh.suporta(oltDe(d.olt)) ? planoFh(oltDe(d.olt), d) : planoPublico(await plano(d))), executar,
   _teste: { lerEstado, lerConfigNokia, lerUnprovNokia, cmdsAutorizarNokia, cmdsRemoverNokia, cmdsReenviarNokia, modeloReenviarNokia, formaOutra, normId, lerAutofindVsol, lerUncfgZte, vlansOutra, escolherModeloOutra, vlanSugeridaOutra, idLivre, cmdsAutorizarVsol, cmdsAutorizarZte, cmdsRemoverOutra, lerConfigVsol, lerConfigZte, linhasZte, cmdsResyncVsol, cmdsResyncZte, lerAutofind, lerConfig, juntarLinhas, lerPerfis, snDeHex, snParaHex, cmdsAutorizar, cmdsResync, cmdsRemover, escolherModelo, servicoDoModelo, vlanSugerida, mascarar, limparDesc } };

@@ -3467,6 +3467,8 @@ const apiRotas = (olt) => [
   [`/olts/${olt}`, "Uma OLT, pelo nome ou pelo id"],
   [`/olts/${olt}/pons`, "Quantas ONUs há em cada PON"],
   [`/olts/${olt}/pons/1`, "Quantas ONUs há na PON 1 e quais são. Vale \"1\", \"0/1\" ou \"1/3/8\""],
+  [`/olts/${olt}/pendentes`, "ONUs pedindo autorização nesta OLT. Lê a OLT na hora; o resultado vale por 5 minutos"],
+  ["/pendentes", "ONUs pedindo autorização em todas as OLTs, e quais OLTs não foram lidas (Cianet só pela consulta da própria OLT)"],
   ["/clientes/1234", "ONU e sinal do cliente (código do cliente no sistema de gestão)"],
   ["/contratos/1234", "ONU e sinal pelo número do contrato"],
   [`/onus?olt=${olt}&pon=1&sinal=ruim`, "ONUs com filtros: olt, pon, estado, sinal, q (busca), ordem, limite e pagina"],
@@ -3492,7 +3494,7 @@ async function pageApi() {
   const curl = (rota) => `curl -H "X-Auth-Token: SEU_TOKEN" "${base}${rota}"`;
   view.innerHTML = `
     <div class="page-head"><h1>API</h1></div>
-    <p class="muted" style="margin:-6px 0 14px">Para outros sistemas consultarem os dados do portal. É só leitura: não altera nada na OLT nem nos aparelhos. As respostas usam a última leitura das OLTs.</p>
+    <p class="muted" style="margin:-6px 0 14px">Para outros sistemas consultarem os dados do portal. É só leitura: não altera nada na OLT nem nos aparelhos. As respostas usam a última leitura das OLTs, menos as de ONUs pendentes, que leem a OLT na hora.</p>
     ${admin ? `<div class="card api-card"><div class="card-head"><h2>Tokens</h2></div>
       <form id="tk-form" class="api-linha"><input id="tk-nome" maxlength="60" required placeholder="Nome de quem vai usar (ex.: Zabbix)" aria-label="Nome do token"><button class="btn primary" type="submit">Criar token</button></form>
       <div id="tk-novo" class="api-novo" hidden><b>Copie o token agora. Ele não aparece de novo.</b>

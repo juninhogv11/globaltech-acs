@@ -1,10 +1,11 @@
 "use strict";
 // API de consulta (/api/v0), no estilo do LibreNMS: só leitura, token no cabeçalho X-Auth-Token.
-// Responde com o que a coleta já guardou: não abre sessão na OLT nem no aparelho. Não expõe IP, usuário ou senha de OLT/aparelho.
+// Responde com o que a coleta já guardou, sem abrir sessão na OLT nem no aparelho (menos /pendentes, que lê a OLT). Não expõe IP, usuário ou senha de OLT/aparelho.
 const devices = require("./devices");
 const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const onunomes = require("./onunomes");
+const oltregistro = require("./oltregistro");
 const alertas = require("./alertas");
 const tokens = require("./apitokens");
 
@@ -114,12 +115,53 @@ function verAlertas() {
   return { count: a.length, alertas: a };
 }
 
+// ONUs pedindo autorização: lidas na OLT (só consulta). Passou de 45 s: responde "lendo" (o nginx corta em 60 s) e a leitura
+// termina sozinha; o próximo pedido já pega o resultado.
+const ESPERA_MS = 45000;
+async function lerPendentes(o) {
+  const base = { olt: o.descricao, olt_id: o.id }, nada = { count: null, lida_em: null, onus: [] };
+  if (!o.ativo) return { ...base, situacao: "consulta_desligada", ...nada };
+  let t;
+  const r = await Promise.race([oltregistro.pendentesParaApi(o.id).catch((e) => ({ suportado: true, erro: e.message })),
+    new Promise((ok) => { t = setTimeout(ok, ESPERA_MS, null); })]);
+  clearTimeout(t);
+  if (!r) return { ...base, situacao: "lendo", ...nada };
+  if (r.erro) return { ...base, situacao: "erro", erro: semIp(r.erro), ...nada };
+  if (!r.suportado || !r.em) return { ...base, situacao: "nao_suportado", ...nada }; // sem "em": Cianet que não lista as recusadas
+  const onus = r.onus.map((x) => {
+    const id = String(x.sn || ""), mac = /^([0-9a-f]{12}|[0-9a-f]{2}([:.-][0-9a-f]{2}){5})$/i.test(id), j = x.registrada;
+    return { pon: x.fsp, serial: mac ? null : id, mac: mac ? id.replace(/[^0-9a-f]/gi, "").toLowerCase().match(/../g).join(":") : null,
+      modelo: x.modelo || null, vista_em: x.quando || null, situacao: x.completar ? "autorizada_sem_nome" : "aguardando", // V-SOL GPON autoriza sozinha
+      ja_registrada_em: j ? { olt: j.oltNome || null, onu: j.index, online: !!j.online, descricao: j.descricao || null } : null };
+  });
+  return { ...base, situacao: "ok", count: onus.filter((x) => x.situacao === "aguardando").length, lida_em: r.em, onus };
+}
+async function pendentesDe(o) {
+  const { situacao, ...r } = await lerPendentes(o);
+  if (situacao === "consulta_desligada") throw erro(`A consulta da OLT ${o.descricao} está desligada no portal.`, 409, { situacao });
+  if (situacao === "nao_suportado") throw erro(`O portal não lista ONUs pendentes na OLT ${o.descricao} (${o.tipoNome}).`, 501, { situacao });
+  if (situacao === "lendo") throw erro(`A OLT ${o.descricao} está demorando. A leitura continua: repita em 1 minuto.`, 503, { situacao });
+  if (situacao === "erro") throw erro(`Não consegui ler a OLT ${o.descricao}: ${r.erro}`, 503, { situacao });
+  return r;
+}
+// Cianet fica de fora: a gerência dela trava com muitas sessões. Só é lida quando pedem aquela OLT.
+async function todasPendentes() {
+  const ativas = olts.listar().filter((o) => o.ativo);
+  const lista = await Promise.all(ativas.map((o) => (o.tipo === "cianet_epon"
+    ? { olt: o.descricao, olt_id: o.id, situacao: "so_individual", count: null, lida_em: null, onus: [] } : lerPendentes(o))));
+  return { count: lista.reduce((n, x) => n + (x.count || 0), 0), completo: lista.every((x) => x.situacao === "ok"),
+    nao_lidas: lista.filter((x) => x.situacao !== "ok").map(({ olt, olt_id, situacao, erro: e }) => ({ olt, olt_id, situacao, ...(e ? { erro: e } : {}) })),
+    olts: lista.filter((x) => x.situacao === "ok") };
+}
+
 const ROTAS = [
-  [/^\/?$/, () => ({ rotas: ["/olts", "/olts/{olt}", "/olts/{olt}/pons", "/olts/{olt}/pons/{pon}", "/onus", "/clientes/{id}", "/contratos/{id}", "/alertas"].map((r) => "/api/v0" + r) })],
+  [/^\/?$/, () => ({ rotas: ["/olts", "/olts/{olt}", "/olts/{olt}/pons", "/olts/{olt}/pons/{pon}", "/olts/{olt}/pendentes", "/pendentes", "/onus", "/clientes/{id}", "/contratos/{id}", "/alertas"].map((r) => "/api/v0" + r) })],
   [/^\/olts\/?$/, () => { const l = olts.listar().map(verOlt); return { count: l.length, olts: l }; }],
   [/^\/olts\/([^/]+)\/?$/, (q, o) => ({ olt: verOlt(acharOlt(o)) })],
   [/^\/olts\/([^/]+)\/pons\/?$/, (q, o) => pons(acharOlt(o))],
   [/^\/olts\/([^/]+)\/pons\/(.+?)\/?$/, (q, o, p) => verPon(acharOlt(o), p)], // a PON pode ter barras: /pons/1/3/8
+  [/^\/olts\/([^/]+)\/pendentes\/?$/, (q, o) => pendentesDe(acharOlt(o))],
+  [/^\/pendentes\/?$/, () => todasPendentes()],
   [/^\/onus\/?$/, (q) => listaOnus(q)],
   [/^\/clientes\/([^/]+)\/?$/, (q, id) => doCliente("cliente", id)],
   [/^\/contratos\/([^/]+)\/?$/, (q, id) => doCliente("contrato", id)],
