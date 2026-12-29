@@ -4,6 +4,14 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.29 — Configuração da IA no portal
+
+- **Configurações > IA:** o administrador cadastra no portal o endereço, o token e os modelos da IA do assistente. Não precisa mais editar o arquivo .env nem reiniciar.
+- Serve qualquer serviço compatível com a API da OpenAI: FreeLLMAPI, Gemini, Groq, OpenAI. Dá para ter vários em ordem; se o primeiro falhar, o portal tenta o próximo.
+- **Buscar modelos** mostra o que o servidor oferece, e **Testar** confere se ele responde antes de salvar.
+- O token fica criptografado no servidor e não aparece de novo na tela.
+- **Atenção:** quem já usa a IA pelo .env não precisa fazer nada. Ao salvar a primeira mudança nessa tela, os serviços do .env são copiados para o portal, e o .env deixa de valer para a IA.
+
 ## v2026.12.28 — API de consulta
 
 - **Configurações > API:** outros sistemas (Zabbix, planilhas, atendimento) podem consultar os dados do portal. É só leitura: não altera nada na OLT nem nos aparelhos.
