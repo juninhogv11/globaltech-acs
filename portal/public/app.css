@@ -90,6 +90,10 @@ code, pre { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; fon
 .nav-sub a.active::before { left: -7px; }
 .usr-perfil { font-size: 12px; }
 .api-card { margin-bottom: 16px; }
+.ia-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 170px; overflow: auto; margin: 8px 0; }
+.ia-chips .btn.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.ia-teste { margin: 10px 0 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.ia-teste li { padding: 4px 0; }
 .api-linha { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .api-linha input { flex: 1 1 220px; min-width: 0; max-width: 420px; }
 .api-linha code { overflow-wrap: anywhere; }

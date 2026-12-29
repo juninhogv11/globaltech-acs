@@ -32,6 +32,7 @@ const mapa = require("./lib/mapa");
 const otdr = require("./lib/otdr");
 if (!env.VERIFICAR) { oltcoleta.iniciar(() => devices.all()); onunomes.iniciar(); onurestaurar.iniciar(); alertas.iniciar(); backuplocal.iniciar(); }
 const assistente = require("./lib/assistente");
+const iaconfig = require("./lib/iaconfig");
 const atualizacao = require("./lib/atualizacao");
 const conferir = require("./lib/conferir");
 
@@ -88,6 +89,21 @@ api.delete("/api/tokens/:id", (req, res) => {
   const nome = apitokens.remover(req.params.id);
   console.log(new Date().toISOString(), `token da API "${nome}" removido por ${req.user.user}`);
   res.json({ ok: true });
+});
+// ---------- Serviços de IA do assistente (só admin; o token nunca volta para o navegador) ----------
+api.get("/api/ia", (req, res) => res.json(iaconfig.publico()));
+api.post("/api/ia", (req, res) => {
+  const nome = iaconfig.salvar(req.body || {});
+  console.log(new Date().toISOString(), `IA: serviço "${nome}" salvo por ${req.user.user}`);
+  res.json(iaconfig.publico());
+});
+api.post("/api/ia/limite", (req, res) => { iaconfig.limite((req.body || {}).limiteDia); res.json(iaconfig.publico()); });
+api.post("/api/ia/modelos", async (req, res) => res.json(await iaconfig.modelos(req.body || {})));
+api.post("/api/ia/testar", async (req, res) => res.json(await assistente.testar(req.body || {})));
+api.post("/api/ia/:id/:acao", (req, res) => {
+  const nome = iaconfig.mudar(req.params.id, req.params.acao);
+  console.log(new Date().toISOString(), `IA: serviço "${nome}": ${req.params.acao} por ${req.user.user}`);
+  res.json(iaconfig.publico());
 });
 api.post("/api/me/senha", (req, res) => {
   auth.trocarMinhaSenha(req, req.body || {});

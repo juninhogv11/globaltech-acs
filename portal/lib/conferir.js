@@ -14,6 +14,7 @@ const olts = require("./olts");
 const oltcoleta = require("./oltcoleta");
 const atualizacao = require("./atualizacao");
 const clientes = require("./clientes");
+const assistente = require("./assistente");
 const onurestaurar = require("./onurestaurar");
 
 const DATA = path.dirname(env.USERS_FILE);
@@ -152,6 +153,9 @@ async function integracoes(out) {
   } else out.push({ grupo: g, nome: "Backup do ACS", nivel: "info", detalhe: "não configurado no portal", dica: "" });
   if (!process.env.WIFI_BACKUP_ALLOW) out.push({ grupo: g, nome: "IP do ACS liberado (WIFI_BACKUP_ALLOW)", nivel: "warn", detalhe: "não definido no .env",
     dica: "Sem ele, o ACS não busca a cópia do Wi-Fi nem avisa as atualizações: WIFI_BACKUP_ALLOW=<IP do ACS> no .env do portal." });
+  const temIa = assistente.configurado();
+  out.push({ grupo: g, nome: "Assistente com IA", nivel: temIa ? "ok" : "info", detalhe: temIa ? "configurado" : "não configurado",
+    dica: temIa ? "" : "Opcional. Cadastre o endereço e o token em Configurações > IA." });
   out.push({ grupo: g, nome: "Nome do cliente nas ONUs", nivel: clientes.ativo() ? "ok" : "info", detalhe: clientes.ativo() ? `busca no ${clientes.sistema()}` : "não configurado",
     dica: clientes.ativo() ? "" : "Opcional: com SGP_APP e SGP_TOKEN (ou os HUBSOFT_*) no .env, o portal mostra o nome do cliente de cada ONU e o sugere ao registrar." });
   const lista = olts.listar().filter((o) => o.ativo); // consulta desligada não conta

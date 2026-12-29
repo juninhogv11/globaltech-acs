@@ -2,22 +2,9 @@
 // Assistente de suporte com IA (API compatível com OpenAI: Groq, Gemini, OpenRouter...).
 // Recebe só dados técnicos do equipamento (diagnostico.contextoIA): sem SSID, MAC, serial, IP ou código do cliente.
 //
-// Provedores em ordem de preferência: IA_* (1º), IA2_* (2º), IA3_* (3º). Cada um com URL, CHAVE e MODELO
-// (MODELO pode ser lista separada por vírgula). Se um modelo estiver sobrecarregado, sem cota ou fora do ar,
-// tenta o próximo modelo; se a chave do provedor for recusada, pula para o próximo provedor.
-// Ex.: IA_URL=https://generativelanguage.googleapis.com/v1beta/openai  IA_MODELO=gemini-flash-lite-latest,gemini-flash-latest
-//      IA2_URL=https://api.openai.com/v1                              IA2_MODELO=<modelo pequeno da OpenAI>
-const PROVEDORES = ["", "2", "3"].map((n) => {
-  const url = (process.env[`IA${n}_URL`] || "").replace(/\/+$/, "");
-  return {
-    nome: process.env[`IA${n}_NOME`] || (url ? new URL(url).hostname.replace(/^(api|www|generativelanguage)\./, "") : ""),
-    url,
-    chave: process.env[`IA${n}_CHAVE`] || "",
-    modelos: String(process.env[`IA${n}_MODELO`] || "").split(",").map((s) => s.trim()).filter(Boolean),
-    openai: /api\.openai\.com/.test(url),
-  };
-}).filter((p) => p.url && p.chave && p.modelos.length);
-const LIMITE_DIA = Number(process.env.IA_LIMITE_DIA || 300);
+// Os serviços (URL, token e modelos) vêm de Configurações > IA (lib/iaconfig.js), em ordem de preferência. Se um modelo estiver
+// sobrecarregado, sem cota ou fora do ar, tenta o próximo modelo; se a chave for recusada, pula para o próximo serviço.
+const ia = require("./iaconfig");
 const ACOES = ["refresh", "read-lan", "wifi-scan", "speedtest-download", "speedtest-upload"];
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -53,6 +40,7 @@ Se o problema for físico (fibra, energia, cabo), diga claramente que precisa de
 // Contador diário simples (o provedor gratuito também tem limite próprio)
 let dia = "", usados = 0;
 function contar() {
+  const LIMITE_DIA = ia.limiteDia();
   const hoje = new Date().toISOString().slice(0, 10);
   if (hoje !== dia) { dia = hoje; usados = 0; }
   if (usados >= LIMITE_DIA) throw bad(`Limite diário do assistente atingido (${LIMITE_DIA} perguntas). O diagnóstico continua funcionando.`, 429);
@@ -60,7 +48,7 @@ function contar() {
 }
 
 function configurado() {
-  return PROVEDORES.length > 0;
+  return ia.provedores().length > 0;
 }
 
 // Corpo do pedido: modelos novos da OpenAI usam max_completion_tokens e não aceitam temperature
@@ -70,9 +58,28 @@ function corpo(p, modelo, messages) {
     : { model: modelo, temperature: 0.2, max_tokens: 600, messages };
 }
 
+// Alguns modelos devolvem o raciocínio entre <think>...</think>
+const textoDe = (j) => String((((((j || {}).choices || [])[0] || {}).message) || {}).content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+
+// Botão "Testar" de Configurações > IA: uma pergunta curta em cada modelo, sem dado de cliente
+async function testar(b) {
+  const { url, chave } = ia.doFormulario(b), nomes = ia.separar(b.modelos).slice(0, 10);
+  if (!nomes.length) throw bad("Informe pelo menos um modelo.");
+  const p = { openai: /api\.openai\.com/.test(url) };
+  const testes = await Promise.all(nomes.map(async (modelo) => {
+    const t = Date.now();
+    try {
+      const j = await ia.pedir(url, chave, "/chat/completions", corpo(p, modelo, [{ role: "user", content: "Responda só com a palavra: funcionando" }]));
+      const texto = textoDe(j).slice(0, 120);
+      return { modelo, ok: !!texto, ms: Date.now() - t, texto: texto || "Respondeu sem texto. Tente outro modelo.", usado: String(j.model || "").slice(0, 120) };
+    } catch (e) { return { modelo, ok: false, ms: Date.now() - t, texto: e.message }; }
+  }));
+  return { url, testes };
+}
+
 // mensagens: [{ role: "user" | "assistant", content }] (histórico curto vindo do navegador)
 async function perguntar(contexto, mensagens) {
-  if (!configurado()) throw bad("Assistente não configurado no portal (IA_URL, IA_CHAVE e IA_MODELO no .env).", 503);
+  if (!configurado()) throw bad("Assistente não configurado. Um administrador cadastra em Configurações > IA.", 503);
   const hist = (Array.isArray(mensagens) ? mensagens : [])
     .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
     .slice(-10)
@@ -91,7 +98,7 @@ async function perguntar(contexto, mensagens) {
   ];
   let r = null, j, modelo, provedor, todosSemCota = true;
   const erros = [];
-  fora: for (provedor of PROVEDORES) {
+  fora: for (provedor of ia.provedores()) {
     for (modelo of provedor.modelos) {
       try {
         r = await fetch(`${provedor.url}/chat/completions`, {
@@ -121,9 +128,7 @@ async function perguntar(contexto, mensagens) {
     if (todosSemCota) throw bad("Limite gratuito dos serviços de IA atingido agora. Tente de novo em alguns minutos; o diagnóstico continua funcionando.", 429);
     throw bad(`Serviço de IA indisponível agora (${erros[erros.length - 1] || "sem resposta"}). O diagnóstico continua funcionando.`, 502);
   }
-  let texto = String(((((j.choices || [])[0] || {}).message) || {}).content || "").trim();
-  // Alguns modelos devolvem o raciocínio entre <think>...</think>
-  texto = texto.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  let texto = textoDe(j);
   // [[ACAO:wifi-scan]] ou, se o modelo escrever em texto livre, reconhece pelas palavras
   const acoes = [];
   for (const m of texto.matchAll(/\[\[\s*ACAO\s*:\s*([^\]]+)\]\]/gi)) {
@@ -139,7 +144,7 @@ async function perguntar(contexto, mensagens) {
   }
   acoes.splice(2);
   texto = texto.replace(/\[\[\s*ACAO[^\]]*\]\][^\n]*\n?/gi, "").trim();
-  return { texto: texto || "(sem resposta)", acoes, provedor: provedor.nome, modelo, tentativasFalhas: erros.length, usadosHoje: usados, limiteDia: LIMITE_DIA };
+  return { texto: texto || "(sem resposta)", acoes, provedor: provedor.nome, modelo, tentativasFalhas: erros.length, usadosHoje: usados, limiteDia: ia.limiteDia() };
 }
 
-module.exports = { configurado, perguntar };
+module.exports = { configurado, perguntar, testar };

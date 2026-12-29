@@ -89,7 +89,7 @@ const statusBadge = (d) =>
 // Nome do sistema de gestão de clientes (SGP, Hubsoft...), vem de /api/me. As tags continuam SGP_*/ERRO_SGP.
 let SISTEMA = "SGP";
 let PERFIL = "admin", USUARIO = "";
-const CONFIG_SUB = ["usuarios", "personalizacao", "api", "conferir"];
+const CONFIG_SUB = ["usuarios", "personalizacao", "ia", "api", "conferir"];
 
 // Situação do provisionamento IPoE (tags Provisioned / ERRO_SGP)
 const PROV_ICONS = {
@@ -976,7 +976,7 @@ async function loadDiagnostico(id) {
           <button class="btn primary" type="submit">Perguntar</button>
         </form>
         <div class="muted chat-nota">Assistente com IA gratuita: confira antes de agir. Não digite nome, CPF, telefone ou senhas do cliente.</div>`
-        : `<div class="muted" style="padding:12px">Assistente com IA não configurado. O diagnóstico ao lado funciona sem ele.</div>`}
+        : `<div class="muted" style="padding:12px">Assistente com IA não configurado${PERFIL === "admin" ? ` (<a href="#/ia">configurar</a>)` : ""}. O diagnóstico ao lado funciona sem ele.</div>`}
       </div>
     </div>`;
 
@@ -3376,6 +3376,91 @@ function aplicarMarca(m) {
 // ---------- Configurações › Usuários: admin (tudo) e suporte (vê tudo; autoriza/move/resync ONU, reinicia,
 // reprovisiona, Wi-Fi/canal/PPPoE; não remove nada). O servidor é quem confere (lib/auth.js); aqui só a tela.
 const PERFIS = { admin: "Administrador", suporte: "Suporte" };
+// ---------- Serviços de IA do assistente ----------
+async function pageIa() {
+  if (PERFIL !== "admin") { view.innerHTML = `<div class="page-head"><h1>IA</h1></div><div class="card"><p class="muted" style="margin:0">Só administradores configuram a IA.</p></div>`; return; }
+  let d = await api("/ia"), editando = null;
+  view.innerHTML = `
+    <div class="page-head"><h1>IA</h1><button class="btn primary" id="ia-novo">Novo serviço</button></div>
+    <p class="muted" style="margin:-6px 0 14px">Serviços usados pelo assistente da página do aparelho. Serve qualquer um compatível com a API da OpenAI (FreeLLMAPI, Gemini, Groq, OpenAI). O portal usa o primeiro da lista; se ele falhar, tenta o próximo. Só vão dados técnicos do aparelho, sem identificar o cliente.</p>
+    <div class="card api-card" id="ia-card" hidden><div class="card-head"><h2 id="ia-tit"></h2></div>
+      <form id="ia-form" class="olt-form" style="max-width:620px" autocomplete="off">
+        <label>Nome<input id="ia-nome" maxlength="60" placeholder="ex.: FreeLLMAPI"></label>
+        <label>Endereço (URL)<input id="ia-url" required placeholder="http://192.168.0.10:3001/v1"></label>
+        <label><span id="ia-chave-rot"></span><input type="password" id="ia-chave" autocomplete="new-password" maxlength="500"></label>
+        <label>Modelos, separados por vírgula<input id="ia-modelos" required placeholder="auto"></label>
+        <div class="ia-chips" id="ia-chips" hidden></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><button class="btn primary" type="submit">Salvar</button><button class="btn" type="button" id="ia-testar">Testar</button>
+          <button class="btn" type="button" id="ia-buscar">Buscar modelos</button><button class="btn" type="button" id="ia-cancelar">Cancelar</button></div>
+        <ul class="ia-teste" id="ia-teste"></ul>
+      </form></div>
+    <div class="card api-card"><div class="card-head"><h2>Serviços</h2></div><div id="ia-lista"></div></div>
+    <div class="card api-card"><div class="card-head"><h2>Limite de perguntas por dia</h2></div>
+      <form id="ia-limite" class="api-linha" style="margin:0"><input type="number" min="1" max="100000" required id="ia-lim" value="${esc(d.limiteDia)}" aria-label="Limite por dia" style="max-width:160px"><button class="btn" type="submit">Salvar limite</button></form></div>`;
+
+  const corpo = () => ({ id: editando, nome: $("#ia-nome").value, url: $("#ia-url").value, chave: $("#ia-chave").value, modelos: $("#ia-modelos").value });
+  const lista = () => $("#ia-modelos").value.split(",").map((s) => s.trim()).filter(Boolean);
+  const pintar = () => $("#ia-chips").querySelectorAll("button").forEach((b) => b.classList.toggle("on", lista().includes(b.dataset.m)));
+  const abrir = (s) => {
+    editando = s ? s.id : null;
+    $("#ia-tit").textContent = s ? `Alterar ${s.nome}` : "Novo serviço";
+    $("#ia-nome").value = s ? s.nome : ""; $("#ia-url").value = s ? s.url : ""; $("#ia-chave").value = "";
+    $("#ia-modelos").value = s ? s.modelos.join(", ") : "auto";
+    $("#ia-chave-rot").textContent = s && s.temChave ? `Token (em branco = manter o atual${s.fimChave ? `, final ${s.fimChave}` : ""})` : "Token";
+    $("#ia-chips").hidden = true; $("#ia-teste").innerHTML = ""; $("#ia-card").hidden = false;
+    $("#ia-card").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const desenhar = () => {
+    $("#ia-lista").innerHTML = `${d.doEnv && d.servicos.length ? `<p class="muted" style="margin:0 0 10px">Estes serviços vêm do arquivo .env do servidor. Ao salvar qualquer mudança aqui, eles passam para o portal e o .env deixa de valer.</p>` : ""}
+      ${d.servicos.length ? `<div class="table-wrap"><table><thead><tr><th>Ordem</th><th>Serviço</th><th>Modelos</th><th></th></tr></thead><tbody>${d.servicos.map((s, i) => `<tr><td>${i + 1}º</td>
+        <td class="api-rota"><b>${esc(s.nome)}</b> ${!s.ativo ? `<span class="badge">desligado</span>` : !s.temChave ? `<span class="badge bad">sem token</span>` : ""}<div class="muted">${esc(s.url)}</div></td>
+        <td class="api-rota">${esc(s.modelos.join(", "))}</td>
+        <td style="text-align:right"><div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end">${i ? `<button class="btn sm" data-ia="primeiro" data-id="${esc(s.id)}">Usar primeiro</button>` : ""}
+          <button class="btn sm" data-ia="${s.ativo ? "desligar" : "ligar"}" data-id="${esc(s.id)}">${s.ativo ? "Desligar" : "Ligar"}</button>
+          <button class="btn sm" data-ia="editar" data-id="${esc(s.id)}">Alterar</button><button class="btn sm danger" data-ia="remover" data-id="${esc(s.id)}">Remover</button></div></td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="muted" style="margin:0">Nenhum serviço cadastrado. O diagnóstico por regras funciona sem IA.</p>`}`;
+    $("#ia-lista").querySelectorAll("[data-ia]").forEach((b) => b.addEventListener("click", async () => {
+      const s = d.servicos.find((x) => x.id === b.dataset.id), acao = b.dataset.ia;
+      if (acao === "editar") return abrir(s);
+      if (acao === "remover" && !confirm(`Remover o serviço "${s.nome}"? O token dele é apagado do portal.`)) return;
+      try { d = await api(`/ia/${enc(s.id)}/${acao}`, { method: "POST", body: {}, loading: "Salvando…" }); if (editando === s.id) $("#ia-card").hidden = true; desenhar(); } catch (ex) { toast(ex.message, true); }
+    }));
+  };
+  desenhar();
+  $("#ia-novo").addEventListener("click", () => { abrir(null); $("#ia-nome").focus({ preventScroll: true }); });
+  $("#ia-cancelar").addEventListener("click", () => { $("#ia-card").hidden = true; });
+  $("#ia-modelos").addEventListener("input", pintar);
+  $("#ia-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { d = await api("/ia", { method: "POST", body: corpo(), loading: "Salvando…" }); $("#ia-card").hidden = true; $("#ia-chave").value = ""; desenhar(); toast("Serviço salvo."); } catch (ex) { toast(ex.message, true); }
+  });
+  $("#ia-buscar").addEventListener("click", async () => {
+    try {
+      const r = await api("/ia/modelos", { method: "POST", body: corpo(), loading: "Buscando modelos…" });
+      $("#ia-url").value = r.url;
+      if (!r.modelos.length) return toast("O servidor não informou nenhum modelo.", true);
+      $("#ia-chips").innerHTML = r.modelos.map((m) => `<button type="button" class="btn sm" data-m="${esc(m)}">${esc(m)}</button>`).join("");
+      $("#ia-chips").hidden = false; pintar();
+      $("#ia-chips").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+        const l = lista(), m = b.dataset.m;
+        $("#ia-modelos").value = (l.includes(m) ? l.filter((x) => x !== m) : [...l, m]).join(", "); pintar();
+      }));
+    } catch (ex) { toast(ex.message, true); }
+  });
+  $("#ia-testar").addEventListener("click", async () => {
+    $("#ia-teste").innerHTML = "";
+    try {
+      const r = await api("/ia/testar", { method: "POST", body: corpo(), loading: "Testando…" });
+      $("#ia-url").value = r.url;
+      $("#ia-teste").innerHTML = r.testes.map((t) => `<li><span class="badge ${t.ok ? "good" : "bad"}">${t.ok ? "ok" : "falhou"}</span> <b>${esc(t.modelo)}</b>${t.usado && t.usado !== t.modelo ? ` <span class="muted">(${esc(t.usado)})</span>` : ""} · ${(t.ms / 1000).toFixed(1).replace(".", ",")} s · ${esc(t.texto)}</li>`).join("");
+    } catch (ex) { toast(ex.message, true); }
+  });
+  $("#ia-limite").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { d = await api("/ia/limite", { method: "POST", body: { limiteDia: $("#ia-lim").value }, loading: "Salvando…" }); desenhar(); toast("Limite salvo."); } catch (ex) { toast(ex.message, true); }
+  });
+}
+
 // ---------- API de consulta ----------
 const apiRotas = (olt) => [
   ["/olts", "OLTs, quantidade de ONUs, sinal e última leitura"],
@@ -4123,6 +4208,7 @@ async function pageMapa() {
 
 const ROUTES = {
   usuarios: ["usuarios", "Usuários", pageUsuarios],
+  ia: ["ia", "IA", pageIa],
   api: ["api", "API", pageApi],
   mapa: ["mapa", "Mapa da Rede", pageMapa],
   "editor-kmz": ["mapa", "Mapa da Rede", pageEditorKmz],

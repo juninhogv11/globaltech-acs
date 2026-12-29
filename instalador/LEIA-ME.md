@@ -162,5 +162,5 @@ Veja também `acs/servidor/MIGRACAO-DEBIAN12.md`.
 - Interface do GenieACS: `http://IP:3000` (no primeiro acesso ela pede para criar o administrador).
 - Libere no firewall externo/roteador: porta CWMP (7547), 7567 (firmware), porta do portal e 80 (teste de velocidade).
 - Se usou backup: **guarde fora do servidor** a senha de `/etc/genieacs-backup/senha`.
-- IA do assistente do portal (opcional): preencha `IA_URL`, `IA_CHAVE`, `IA_MODELO` em
-  `/opt/globaltech-portal/.env` e `systemctl restart globaltech-portal`.
+- IA do assistente do portal (opcional): cadastre o endereço, o token e o modelo no portal, em
+  **Configurações > IA**. Não precisa reiniciar.

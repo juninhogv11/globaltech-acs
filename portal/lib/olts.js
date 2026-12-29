@@ -273,4 +273,4 @@ async function snmpGetLote(id, oids) {
   });
 }
 
-module.exports = { TIPOS, INTERVALOS, RX_TELNET, ehHuawei, ehFh, FH_CLI, fhTipoErrado, ativar, listar, salvar, remover, testar, lerComandos, sessaoCli, snmpWalk, snmpColunas, snmpGetLote, snmpSet };
+module.exports = { cifrar, decifrar, TIPOS, INTERVALOS, RX_TELNET, ehHuawei, ehFh, FH_CLI, fhTipoErrado, ativar, listar, salvar, remover, testar, lerComandos, sessaoCli, snmpWalk, snmpColunas, snmpGetLote, snmpSet };

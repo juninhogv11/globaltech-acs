@@ -57,8 +57,8 @@ const SUPORTE_PODE = [
   /^\/api\/olts\/[^/]+\/(testar|ler|snmpwalk)$/,
   /^\/api\/me\/senha$/,
 ];
-// Leituras só do admin: usuários, tokens da API e arquivos de backup (têm senhas)
-const SO_ADMIN_GET = [/^\/api\/usuarios(\/|$)/, /^\/api\/tokens(\/|$)/, /^\/api\/backups\/./];
+// Leituras só do admin: usuários, tokens da API, IA e arquivos de backup (têm senhas)
+const SO_ADMIN_GET = [/^\/api\/usuarios(\/|$)/, /^\/api\/tokens(\/|$)/, /^\/api\/ia(\/|$)/, /^\/api\/backups\/./];
 function permitido(perfil, metodo, caminho) {
   if (perfil === "admin") return true;
   if (metodo === "GET") return !SO_ADMIN_GET.some((r) => r.test(caminho));
