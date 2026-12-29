@@ -4,6 +4,13 @@ O que muda em cada versão, em português simples. A página **Atualizações** 
 versão mais nova que a instalada. Cada versão começa com uma linha `## vAAAA.MM.DD — título` (ou `vAAAA.MM.DD-2`
 para a segunda versão do mesmo dia). Itens que exigem algo do provedor começam com **Atenção:**.
 
+## v2026.12.29-2 — API: ONUs pedindo autorização
+
+- **Configurações > API:** duas consultas novas mostram as ONUs pedindo autorização: de uma OLT (`/olts/{olt}/pendentes`) ou de todas (`/pendentes`).
+- Cada ONU vem com PON, serial ou MAC, modelo (quando a OLT informa) e onde já está registrada, se for caso de Mover. É só consulta: autorizar continua na tela Registrar ONU.
+- Estas consultas leem a OLT na hora. O resultado vale por 5 minutos, para não sobrecarregar a OLT.
+- OLT que não respondeu aparece como não lida, nunca como zero pendentes. A Cianet só é lida quando a consulta é da própria OLT.
+
 ## v2026.12.29 — Configuração da IA no portal
 
 - **Configurações > IA:** o administrador cadastra no portal o endereço, o token e os modelos da IA do assistente. Não precisa mais editar o arquivo .env nem reiniciar.
